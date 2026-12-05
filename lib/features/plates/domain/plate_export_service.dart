@@ -1,3 +1,4 @@
+import 'group_concentrations.dart';
 import 'plate.dart';
 import 'well.dart';
 import 'well_group.dart';
@@ -24,15 +25,21 @@ class PlateExportService {
       if (wells.isEmpty) {
         continue;
       }
+      final doses = groupConcentrations(wells, group.concentrationUnit);
       buffer.writeln(
         [
           group.id,
           group.name,
           group.shortLabel,
           group.role.name,
-          group.concentrationUnit,
+          doses.isEmpty
+              ? group.concentrationUnit
+              : doses.map((dose) => dose.unit).toSet().join(', '),
           wells.length.toString(),
-          _concentrationSeries(wells, group.concentrationUnit).join(' → '),
+          doses
+              .map((dose) =>
+                  '${_formatNumber(dose.value)} ${dose.unit.isEmpty ? '단위 미지정' : dose.unit} (${dose.count}개)')
+              .join(', '),
         ].map(_escape).join('\t'),
       );
     }
@@ -84,19 +91,6 @@ class PlateExportService {
           ? ''
           : _formatNumber(well.assayCondition!.vehiclePercent),
     ].map(_escape).join('\t');
-  }
-
-  List<String> _concentrationSeries(List<Well> wells, String unit) {
-    final concentrations = wells
-        .map((well) => well.concentrationValue)
-        .nonNulls
-        .toSet()
-        .toList()
-      ..sort((a, b) => b.compareTo(a));
-    return [
-      for (final concentration in concentrations)
-        '${_formatNumber(concentration)} $unit',
-    ];
   }
 
   String _formatNumber(double value) {

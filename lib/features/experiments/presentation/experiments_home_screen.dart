@@ -875,6 +875,10 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
         if (mounted) _showError('이미 같은 작업이 있습니다. 기존 기록을 유지했습니다.');
         return;
       }
+      validateAttachmentBudget([
+        for (final record in existing) ...record.attachments,
+        ...experiment.attachments,
+      ]);
       // Publish the experiment only after its Plate is restored. Failed restores
       // retain the deletion snapshot so the user can retry from the menu.
       if (plate != null) await widget.plateRepository.savePlate(plate);
@@ -904,9 +908,11 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
     setState(() => _isPreparingBackup = true);
     try {
       String? exportText;
-      String? exportSummary;
+      String? exportError;
       try {
         final experiments = await widget.repository.loadExperiments();
+        validateAttachmentBudget(
+            experiments.expand((experiment) => experiment.attachments));
         final plates = <Plate>[];
         for (final experiment in experiments) {
           final plate = await widget.plateRepository.loadPlate(experiment.id);
@@ -935,6 +941,8 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                     1024 * 1024
                 ? await compute(_encodeBackup, snapshot)
                 : _encodeBackup(snapshot);
+      } on FormatException catch (error) {
+        exportError = error.message;
       } on Object {
         // Export must not be a prerequisite for opening the restore controls.
       }
@@ -946,7 +954,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
         showDragHandle: true,
         builder: (_) => _BackupRestoreSheet(
           exportText: exportText,
-          exportSummary: exportSummary,
+          exportError: exportError,
           service: _backupService,
           documentExchangeService: widget.documentExchangeService,
           allowRecovery: _recoveryService != null,
@@ -1140,14 +1148,14 @@ class _BackupRestoreRequest {
 class _BackupRestoreSheet extends StatefulWidget {
   const _BackupRestoreSheet({
     required this.exportText,
-    required this.exportSummary,
+    required this.exportError,
     required this.allowRecovery,
     required this.service,
     required this.documentExchangeService,
   });
 
   final String? exportText;
-  final String? exportSummary;
+  final String? exportError;
   final bool allowRecovery;
   final EasyCheckBackupService service;
   final DocumentExchangeService documentExchangeService;
@@ -1319,9 +1327,10 @@ class _BackupRestoreSheetState extends State<_BackupRestoreSheet> {
           ),
           const SizedBox(height: 8),
           if (widget.exportText == null)
-            const Text(
-                '데이터 또는 첨부 원본을 읽지 못해 백업을 만들 수 없습니다. 첨부 화면에서 누락·손상을 확인하거나 기존 백업으로 복원해주세요.',
-                key: ValueKey('backup-export-unavailable'))
+            Text(
+                widget.exportError ??
+                    '데이터 또는 첨부 원본을 읽지 못해 백업을 만들 수 없습니다. 첨부 화면에서 누락·손상을 확인하거나 기존 백업으로 복원해주세요.',
+                key: const ValueKey('backup-export-unavailable'))
           else ...[
             Container(
               constraints: const BoxConstraints(maxHeight: 130),
@@ -1332,7 +1341,7 @@ class _BackupRestoreSheetState extends State<_BackupRestoreSheet> {
               ),
               child: SingleChildScrollView(
                 child: SelectableText(
-                  widget.exportSummary ?? '전체 백업을 파일로 저장할 수 있습니다.',
+                  '전체 백업을 파일로 저장할 수 있습니다.',
                   key: const ValueKey('backup-export-text'),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),

@@ -64,6 +64,17 @@ class Well {
   final String? resultUnit;
   final bool excluded;
 
+  bool get isUsed =>
+      assayCondition != null ||
+      cellCondition != null ||
+      groupId != null ||
+      role != WellRole.empty ||
+      concentrationValue != null ||
+      volumeValue != null ||
+      resultValue != null ||
+      excluded ||
+      replicateIndex != null;
+
   String get label => position.label;
 
   Map<String, Object?> toJson() {

@@ -8,6 +8,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('only non-excluded blanks and controls satisfy preparation checks', () {
+    final plate = Plate(id: 'p', experimentId: 'e', name: 'test');
+    final report =
+        const PlateValidationService().validate(plate.copyWith(wells: [
+      plate.wells[0].copyWith(role: WellRole.blank, excluded: true),
+      plate.wells[1].copyWith(role: WellRole.vehicleControl, excluded: true),
+      ...plate.wells.skip(2)
+    ]));
+    expect(report.blankCount, 0);
+    expect(report.controlCount, 0);
+    expect(report.issues.map((i) => i.code),
+        containsAll(['control_missing', 'blank_missing']));
+  });
+
   const service = PlateValidationService();
   const treatmentGroup = WellGroup(
     id: 'drug-a',

@@ -1,3 +1,4 @@
+import '../domain/group_concentrations.dart';
 import '../domain/assay_condition.dart';
 import '../domain/plate_exclusion_event.dart';
 import 'widgets/exclusion_review_screen.dart';
@@ -812,7 +813,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         final report = _plateAnalysisService.analyze(plate);
         final targets = <(String?, String, CellCondition?, AssayCondition?),
             PlateAnalysisSeries>{};
-        for (final series in report.series) {
+        for (final series in report.series.where((s) => s.replicateCount > 0)) {
           targets[(
             series.groupId,
             series.resultUnit,
@@ -1016,7 +1017,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       ),
     );
 
-    if (draft == null) {
+    if (draft == null || !mounted) {
       return;
     }
 
@@ -1038,6 +1039,44 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       volumeUnit: draft.volumeUnit,
       selectedPositions: _selectedPositions,
     );
+    final previousGroups = {for (final g in plate.groups) g.id: g};
+    final before = {for (final w in plate.wells) w.position: w};
+    final conflicts = <String>[];
+    String placement(Well well, WellGroup? group) => [
+          if (group != null) group.name,
+          well.role.label,
+          if (well.concentrationValue != null)
+            _formatConcentrationLabel(well.concentrationValue!,
+                well.concentrationUnit ?? group?.concentrationUnit),
+          if (well.volumeValue != null)
+            '${_formatDose(well.volumeValue!)} ${well.volumeUnit}',
+          if (well.replicateIndex != null) '반복 ${well.replicateIndex}',
+        ].join(' · ');
+    for (final next in updated.wells.where((w) => w.groupId == group.id)) {
+      final old = before[next.position]!;
+      if (old.isUsed) {
+        conflicts.add(
+            '${old.label}  ${placement(old, previousGroups[old.groupId])} → ${placement(next, group)}');
+      }
+    }
+    if (conflicts.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+                title: Text('사용 중인 ${conflicts.length}개 well의 배치를 바꿀까요?'),
+                content:
+                    SingleChildScrollView(child: Text(conflicts.join('\n'))),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('범위 다시 선택')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('배치 변경')),
+                ],
+              ));
+      if (confirmed != true || !mounted) return;
+    }
     await _savePlate(updated, changeSummary: '희석 계산 적용: ${group.name}');
   }
 
@@ -1047,29 +1086,21 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
 
-    final result = await showModalBottomSheet<_GroupDraft>(
+    final group = await showModalBottomSheet<WellGroup>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       builder: (_) => _GroupEditorSheet(
+        groups: plate.groups,
+        wells: plate.wells,
         selectedCount: _selectedPositions.length,
         suggestedColor: _groupColors[plate.groups.length % _groupColors.length],
       ),
     );
 
-    if (result == null) {
-      return;
-    }
-
-    final group = WellGroup(
-      id: 'group-${DateTime.now().microsecondsSinceEpoch}',
-      name: result.name,
-      shortLabel: result.shortLabel,
-      color: result.color,
-      role: result.role,
-      concentrationUnit: result.concentrationUnit,
-    );
+    if (group == null) return;
+    final byId = {for (final g in plate.groups) g.id: g};
     final updatedWells = plate.wells.map((well) {
       if (!_selectedPositions.contains(well.position)) {
         return well;
@@ -1077,12 +1108,17 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return well.copyWith(
         groupId: group.id,
         role: group.role,
-        concentrationUnit: group.concentrationUnit,
+        concentrationUnit: well.concentrationUnit ??
+            (well.concentrationValue == null
+                ? group.concentrationUnit
+                : byId[well.groupId]?.concentrationUnit ?? ''),
       );
     }).toList();
 
     await _savePlate(
-      plate.copyWith(groups: [...plate.groups, group], wells: updatedWells),
+      plate.copyWith(
+          groups: [...plate.groups, if (!byId.containsKey(group.id)) group],
+          wells: updatedWells),
       changeSummary:
           '그룹 지정: ${group.name} (${_selectedPositions.length}개 well)',
     );
@@ -2339,7 +2375,7 @@ class _GroupSummaryRow extends StatelessWidget {
               if (summary.concentrationLabels.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
-                  summary.concentrationLabels.join(' → '),
+                  summary.concentrationLabels.join(' · '),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -2365,12 +2401,7 @@ class _GroupSummary {
     required WellGroup group,
     required List<Well> wells,
   }) {
-    final concentrations = wells
-        .map((well) => well.concentrationValue)
-        .nonNulls
-        .toSet()
-        .toList()
-      ..sort((a, b) => b.compareTo(a));
+    final concentrations = groupConcentrations(wells, group.concentrationUnit);
     return _GroupSummary(
       name: group.name,
       shortLabel: group.shortLabel,
@@ -2379,7 +2410,7 @@ class _GroupSummary {
       wellCount: wells.length,
       concentrationLabels: [
         for (final concentration in concentrations)
-          '${_formatDose(concentration)} ${group.concentrationUnit}',
+          '${_formatDose(concentration.value)} ${concentration.unit.isEmpty ? '단위 미지정' : concentration.unit} (${concentration.count}개)',
       ],
     );
   }
@@ -2523,7 +2554,8 @@ class _AnalysisConcentrationCharts extends StatelessWidget {
   }
 
   static bool _isChartSeries(PlateAnalysisSeries series) {
-    return series.concentrationValue != null &&
+    return series.rawMean != null &&
+        series.concentrationValue != null &&
         switch (series.role) {
           WellRole.treatment || WellRole.sample || WellRole.standard => true,
           _ => false,
@@ -2551,7 +2583,7 @@ class _AnalysisConcentrationChart extends StatelessWidget {
             ? point.normalizedPercent!
             : useCorrected
                 ? point.blankCorrectedMean!
-                : point.rawMean,
+                : point.rawMean!,
     ];
     final minimum = values.fold<double>(
       0,
@@ -2727,47 +2759,50 @@ class _AnalysisSeriesRow extends StatelessWidget {
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            _AnalysisMetric(
-              label: '평균',
-              value: _formatAnalysisNumber(series.rawMean),
-            ),
-            _AnalysisMetric(
-              label: series.blankCorrectedMean == null
-                  ? 'Blank 기준 확인 필요'
-                  : series.reference?.blankMean == null
-                      ? '보정 안 됨 · 원값'
-                      : 'Blank 보정',
-              value: series.blankCorrectedMean == null
-                  ? '기준 확인 필요'
-                  : _formatAnalysisNumber(series.blankCorrectedMean!),
-            ),
-            _AnalysisMetric(
-              label: 'SD',
-              value: series.standardDeviation == null
-                  ? 'n 부족'
-                  : _formatAnalysisNumber(series.standardDeviation!),
-            ),
-            _AnalysisMetric(
-              label: 'CV',
-              value: series.coefficientOfVariation == null
-                  ? '계산 불가'
-                  : '${_formatAnalysisNumber(series.coefficientOfVariation!)}%',
-            ),
-            _AnalysisMetric(
-              label: series.reference?.blankMean == null &&
-                      series.normalizedPercent != null
-                  ? 'Control 대비 · 원값 기준'
-                  : 'Control 대비',
-              value: series.normalizedPercent == null
-                  ? '계산 불가'
-                  : '${_formatAnalysisNumber(series.normalizedPercent!)}%',
-            ),
-          ],
-        ),
+        if (series.replicateCount == 0)
+          const Text('모두 분석 제외 · 통계 없음')
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _AnalysisMetric(
+                label: '평균',
+                value: _formatAnalysisNumber(series.rawMean!),
+              ),
+              _AnalysisMetric(
+                label: series.blankCorrectedMean == null
+                    ? 'Blank 기준 확인 필요'
+                    : series.reference?.blankMean == null
+                        ? '보정 안 됨 · 원값'
+                        : 'Blank 보정',
+                value: series.blankCorrectedMean == null
+                    ? '기준 확인 필요'
+                    : _formatAnalysisNumber(series.blankCorrectedMean!),
+              ),
+              _AnalysisMetric(
+                label: 'SD',
+                value: series.standardDeviation == null
+                    ? 'n 부족'
+                    : _formatAnalysisNumber(series.standardDeviation!),
+              ),
+              _AnalysisMetric(
+                label: 'CV',
+                value: series.coefficientOfVariation == null
+                    ? '계산 불가'
+                    : '${_formatAnalysisNumber(series.coefficientOfVariation!)}%',
+              ),
+              _AnalysisMetric(
+                label: series.reference?.blankMean == null &&
+                        series.normalizedPercent != null
+                    ? 'Control 대비 · 원값 기준'
+                    : 'Control 대비',
+                value: series.normalizedPercent == null
+                    ? '계산 불가'
+                    : '${_formatAnalysisNumber(series.normalizedPercent!)}%',
+              ),
+            ],
+          ),
         if (series.reference case final reference?) ...[
           const SizedBox(height: 8),
           Text('${reference.manual ? '수동' : '자동'} 기준 · ${series.resultUnit}'),
@@ -2871,6 +2906,8 @@ class _PlateValidationCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
+            Text(
+                '제외되지 않은 Blank ${report.blankCount}개 · Control ${report.controlCount}개'),
             if (report.issues.isEmpty)
               const Text('현재 layout에서 발견된 준비 오류가 없습니다.')
             else
@@ -4315,10 +4352,14 @@ class _DilutionDraft {
 
 class _GroupEditorSheet extends StatefulWidget {
   const _GroupEditorSheet({
+    required this.groups,
+    required this.wells,
     required this.selectedCount,
     required this.suggestedColor,
   });
 
+  final List<WellGroup> groups;
+  final List<Well> wells;
   final int selectedCount;
   final Color suggestedColor;
 
@@ -4355,6 +4396,18 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _SheetHeader(title: '${widget.selectedCount}개 well 그룹 지정'),
+            if (widget.groups.isNotEmpty) ...[
+              const Text('기존 그룹에 추가'),
+              Wrap(spacing: 8, children: [
+                for (final group in widget.groups)
+                  ActionChip(
+                      label: Text(
+                          '${group.name} · ${group.role.label} · ${widget.wells.where((w) => w.groupId == group.id).firstOrNull?.label ?? '빈 그룹'}'),
+                      onPressed: () => Navigator.pop(context, group)),
+              ]),
+              const Divider(),
+              const Text('새 그룹 만들기'),
+            ],
             const SizedBox(height: 14),
             TextField(
               controller: _nameController,
@@ -4436,8 +4489,15 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
       return;
     }
 
+    if (widget.groups.any((group) => group.name == name)) {
+      setState(
+          () => _nameError = '같은 이름의 그룹이 있습니다. 기존 그룹을 선택하거나 다른 이름을 입력해주세요.');
+      return;
+    }
+
     Navigator.of(context).pop(
-      _GroupDraft(
+      WellGroup(
+        id: 'group-${DateTime.now().microsecondsSinceEpoch}',
         name: name,
         shortLabel: _labelController.text.trim().isEmpty
             ? name.characters.first
@@ -4450,22 +4510,6 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
       ),
     );
   }
-}
-
-class _GroupDraft {
-  const _GroupDraft({
-    required this.name,
-    required this.shortLabel,
-    required this.color,
-    required this.role,
-    required this.concentrationUnit,
-  });
-
-  final String name;
-  final String shortLabel;
-  final Color color;
-  final WellRole role;
-  final String concentrationUnit;
 }
 
 class _PlateTemplateManagementDialog extends StatefulWidget {

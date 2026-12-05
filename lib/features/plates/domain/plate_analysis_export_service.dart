@@ -103,13 +103,15 @@ class PlateAnalysisExportService {
               ? ''
               : series.assayCondition!.vehicle ?? '없음',
           _numberOrEmpty(series.assayCondition?.vehiclePercent),
-          series.reference == null
-              ? 'unknown'
-              : series.blankCorrectedMean == null
-                  ? 'invalid_reference'
-                  : series.reference?.blankMean == null
-                      ? 'not_applied'
-                      : 'applied',
+          series.replicateCount == 0
+              ? 'no_included_wells'
+              : series.reference == null
+                  ? 'unknown'
+                  : series.blankCorrectedMean == null
+                      ? 'invalid_reference'
+                      : series.reference?.blankMean == null
+                          ? 'not_applied'
+                          : 'applied',
         ].map((value) => _escape(value.toString())).join('\t'),
       );
     }

@@ -1,3 +1,5 @@
+import 'package:easycheck/features/experiments/data/deleted_experiment_repository.dart';
+import 'package:easycheck/features/attachments/domain/experiment_attachment.dart';
 import '../../../support/deleted_experiment_fixture.dart';
 import 'package:easycheck/features/backup/data/file_backup_recovery_service.dart';
 import 'package:easycheck/features/plates/presentation/plate_editor_screen.dart';
@@ -394,6 +396,42 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Newly refreshed experiment'), findsOneWidget);
+  });
+
+  testWidgets(
+      'restoring deleted attachments over budget keeps the archived experiment',
+      (tester) async {
+    final now = DateTime.utc(2026);
+    Experiment record(String id, int start) => Experiment(
+        id: id,
+        title: id,
+        createdAt: now,
+        updatedAt: now,
+        attachments: List.generate(
+            3,
+            (i) => ExperimentAttachment(
+                id: '$i',
+                fileName: '$i.png',
+                digest: (start + i).toString().padLeft(64, '0'),
+                byteLength: maxAttachmentBytes,
+                addedAt: now)));
+    final live = FakeExperimentRepository([record('live', 0)]);
+    final archive = FakeDeletedExperimentRepository();
+    await archive.save(DeletedExperiment(
+        experiment: record('deleted', 3), plate: null, deletedAt: now));
+    await tester.pumpWidget(MaterialApp(
+        home: ExperimentsHomeScreen(
+            repository: live,
+            deletedRepository: archive,
+            plateRepository: FakePlateRepository())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('최근 삭제한 작업'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('복구'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('10240 KiB 초과'), findsOneWidget);
+    expect(archive.entries, hasLength(1));
+    expect(live.experiments.map((e) => e.id), ['live']);
   });
 
   for (final recovery in [

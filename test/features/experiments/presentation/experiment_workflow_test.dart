@@ -163,7 +163,7 @@ void main() {
     expect(find.textContaining('결과 입력 0'), findsNothing);
     await tester.tap(find.text('현황 다시 불러오기'));
     await tester.pumpAndSettle();
-    expect(find.text('결과 입력 2 / 96 well'), findsOneWidget);
+    expect(find.text('결과 입력 1 / 1 well · 미사용 93개'), findsOneWidget);
     expect(find.text('분석에 포함된 측정값 1개 · 분석 제외 표시 2개'), findsOneWidget);
     expect(saved, isEmpty);
     expect(plates.saveCount, 0);
@@ -224,7 +224,7 @@ void main() {
         wells: [p.wells.first.copyWith(resultValue: 0), ...p.wells.skip(1)]));
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('결과 입력 1 / 96 well'), findsOneWidget);
+    expect(find.text('결과 입력 1 / 1 well · 미사용 95개'), findsOneWidget);
   });
 
   testWidgets(

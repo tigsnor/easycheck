@@ -2,7 +2,6 @@ import '../../plates/domain/plate.dart';
 import '../../plates/domain/plate_analysis_service.dart';
 import '../../plates/domain/plate_validation_service.dart';
 import '../../plates/domain/well.dart';
-import '../../plates/domain/well_role.dart';
 import 'experiment.dart';
 
 class CompletionReviewIssue {
@@ -50,15 +49,7 @@ class ExperimentCompletionReviewService {
           'Plate 기록이 없습니다', 'Plate를 사용하지 않은 실험이면 검토 메모에 사유를 남겨 주세요.'));
       return ExperimentCompletionReview(issues);
     }
-    final active = plate.wells.where((well) =>
-        well.assayCondition != null ||
-        well.cellCondition != null ||
-        well.groupId != null ||
-        well.role != WellRole.empty ||
-        well.concentrationValue != null ||
-        well.volumeValue != null ||
-        well.resultValue != null ||
-        well.excluded);
+    final active = plate.wells.where((well) => well.isUsed);
     final included = active.where((well) => !well.excluded).toList();
     final missing = included.where((well) => well.resultValue == null).toList();
     void addWells(String title, String message, List<Well> wells) {

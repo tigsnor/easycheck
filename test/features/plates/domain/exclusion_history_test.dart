@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:easycheck/features/plates/domain/plate_analysis_export_service.dart';
+
 import 'package:easycheck/features/backup/data/file_backup_recovery_service.dart';
 import 'package:easycheck/features/backup/domain/easycheck_backup_service.dart';
 import 'package:easycheck/features/experiments/domain/experiment.dart';
@@ -88,10 +90,22 @@ void main() {
       for (final w in plate.wells)
         ['A1', 'A2'].contains(w.label) ? w.copyWith(excluded: true) : w
     ]);
-    final emptyRow = ExclusionComparison(allExcluded).rows.singleWhere((r) =>
+    final excludedComparison = ExclusionComparison(allExcluded);
+    final export = const PlateAnalysisExportService()
+        .buildTsv(allExcluded, excludedComparison.current);
+    final exportedRow = const LineSplitter()
+        .convert(export)
+        .firstWhere((line) =>
+            line.contains('A1, A2') && line.endsWith('no_included_wells'))
+        .split('\t');
+    expect(exportedRow.sublist(6, 15),
+        ['0', '', '2', 'A1, A2', '', '', '', '', '']);
+    final emptyRow = excludedComparison.rows.singleWhere((r) =>
         (r.current ?? r.hypothetical)!.role == WellRole.treatment &&
         (r.current ?? r.hypothetical)!.assayCondition == dmsoLow);
-    expect(emptyRow.current, isNull);
+    expect(emptyRow.current!.rawMean, isNull);
+    expect(emptyRow.current!.replicateCount, 0);
+    expect(emptyRow.current!.excludedWellLabels, ['A1', 'A2']);
     expect(emptyRow.hypothetical!.rawMean, 20);
   });
 

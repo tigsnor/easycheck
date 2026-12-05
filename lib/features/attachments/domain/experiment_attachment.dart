@@ -153,9 +153,10 @@ void validateAttachmentBudget(Iterable<ExperimentAttachment> attachments) {
   for (final attachment in attachments) {
     sizes[attachment.digest] = attachment.byteLength;
   }
-  if (sizes.values.fold<int>(0, (sum, size) => sum + size) >
-      maxBackupAttachmentBytes) {
-    throw const FormatException(
-        '전체 실험의 첨부 원본 합계는 50MB까지 지원합니다. 불필요한 첨부를 정리해주세요.');
+  final excess = sizes.values.fold<int>(0, (sum, size) => sum + size) -
+      maxBackupAttachmentBytes;
+  if (excess > 0) {
+    throw FormatException(
+        '전체 첨부 용량 한도(50 MiB)를 ${(excess / 1024).ceil()} KiB 초과합니다. 불필요한 첨부를 정리해주세요.');
   }
 }
