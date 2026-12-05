@@ -92,7 +92,7 @@ class PlateAnalysisSeries {
   final String resultUnit;
   final List<String> includedWellLabels;
   final List<String> excludedWellLabels;
-  final double rawMean;
+  final double? rawMean;
   final double? blankCorrectedMean;
   final String? groupId;
   final CellCondition? cellCondition;
@@ -136,17 +136,19 @@ class PlateAnalysisService {
     final series = <PlateAnalysisSeries>[];
     for (final key in keys) {
       final values = buckets[key] ?? const <Well>[];
-      if (values.isEmpty) {
-        continue;
-      }
       final rawValues = values.map((well) => well.resultValue!).toList();
-      final rawMean = _mean(rawValues);
-      final reference = _reference(plate, key.groupId, key.resultUnit,
-          key.cellCondition, key.assayCondition);
+      final rawMean = rawValues.isEmpty ? null : _mean(rawValues);
+      final reference = rawMean == null
+          ? null
+          : _reference(plate, key.groupId, key.resultUnit, key.cellCondition,
+              key.assayCondition);
       final correctedMean =
-          reference.blankValid ? rawMean - (reference.blankMean ?? 0) : null;
-      final standardDeviation = _sampleStandardDeviation(rawValues, rawMean);
-      final denominator = reference.controlCorrectedMean;
+          rawMean != null && reference != null && reference.blankValid
+              ? rawMean - (reference.blankMean ?? 0)
+              : null;
+      final standardDeviation =
+          rawMean == null ? null : _sampleStandardDeviation(rawValues, rawMean);
+      final denominator = reference?.controlCorrectedMean;
       final normalized =
           correctedMean == null || denominator == null || denominator == 0
               ? null
@@ -172,9 +174,10 @@ class PlateAnalysisService {
           rawMean: rawMean,
           blankCorrectedMean: correctedMean,
           standardDeviation: standardDeviation,
-          coefficientOfVariation: standardDeviation == null || rawMean == 0
-              ? null
-              : standardDeviation.abs() / rawMean.abs() * 100,
+          coefficientOfVariation:
+              standardDeviation == null || rawMean == null || rawMean == 0
+                  ? null
+                  : standardDeviation.abs() / rawMean.abs() * 100,
           normalizedPercent: normalizedPercent,
         ),
       );

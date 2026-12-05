@@ -70,7 +70,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
   final _scroll = ScrollController();
   final _nameField = GlobalKey();
   final _densityField = GlobalKey();
-  String _unit = CellCondition.units.first;
+  String? _unit = CellCondition.units.first;
   late final String _initial;
   String? _nameError;
   String? _densityError;
@@ -99,6 +99,11 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
       _fill(widget.wells.first.cellCondition);
     } else {
       _nameAction = _quantityAction = ConditionEditAction.keep;
+      final units =
+          widget.wells.map((well) => well.cellCondition?.unit).nonNulls.toSet();
+      _unit = units.length > 1
+          ? null
+          : units.firstOrNull ?? CellCondition.units.first;
     }
     _initial = _fingerprint;
   }
@@ -191,6 +196,9 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     try {
       if (_quantityAction == ConditionEditAction.change) {
         density = CellNumber.parse(_density.text, _exponent.text);
+        if (density != null && _unit == null) {
+          error = '서로 다른 단위가 있습니다. 적용할 세포 단위를 선택해주세요.';
+        }
       }
     } on FormatException {
       error = '0 이상의 숫자와 정수 지수를 확인해주세요. 일반 숫자는 지수를 비워둡니다.';
@@ -260,7 +268,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     final result = await showDialog<double>(
         context: context,
         builder: (_) =>
-            SeedingConversionDialog(quantity: quantity!, unit: _unit));
+            SeedingConversionDialog(quantity: quantity!, unit: _unit!));
     if (!mounted || result == null) return;
     setState(() {
       _density.text = result.toString();
@@ -336,7 +344,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
                             child: ScientificCellInput(
                                 coefficientController: _density,
                                 exponentController: _exponent,
-                                unit: _unit,
+                                unit: _unit ?? '',
                                 coefficientKey:
                                     const ValueKey('cell-density-input'),
                                 exponentKey:
@@ -347,6 +355,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
                         DropdownButtonFormField<String>(
                             key: ValueKey('cell-unit-$_unit'),
                             initialValue: _unit,
+                            hint: const Text('단위 선택'),
                             isExpanded: true,
                             decoration:
                                 const InputDecoration(labelText: '세포 단위'),
@@ -361,7 +370,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
                             }),
                         TextButton.icon(
                             key: const ValueKey('convert-seeding-quantity'),
-                            onPressed: _convertQuantity,
+                            onPressed: _unit == null ? null : _convertQuantity,
                             icon: const Icon(Icons.calculate_outlined),
                             label: const Text('파종 부피로 단위 환산')),
                       ] else

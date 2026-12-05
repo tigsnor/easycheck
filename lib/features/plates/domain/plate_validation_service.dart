@@ -21,7 +21,9 @@ class PlateValidationIssue {
 }
 
 class PlateValidationReport {
-  const PlateValidationReport(this.issues);
+  const PlateValidationReport(this.issues,
+      {this.blankCount = 0, this.controlCount = 0});
+  final int blankCount, controlCount;
 
   final List<PlateValidationIssue> issues;
 
@@ -53,7 +55,7 @@ class PlateValidationService {
   };
 
   PlateValidationReport validate(Plate plate) {
-    final activeWells = plate.wells.where(_isActive).toList();
+    final activeWells = plate.wells.where((well) => well.isUsed).toList();
     if (activeWells.isEmpty) {
       return const PlateValidationReport([
         PlateValidationIssue(
@@ -65,15 +67,20 @@ class PlateValidationService {
       ]);
     }
 
+    final includedWells = activeWells.where((well) => !well.excluded).toList();
+    final blankCount =
+        includedWells.where((well) => well.role == WellRole.blank).length;
+    final controlCount =
+        includedWells.where((well) => _controlRoles.contains(well.role)).length;
     final issues = <PlateValidationIssue>[
-      if (!activeWells.any((well) => well.role == WellRole.blank))
+      if (blankCount == 0)
         const PlateValidationIssue(
           code: 'blank_missing',
           severity: PlateValidationSeverity.warning,
           title: 'Blank가 없습니다',
           message: '배경 신호 보정을 위해 Blank well 추가를 검토하세요.',
         ),
-      if (!activeWells.any((well) => _controlRoles.contains(well.role)))
+      if (controlCount == 0)
         const PlateValidationIssue(
           code: 'control_missing',
           severity: PlateValidationSeverity.warning,
@@ -89,7 +96,6 @@ class PlateValidationService {
       issues.add(replicateIssue);
     }
 
-    final includedWells = activeWells.where((well) => !well.excluded).toList();
     final enteredResultCount =
         includedWells.where((well) => well.resultValue != null).length;
     if (enteredResultCount > 0 && enteredResultCount < includedWells.length) {
@@ -119,7 +125,8 @@ class PlateValidationService {
       );
     }
 
-    return PlateValidationReport(issues);
+    return PlateValidationReport(issues,
+        blankCount: blankCount, controlCount: controlCount);
   }
 
   Iterable<PlateValidationIssue> _mixedUnitIssues(
@@ -183,14 +190,5 @@ class PlateValidationService {
       message: '$affectedGroups의 ${insufficient.length}개 조건이 반복 2개 미만입니다.',
       wellLabels: labels,
     );
-  }
-
-  bool _isActive(Well well) {
-    return well.assayCondition != null ||
-        well.cellCondition != null ||
-        well.groupId != null ||
-        well.role != WellRole.empty ||
-        well.concentrationValue != null ||
-        well.resultValue != null;
   }
 }

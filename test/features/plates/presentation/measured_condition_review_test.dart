@@ -1,3 +1,5 @@
+import 'package:easycheck/features/plates/domain/well_role.dart';
+import 'package:easycheck/features/plates/domain/plate_export_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:easycheck/features/plates/domain/plate.dart';
@@ -57,6 +59,31 @@ void main() {
   }
 
   testWidgets(
+      'add to an existing group preserves individual units through summary and export',
+      (tester) async {
+    final original = replaceWell(
+        measuredPlate(),
+        'A2',
+        (well) =>
+            well.copyWith(concentrationValue: 2, concentrationUnit: 'nM'));
+    final repo = await open(tester, plate: original);
+    await tap(tester, key('well-A2'));
+    await tap(tester, key('assign-selected-group-action'));
+    await tap(
+        tester, find.widgetWithText(ActionChip, 'Drug A · Treatment · A1'));
+    final plate = repo.plate!;
+    expect(plate.groups.length, 1);
+    expect(plate.wells[1].groupId, 'g');
+    expect(plate.wells[1].concentrationUnit, 'nM');
+    final export = const PlateExportService().buildTsv(plate);
+    expect(export, contains('2 nM (1개)'));
+    expect(export, contains('2 µM (1개)'));
+    await tap(tester, key('well-A2'));
+    await tap(tester, find.text('요약 보기'));
+    expect(find.textContaining('2 nM (1개)'), findsOneWidget);
+    expect(find.textContaining('2 µM (1개)'), findsOneWidget);
+  });
+  testWidgets(
       'well changes require a reason, failed save retries once and history exposes the record',
       (tester) async {
     final repo = await open(tester);
@@ -109,6 +136,23 @@ void main() {
     expect(repo.plate!.revisions.single.summary, contains('그룹 연결 ID: g →'));
   });
 
+  testWidgets('cancelling a dilution conflict preserves the unmeasured blank',
+      (tester) async {
+    final plate = replaceWell(
+        measuredPlate(),
+        'A1',
+        (well) => well.copyWith(
+            role: WellRole.blank, resultValue: null, volumeValue: 50));
+    final repo = await open(tester, plate: plate);
+    await tap(tester, key('apply-dilution-action'));
+    await tap(tester, find.byType(SwitchListTile));
+    await tap(tester, key('confirm-dilution-apply'));
+    expect(find.textContaining('A1  Drug A · Blank'), findsOneWidget);
+    await tap(tester, find.text('범위 다시 선택'));
+    expect(repo.saveCount, 0);
+    expect(repo.plate!.toJson(), plate.toJson());
+  });
+
   testWidgets('dilution reapplication preserves measurements only after review',
       (tester) async {
     final repo = await open(tester);
@@ -119,6 +163,7 @@ void main() {
     await tap(tester, find.byType(SwitchListTile));
     await tap(tester, key('confirm-dilution-apply'));
     expect(repo.saveCount, 0);
+    await tap(tester, find.text('배치 변경'));
     expect(find.textContaining('변경 후: 90.0'), findsOneWidget);
     await approve(tester, '희석 배치 기록 대조');
     expect(repo.plate!.wells.first.concentrationValue, 90);
