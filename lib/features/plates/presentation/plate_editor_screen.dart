@@ -320,6 +320,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 onAssignAssay: _assignAssayConditions,
                 onMediumChange: _calculateMediumChange,
                 onApplyDilution: _openDilutionBuilder,
+                onRestoreSelection: _editorController.canRestoreSelection
+                    ? _editorController.restoreSelection
+                    : null,
                 onClearSelection: _clearSelection,
                 onBulkResultImport: _openBulkResultImport,
                 onSequentialResults: _openSequentialResults,
@@ -1391,7 +1394,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 reason: exclusionReason ?? changeSummary,
               ),
           ];
-    final withEvents = plate.copyWith(exclusionEvents: events);
+    final withEvents = plate.copyWith(
+        cellOrder: previous?.cellOrder,
+        mediumOrder: previous?.mediumOrder,
+        exclusionEvents: events);
     final revisions = previous?.revisions ?? plate.revisions;
     final retainedRevisions = revisions.length >= 20
         ? revisions.skip(revisions.length - 19)
@@ -2987,6 +2993,7 @@ class _PlateContextActionBar extends StatelessWidget {
     required this.onAssignAssay,
     required this.onMediumChange,
     required this.onApplyDilution,
+    required this.onRestoreSelection,
     required this.onClearSelection,
     required this.onBulkResultImport,
     required this.onSequentialResults,
@@ -3006,6 +3013,7 @@ class _PlateContextActionBar extends StatelessWidget {
   final VoidCallback onAssignAssay;
   final VoidCallback onMediumChange;
   final VoidCallback onApplyDilution;
+  final VoidCallback? onRestoreSelection;
   final VoidCallback onClearSelection;
   final VoidCallback onBulkResultImport;
   final VoidCallback onSequentialResults;
@@ -3092,12 +3100,6 @@ class _PlateContextActionBar extends StatelessWidget {
           icon: Icons.water_drop_outlined,
           label: '희석 적용',
           onPressed: isSaving ? null : onApplyDilution),
-      if (hasSelection)
-        _ContextActionButton(
-            key: const ValueKey('clear-selection-action'),
-            icon: Icons.deselect,
-            label: '선택 해제',
-            onPressed: isSaving ? null : onClearSelection),
     ];
     final leadingKeys = switch (view) {
       PlateView.cells => [
@@ -3135,20 +3137,36 @@ class _PlateContextActionBar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  hasSelection
-                      ? '$selectedCount개 well 선택됨 · $selectionLabel'
-                      : '${switch (view) {
-                          PlateView.cells => '세포',
-                          PlateView.medium => '배지',
-                          PlateView.results => '결과'
-                        }} 작업 · well을 선택하세요',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(children: [
+                    Expanded(
+                        child: Text(
+                      hasSelection
+                          ? '$selectedCount개 well 선택됨 · $selectionLabel'
+                          : '${switch (view) {
+                              PlateView.cells => '세포',
+                              PlateView.medium => '배지',
+                              PlateView.results => '결과'
+                            }} 작업 · well을 선택하세요',
+                      style: Theme.of(
+                        context,
+                      )
+                          .textTheme
+                          .labelLarge
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    )),
+                    if (onRestoreSelection != null)
+                      IconButton(
+                          tooltip: '직전 선택 복구',
+                          onPressed: isSaving ? null : onRestoreSelection,
+                          icon: const Icon(Icons.restore)),
+                    if (hasSelection)
+                      IconButton(
+                          key: const ValueKey('clear-selection-action'),
+                          tooltip: '선택 해제',
+                          onPressed: isSaving ? null : onClearSelection,
+                          icon: const Icon(Icons.deselect)),
+                  ])),
               const SizedBox(height: 6),
               SingleChildScrollView(
                 key: ValueKey('plate-actions-${view.name}'),
@@ -4373,6 +4391,7 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
   final _unitController = TextEditingController(text: 'µM');
   late Color _color = widget.suggestedColor;
   WellRole _role = WellRole.treatment;
+  WellGroup? _existing;
   String? _nameError;
 
   @override
@@ -4400,80 +4419,90 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
               const Text('기존 그룹에 추가'),
               Wrap(spacing: 8, children: [
                 for (final group in widget.groups)
-                  ActionChip(
+                  ChoiceChip(
+                      selected: _existing?.id == group.id,
                       label: Text(
                           '${group.name} · ${group.role.label} · ${widget.wells.where((w) => w.groupId == group.id).firstOrNull?.label ?? '빈 그룹'}'),
-                      onPressed: () => Navigator.pop(context, group)),
+                      onSelected: (_) => setState(() => _existing = group)),
               ]),
               const Divider(),
-              const Text('새 그룹 만들기'),
+              ChoiceChip(
+                  label: const Text('새 그룹 만들기'),
+                  selected: _existing == null,
+                  onSelected: (_) => setState(() => _existing = null)),
             ],
             const SizedBox(height: 14),
-            TextField(
-              controller: _nameController,
-              onChanged: (value) {
-                if (_nameError != null && value.trim().isNotEmpty) {
-                  setState(() => _nameError = null);
-                }
-              },
-              decoration: InputDecoration(
-                labelText: '그룹명',
-                errorText: _nameError,
+            if (_existing == null) ...[
+              TextField(
+                controller: _nameController,
+                onChanged: (value) {
+                  if (_nameError != null && value.trim().isNotEmpty) {
+                    setState(() => _nameError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: '그룹명',
+                  errorText: _nameError,
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _labelController,
-              maxLength: 3,
-              decoration: const InputDecoration(labelText: '짧은 라벨'),
-            ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<WellRole>(
-              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-              initialValue: _role,
-              decoration: const InputDecoration(labelText: '역할'),
-              items: const [
-                DropdownMenuItem(
-                  value: WellRole.treatment,
-                  child: Text('Treatment'),
-                ),
-                DropdownMenuItem(value: WellRole.blank, child: Text('Blank')),
-                DropdownMenuItem(
-                  value: WellRole.vehicleControl,
-                  child: Text('Vehicle control'),
-                ),
-                DropdownMenuItem(value: WellRole.sample, child: Text('Sample')),
-              ],
-              onChanged: (value) =>
-                  setState(() => _role = value ?? WellRole.treatment),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _unitController,
-              decoration: const InputDecoration(labelText: '농도 단위'),
-            ),
-            const SizedBox(height: 12),
-            const Text('실험군 요약 색상'),
-            const Text('세포·배지 탭의 색상은 입력한 조건별로 자동 지정됩니다.'),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final color in _PlateEditorScreenState._groupColors)
-                  ChoiceChip(
-                    label: const Text(''),
-                    selected: color == _color,
-                    onSelected: (_) => setState(() => _color = color),
-                    avatar: CircleAvatar(backgroundColor: color),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _labelController,
+                maxLength: 3,
+                decoration: const InputDecoration(labelText: '짧은 라벨'),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<WellRole>(
+                onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+                initialValue: _role,
+                decoration: const InputDecoration(labelText: '역할'),
+                items: const [
+                  DropdownMenuItem(
+                    value: WellRole.treatment,
+                    child: Text('Treatment'),
                   ),
-              ],
-            ),
+                  DropdownMenuItem(value: WellRole.blank, child: Text('Blank')),
+                  DropdownMenuItem(
+                    value: WellRole.vehicleControl,
+                    child: Text('Vehicle control'),
+                  ),
+                  DropdownMenuItem(
+                      value: WellRole.sample, child: Text('Sample')),
+                ],
+                onChanged: (value) =>
+                    setState(() => _role = value ?? WellRole.treatment),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _unitController,
+                decoration: const InputDecoration(labelText: '농도 단위'),
+              ),
+              const SizedBox(height: 12),
+              const Text('실험군 요약 색상'),
+              const Text('세포·배지 탭의 색상은 입력한 조건별로 자동 지정됩니다.'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final color in _PlateEditorScreenState._groupColors)
+                    ChoiceChip(
+                      label: const Text(''),
+                      selected: color == _color,
+                      onSelected: (_) => setState(() => _color = color),
+                      avatar: CircleAvatar(backgroundColor: color),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 18),
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
+                key: const ValueKey('confirm-selected-group'),
                 onPressed: _save,
                 icon: const Icon(Icons.check),
-                label: const Text('적용'),
+                label: Text(_existing == null
+                    ? '선택한 ${widget.selectedCount}개 well로 새 그룹 만들기'
+                    : '선택한 ${widget.selectedCount}개 well을 ${_existing!.name}에 추가'),
               ),
             ),
           ],
@@ -4483,6 +4512,10 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
   }
 
   void _save() {
+    if (_existing != null) {
+      Navigator.pop(context, _existing);
+      return;
+    }
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       setState(() => _nameError = '그룹명을 입력해주세요.');

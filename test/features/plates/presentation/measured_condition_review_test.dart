@@ -70,7 +70,9 @@ void main() {
     await tap(tester, key('well-A2'));
     await tap(tester, key('assign-selected-group-action'));
     await tap(
-        tester, find.widgetWithText(ActionChip, 'Drug A · Treatment · A1'));
+        tester, find.widgetWithText(ChoiceChip, 'Drug A · Treatment · A1'));
+    expect(repo.saveCount, 0);
+    await tap(tester, find.text('선택한 1개 well을 Drug A에 추가'));
     final plate = repo.plate!;
     expect(plate.groups.length, 1);
     expect(plate.wells[1].groupId, 'g');
@@ -120,7 +122,7 @@ void main() {
     await tap(tester, key('row-header-A'));
     await tap(tester, key('assign-selected-group-action'));
     await tester.enterText(find.widgetWithText(TextField, '그룹명'), 'Drug B');
-    await tap(tester, find.widgetWithText(FilledButton, '적용'));
+    await tap(tester, find.byKey(const ValueKey('confirm-selected-group')));
     expect(find.text('측정된 1개 well의 조건이 바뀝니다.'), findsOneWidget);
     expect(find.text('이외 11개 well의 변경도 함께 저장됩니다.'), findsOneWidget);
     await tester.binding.handlePopRoute();
@@ -129,7 +131,7 @@ void main() {
     expect(repo.plate!.toJson(), original.toJson());
     await tap(tester, key('assign-selected-group-action'));
     await tester.enterText(find.widgetWithText(TextField, '그룹명'), 'Drug B');
-    await tap(tester, find.widgetWithText(FilledButton, '적용'));
+    await tap(tester, find.byKey(const ValueKey('confirm-selected-group')));
     await approve(tester, '그룹 배치 오기 확인');
     expect(repo.plate!.wells.first.resultValue, 0);
     expect(repo.plate!.groups.last.name, 'Drug B');

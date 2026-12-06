@@ -63,7 +63,7 @@ void main() {
         findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('plate-results-view')));
     await tester.pumpAndSettle();
-    expect(find.text('입력 2개 · 미입력 1개 · 제외 2개'), findsOneWidget);
+    expect(find.text('입력 대상 2개 중 1개 완료 · 1개 남음'), findsOneWidget);
     expect(find.text('결과 단위: OD450'), findsOneWidget);
     for (final entry in {
       'A1': '0',

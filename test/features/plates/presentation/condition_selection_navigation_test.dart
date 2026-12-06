@@ -44,6 +44,66 @@ Plate fixture() {
 }
 
 void main() {
+  testWidgets(
+      '320px multi-selection keeps condition codes and can recover after a tap',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repo = FakePlateRepository()..plate = fixture();
+    await tester.pumpWidget(MaterialApp(
+        home: PlateEditorScreen(experimentId: 'e', repository: repo)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('row-header-A')));
+    await tester.pumpAndSettle();
+    final clear = find.byKey(const ValueKey('clear-selection-action'));
+    expect(clear.hitTestable(), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('well-A1')),
+            matching: find.text('C1')),
+        findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('well-A2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('직전 선택 복구'));
+    await tester.pumpAndSettle();
+    expect(find.text('12개 well 선택됨 · A1–A12'), findsOneWidget);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(clear, findsNothing);
+    expect(repo.saveCount, 0);
+  });
+
+  test(
+      'legacy plate condition codes survive earlier wells, removal, restart and snapshots',
+      () {
+    final base = Plate(id: 'p', experimentId: 'e', name: 'P');
+    final b = base.copyWith(wells: [
+      base.wells[0],
+      base.wells[1].copyWith(cellCondition: cells, assayCondition: medium),
+      ...base.wells.skip(2)
+    ]);
+    final oldJson = b.toJson()
+      ..remove('cellOrder')
+      ..remove('mediumOrder');
+    final old = Plate.fromJson(oldJson);
+    const other = CellCondition(name: 'other');
+    const otherMedium = AssayCondition(medium: 'other', vehiclePercent: 0);
+    final newPlate = old.copyWith(wells: [
+      old.wells[0].copyWith(cellCondition: other, assayCondition: otherMedium),
+      ...old.wells.skip(1)
+    ]);
+    final edited =
+        newPlate.copyWith(wells: [newPlate.wells[0], ...base.wells.skip(1)]);
+    for (final restored in [
+      Plate.fromJson(edited.toJson()),
+      PlateSnapshot.fromJson(PlateSnapshot.fromPlate(edited).toJson())
+          .restore(id: 'p', experimentId: 'e')
+    ]) {
+      expect(restored.cellOrder, [cells, other]);
+      expect(restored.mediumOrder, [medium, otherMedium]);
+    }
+  });
+
   test(
       'same-condition selection uses all explicit fields independently of other layer',
       () {

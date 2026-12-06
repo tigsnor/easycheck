@@ -288,7 +288,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('9개 well 그룹 지정'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, '그룹명'), 'Drag group');
-    await tester.tap(find.widgetWithText(FilledButton, '적용'));
+    await tester.tap(find.byKey(const ValueKey('confirm-selected-group')));
     await tester.pumpAndSettle();
     expect(
         repository.plate!.wells
@@ -767,7 +767,7 @@ void main() {
     expect(find.text('12개 well 그룹 지정'), findsOneWidget);
     expect(find.widgetWithText(TextField, '그룹명'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, '그룹명'), '');
-    await tester.tap(find.widgetWithText(FilledButton, '적용'));
+    await tester.tap(find.byKey(const ValueKey('confirm-selected-group')));
     await tester.pump();
     expect(find.text('그룹명을 입력해주세요.'), findsOneWidget);
   });

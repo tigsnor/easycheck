@@ -35,6 +35,8 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   final _focus = FocusNode();
   final _valueKey = GlobalKey();
   late final Set<WellPosition> _selection;
+  final _back = <WellPosition>[];
+  final _forward = <WellPosition>[];
   final _visited = <WellPosition>{};
   final _skipped = <WellPosition>{};
   late final List<String> _recentUnits;
@@ -71,6 +73,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
         });
 
   WellPosition? get _next {
+    if (_forward.isNotEmpty) return _forward.last;
     final ordered = _ordered(_selectionOnly
         ? _selection
         : widget.plate.wells.map((w) => w.position));
@@ -144,10 +147,35 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     }
     if (!mounted) return;
     setState(() {
+      _back.clear();
+      _forward.clear();
       _selectionOnly = selectionOnly;
       if (target != _well.position) _load(target!, fallbackUnit: _lastUnit);
     });
     widget.onPositionChanged(target);
+  }
+
+  void _advance(WellPosition next) {
+    _back.add(_well.position);
+    if (_forward.isNotEmpty) _forward.removeLast();
+    _load(next, fallbackUnit: _lastUnit);
+  }
+
+  Future<void> _previous() async {
+    if (_saving || _confirming || _back.isEmpty) return;
+    if (_dirty &&
+        !await _discardForMove('현재 입력을 버리고 이전 well로 이동할까요?', '입력 버리고 이동')) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _forward.add(_well.position);
+      _load(_back.removeLast(), fallbackUnit: _lastUnit);
+      _savedLabel = null;
+      _skippedLabel = null;
+    });
+    widget.onPositionChanged(_well.position);
+    _focus.requestFocus();
   }
 
   Future<void> _skip() async {
@@ -168,7 +196,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     setState(() {
       _savedLabel = null;
       _skippedLabel = previous.label;
-      _load(next, fallbackUnit: _lastUnit);
+      _advance(next);
     });
     widget.onPositionChanged(next);
     _focus.requestFocus();
@@ -278,6 +306,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     _saving = false;
     _savedWells[updated.position] = updated;
     _visited.add(updated.position);
+    _skipped.remove(updated.position);
     _lastUnit = unit;
     if (unit.isNotEmpty) {
       _recentUnits.remove(unit);
@@ -291,7 +320,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     setState(() {
       _savedLabel = updated.label;
       _skippedLabel = null;
-      _load(next, fallbackUnit: unit);
+      _advance(next);
     });
     widget.onPositionChanged(next);
     _focus.requestFocus();
@@ -306,161 +335,204 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
         if (!didPop) _close();
       },
       child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-              20, 12, 20, MediaQuery.viewInsetsOf(context).bottom + 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                Expanded(
-                    child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          '${_well.label} · 결과 연속 입력',
-                          key: const ValueKey('sequential-coordinate'),
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ))),
-                IconButton(
-                    key: const ValueKey('close-sequential-results'),
-                    tooltip: '연속 입력 닫기',
-                    onPressed: _saving ? null : _close,
-                    icon: const Icon(Icons.close)),
-              ]),
-              Text(_selectionOnly
-                  ? '선택한 ${_selection.length}개 well만 입력합니다. 선택하지 않은 well은 이동·저장 대상에 포함되지 않습니다.'
-                  : '현재 well부터 Plate 끝까지 순서대로 입력합니다. 빈 well과 분석 제외 well도 포함됩니다.'),
-              if (_selection.isNotEmpty)
-                Wrap(spacing: 8, children: [
-                  ChoiceChip(
-                      key: const ValueKey('sequential-scope-all'),
-                      label: const Text('현재부터 끝까지'),
-                      selected: !_selectionOnly,
-                      onSelected: _saving ? null : (_) => _selectScope(false)),
-                  ChoiceChip(
-                      key: const ValueKey('sequential-scope-selection'),
-                      label: Text('선택한 ${_selection.length}개만'),
-                      selected: _selectionOnly,
-                      onSelected: _saving ? null : (_) => _selectScope(true)),
-                ]),
-              if (_selectionOnly)
-                Text(_ordered(_selection).map((p) => p.label).join(', '),
-                    maxLines: 2, overflow: TextOverflow.ellipsis),
-              Text('이번 입력: 저장 ${_savedWells.length}개 · 건너뜀 ${_skipped.length}개',
-                  key: const ValueKey('sequential-progress')),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<bool>(
-                key: const ValueKey('sequential-direction'),
-                initialValue: _byColumn,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: '이동 방향'),
-                items: const [
-                  DropdownMenuItem(value: false, child: Text('행 방향 · A1 → A2')),
-                  DropdownMenuItem(value: true, child: Text('열 방향 · A1 → B1')),
-                ],
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _byColumn = value!),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                  next == null
-                      ? '마지막 well입니다. 저장하면 입력을 마칩니다.'
-                      : '저장 후 ${next.label}로 이동',
-                  key: const ValueKey('sequential-next')),
-              if (_savedLabel != null)
-                Semantics(liveRegion: true, child: Text('$_savedLabel 저장 완료')),
-              if (_skippedLabel != null) Text('$_skippedLabel 저장 없이 건너뜀'),
-              if (_well.resultValue != null)
+          top: false,
+          child: Padding(
+              padding: EdgeInsets.only(
+                  bottom: MediaQuery.viewInsetsOf(context).bottom),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(
+                    child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(children: [
+                        Expanded(
+                            child: Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  '${_well.label} · 결과 연속 입력',
+                                  key: const ValueKey('sequential-coordinate'),
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ))),
+                        IconButton(
+                            key: const ValueKey('close-sequential-results'),
+                            tooltip: '연속 입력 닫기',
+                            onPressed: _saving ? null : _close,
+                            icon: const Icon(Icons.close)),
+                      ]),
+                      Text(_selectionOnly
+                          ? '선택한 ${_selection.length}개 well만 입력합니다. 선택하지 않은 well은 이동·저장 대상에 포함되지 않습니다.'
+                          : '현재 well부터 Plate 끝까지 순서대로 입력합니다. 빈 well과 분석 제외 well도 포함됩니다.'),
+                      if (_selection.isNotEmpty)
+                        Wrap(spacing: 8, children: [
+                          ChoiceChip(
+                              key: const ValueKey('sequential-scope-all'),
+                              label: const Text('현재부터 끝까지'),
+                              selected: !_selectionOnly,
+                              onSelected:
+                                  _saving ? null : (_) => _selectScope(false)),
+                          ChoiceChip(
+                              key: const ValueKey('sequential-scope-selection'),
+                              label: Text('선택한 ${_selection.length}개만'),
+                              selected: _selectionOnly,
+                              onSelected:
+                                  _saving ? null : (_) => _selectScope(true)),
+                        ]),
+                      if (_selectionOnly)
+                        Text(
+                            _ordered(_selection).map((p) => p.label).join(', '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis),
+                      Text(
+                          '이번 입력: 저장 ${_savedWells.length}개 · 건너뜀 ${_skipped.length}개',
+                          key: const ValueKey('sequential-progress')),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<bool>(
+                        key: const ValueKey('sequential-direction'),
+                        initialValue: _byColumn,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: '이동 방향'),
+                        items: const [
+                          DropdownMenuItem(
+                              value: false, child: Text('행 방향 · A1 → A2')),
+                          DropdownMenuItem(
+                              value: true, child: Text('열 방향 · A1 → B1')),
+                        ],
+                        onChanged: _saving
+                            ? null
+                            : (value) => setState(() {
+                                  _byColumn = value!;
+                                  _back.clear();
+                                  _forward.clear();
+                                }),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                          next == null
+                              ? '마지막 well입니다. 저장하면 입력을 마칩니다.'
+                              : '저장 후 ${next.label}로 이동',
+                          key: const ValueKey('sequential-next')),
+                      if (_savedLabel != null)
+                        Semantics(
+                            liveRegion: true,
+                            child: Text('$_savedLabel 저장 완료')),
+                      if (_skippedLabel != null)
+                        Text('$_skippedLabel 저장 없이 건너뜀'),
+                      if (_well.resultValue != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                              '기존 결과: ${_well.resultValue} ${_well.resultUnit ?? '(단위 없음)'}\n저장하면 현재 입력값으로 바뀝니다.'),
+                        ),
+                      if (_well.excluded)
+                        const Text('분석 제외 well입니다. 결과를 저장해도 제외 상태는 유지됩니다.'),
+                      const SizedBox(height: 16),
+                      Container(
+                          key: _valueKey,
+                          child: TextField(
+                            key: const ValueKey('sequential-value'),
+                            controller: _value,
+                            focusNode: _focus,
+                            enabled: !_saving,
+                            textInputAction: next == null
+                                ? TextInputAction.done
+                                : TextInputAction.next,
+                            onEditingComplete: () {},
+                            onSubmitted: (_) => _save(advance: true),
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true, signed: true),
+                            decoration: InputDecoration(
+                                labelText: '${_well.label} 결과값',
+                                errorText: _error,
+                                errorMaxLines: 3),
+                          )),
+                      Wrap(spacing: 8, children: [
+                        for (final entry in {
+                          'minus': '-',
+                          'decimal': '.',
+                          'exponent': 'e'
+                        }.entries)
+                          TextButton(
+                              key: ValueKey('sequential-insert-${entry.key}'),
+                              onPressed: _saving
+                                  ? null
+                                  : () => _insertNumberText(entry.value),
+                              child: Text(
+                                  entry.value == 'e' ? '지수 e' : entry.value)),
+                      ]),
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const ValueKey('sequential-unit'),
+                        controller: _unit,
+                        enabled: !_saving,
+                        decoration: const InputDecoration(
+                            labelText: '결과 단위',
+                            helperMaxLines: 3,
+                            helperText: '미입력 well로 이동할 때 이 단위를 이어 씁니다.'),
+                      ),
+                      if ([
+                        ..._recentUnits,
+                        ...widget.plate.wells.map((w) => w.resultUnit).nonNulls
+                      ].any((u) => u.trim().isNotEmpty)) ...[
+                        const Text('단위 다시 쓰기 · 선택하면 현재 입력칸에만 적용합니다.'),
+                        Wrap(spacing: 6, children: [
+                          for (final unit in {
+                            ..._recentUnits,
+                            ...widget.plate.wells
+                                .map((w) => w.resultUnit)
+                                .nonNulls
+                          }.where((u) => u.trim().isNotEmpty).take(8))
+                            ActionChip(
+                                key: ValueKey('sequential-unit-$unit'),
+                                label: Text(unit),
+                                onPressed:
+                                    _saving ? null : () => _unit.text = unit),
+                        ]),
+                      ],
+                      if (_failed)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 12),
+                          child: Text('저장되지 않았습니다. 입력을 유지했습니다. 다시 확인하고 저장해주세요.',
+                              key: ValueKey('sequential-save-error')),
+                        ),
+                      const SizedBox(height: 16),
+                      TextButton(
+                          key: const ValueKey('sequential-skip'),
+                          onPressed: _saving ? null : _skip,
+                          child:
+                              Text(next == null ? '저장 없이 마치기' : '저장 없이 건너뛰기')),
+                      TextButton(
+                        key: const ValueKey('sequential-save-close'),
+                        onPressed: _saving ? null : () => _save(advance: false),
+                        child: const Text('현재 well 저장 후 닫기'),
+                      ),
+                    ],
+                  ),
+                )),
                 Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                      '기존 결과: ${_well.resultValue} ${_well.resultUnit ?? '(단위 없음)'}\n저장하면 현재 입력값으로 바뀝니다.'),
-                ),
-              if (_well.excluded)
-                const Text('분석 제외 well입니다. 결과를 저장해도 제외 상태는 유지됩니다.'),
-              const SizedBox(height: 16),
-              Container(
-                  key: _valueKey,
-                  child: TextField(
-                    key: const ValueKey('sequential-value'),
-                    controller: _value,
-                    focusNode: _focus,
-                    enabled: !_saving,
-                    keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true, signed: true),
-                    decoration: InputDecoration(
-                        labelText: '${_well.label} 결과값',
-                        errorText: _error,
-                        errorMaxLines: 3),
-                  )),
-              Wrap(spacing: 8, children: [
-                for (final entry
-                    in {'minus': '-', 'decimal': '.', 'exponent': 'e'}.entries)
-                  TextButton(
-                      key: ValueKey('sequential-insert-${entry.key}'),
-                      onPressed:
-                          _saving ? null : () => _insertNumberText(entry.value),
-                      child: Text(entry.value == 'e' ? '지수 e' : entry.value)),
-              ]),
-              const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('sequential-unit'),
-                controller: _unit,
-                enabled: !_saving,
-                decoration: const InputDecoration(
-                    labelText: '결과 단위',
-                    helperMaxLines: 3,
-                    helperText: '미입력 well로 이동할 때 이 단위를 이어 씁니다.'),
-              ),
-              if ([
-                ..._recentUnits,
-                ...widget.plate.wells.map((w) => w.resultUnit).nonNulls
-              ].any((u) => u.trim().isNotEmpty)) ...[
-                const Text('단위 다시 쓰기 · 선택하면 현재 입력칸에만 적용합니다.'),
-                Wrap(spacing: 6, children: [
-                  for (final unit in {
-                    ..._recentUnits,
-                    ...widget.plate.wells.map((w) => w.resultUnit).nonNulls
-                  }.where((u) => u.trim().isNotEmpty).take(8))
-                    ActionChip(
-                        key: ValueKey('sequential-unit-$unit'),
-                        label: Text(unit),
-                        onPressed: _saving ? null : () => _unit.text = unit),
-                ]),
-              ],
-              if (_failed)
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: Text('저장되지 않았습니다. 입력을 유지했습니다. 다시 확인하고 저장해주세요.',
-                      key: ValueKey('sequential-save-error')),
-                ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                key: const ValueKey('sequential-save-next'),
-                onPressed: _saving ? null : () => _save(advance: true),
-                icon: const Icon(Icons.navigate_next),
-                label: Text(_saving
-                    ? '저장 중…'
-                    : next == null
-                        ? '저장 후 마치기'
-                        : '저장 후 다음 well'),
-              ),
-              TextButton(
-                  key: const ValueKey('sequential-skip'),
-                  onPressed: _saving ? null : _skip,
-                  child: Text(next == null ? '저장 없이 마치기' : '저장 없이 건너뛰기')),
-              TextButton(
-                key: const ValueKey('sequential-save-close'),
-                onPressed: _saving ? null : () => _save(advance: false),
-                child: const Text('현재 well 저장 후 닫기'),
-              ),
-            ],
-          ),
-        ),
-      ),
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                    child: Row(children: [
+                      IconButton(
+                          key: const ValueKey('sequential-previous'),
+                          tooltip: '이전 well',
+                          onPressed:
+                              _back.isEmpty || _saving ? null : _previous,
+                          icon: const Icon(Icons.arrow_back)),
+                      Expanded(
+                          child: FilledButton.icon(
+                        key: const ValueKey('sequential-save-next'),
+                        onPressed: _saving ? null : () => _save(advance: true),
+                        icon: const Icon(Icons.navigate_next),
+                        label: Text(_saving
+                            ? '저장 중…'
+                            : next == null
+                                ? '${_well.label} 저장 후 마치기'
+                                : '${_well.label} 저장 → ${next.label}'),
+                      ))
+                    ])),
+              ]))),
     );
   }
 }
