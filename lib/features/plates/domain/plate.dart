@@ -1,3 +1,5 @@
+import 'cell_condition.dart';
+import 'assay_condition.dart';
 import 'plate_analysis_reference.dart';
 import 'plate_exclusion_event.dart';
 import '../../../shared/data/json_validation.dart';
@@ -83,6 +85,8 @@ class PlateSnapshot {
     required this.groups,
     required this.notes,
     required this.importHistory,
+    this.cellOrder = const [],
+    this.mediumOrder = const [],
     this.analysisReferences = const [],
   });
 
@@ -94,6 +98,8 @@ class PlateSnapshot {
         groups: plate.groups,
         notes: plate.notes,
         importHistory: plate.importHistory,
+        cellOrder: plate.cellOrder,
+        mediumOrder: plate.mediumOrder,
         analysisReferences: plate.analysisReferences,
       );
 
@@ -107,6 +113,12 @@ class PlateSnapshot {
           .toList(),
       groups: jsonObjectList(json['groups'], 'groups')
           .map(WellGroup.fromJson)
+          .toList(),
+      cellOrder: jsonObjectList(json['cellOrder'], 'cellOrder')
+          .map(CellCondition.fromJson)
+          .toList(),
+      mediumOrder: jsonObjectList(json['mediumOrder'], 'mediumOrder')
+          .map(AssayCondition.fromJson)
           .toList(),
       notes: json['notes'] as String? ?? '',
       analysisReferences:
@@ -126,6 +138,8 @@ class PlateSnapshot {
   final String name;
   final int rowCount;
   final int columnCount;
+  final List<CellCondition> cellOrder;
+  final List<AssayCondition> mediumOrder;
   final List<Well> wells;
   final List<WellGroup> groups;
   final String notes;
@@ -138,6 +152,8 @@ class PlateSnapshot {
         'columnCount': columnCount,
         'wells': wells.map((well) => well.toJson()).toList(),
         'groups': groups.map((group) => group.toJson()).toList(),
+        'cellOrder': cellOrder.map((c) => c.toJson()).toList(),
+        'mediumOrder': mediumOrder.map((c) => c.toJson()).toList(),
         'notes': notes,
         'analysisReferences':
             analysisReferences.map((item) => item.toJson()).toList(),
@@ -154,6 +170,8 @@ class PlateSnapshot {
         groups: groups,
         notes: notes,
         importHistory: importHistory,
+        cellOrder: cellOrder,
+        mediumOrder: mediumOrder,
         analysisReferences: analysisReferences,
       );
 }
@@ -171,8 +189,12 @@ class Plate {
     this.importHistory = const [],
     this.revisions = const [],
     this.exclusionEvents = const [],
+    List<CellCondition> cellOrder = const [],
+    List<AssayCondition> mediumOrder = const [],
     this.analysisReferences = const [],
-  }) : wells = wells ?? _buildEmptyWells(rowCount, columnCount);
+  })  : _mediumOrder = mediumOrder,
+        _cellOrder = cellOrder,
+        wells = wells ?? _buildEmptyWells(rowCount, columnCount);
 
   factory Plate.fromJson(Map<String, Object?> json) {
     final plate = Plate(
@@ -186,6 +208,12 @@ class Plate {
           .toList(),
       groups: jsonObjectList(json['groups'], 'groups')
           .map(WellGroup.fromJson)
+          .toList(),
+      cellOrder: jsonObjectList(json['cellOrder'], 'cellOrder')
+          .map(CellCondition.fromJson)
+          .toList(),
+      mediumOrder: jsonObjectList(json['mediumOrder'], 'mediumOrder')
+          .map(AssayCondition.fromJson)
           .toList(),
       notes: json['notes'] as String? ?? '',
       analysisReferences:
@@ -209,6 +237,14 @@ class Plate {
     return plate;
   }
 
+  final List<CellCondition> _cellOrder;
+  late final List<CellCondition> cellOrder = List.unmodifiable(
+      {..._cellOrder, ...wells.map((w) => w.cellCondition).nonNulls});
+
+  final List<AssayCondition> _mediumOrder;
+  late final List<AssayCondition> mediumOrder = List.unmodifiable(
+      {..._mediumOrder, ...wells.map((w) => w.assayCondition).nonNulls});
+
   final String id;
   final String experimentId;
   final String name;
@@ -222,6 +258,20 @@ class Plate {
   final List<PlateRevision> revisions;
   final List<PlateExclusionEvent> exclusionEvents;
 
+  ({int target, int entered, int excluded, int unused}) get resultProgress {
+    final used = wells.where((well) => well.isUsed).length;
+    final excluded = wells.where((well) => well.excluded).length;
+    final entered = wells
+        .where((well) => !well.excluded && well.resultValue != null)
+        .length;
+    return (
+      target: used - excluded,
+      entered: entered,
+      excluded: excluded,
+      unused: wells.length - used
+    );
+  }
+
   Map<String, Object?> toJson() {
     return {
       'id': id,
@@ -231,6 +281,8 @@ class Plate {
       'columnCount': columnCount,
       'wells': wells.map((well) => well.toJson()).toList(),
       'groups': groups.map((group) => group.toJson()).toList(),
+      'cellOrder': cellOrder.map((c) => c.toJson()).toList(),
+      'mediumOrder': mediumOrder.map((c) => c.toJson()).toList(),
       'notes': notes,
       'analysisReferences':
           analysisReferences.map((item) => item.toJson()).toList(),
@@ -247,6 +299,8 @@ class Plate {
     String? name,
     int? rowCount,
     int? columnCount,
+    List<CellCondition>? cellOrder,
+    List<AssayCondition>? mediumOrder,
     List<Well>? wells,
     List<WellGroup>? groups,
     String? notes,
@@ -261,6 +315,8 @@ class Plate {
       name: name ?? this.name,
       rowCount: rowCount ?? this.rowCount,
       columnCount: columnCount ?? this.columnCount,
+      cellOrder: cellOrder ?? this.cellOrder,
+      mediumOrder: mediumOrder ?? this.mediumOrder,
       wells: wells ?? this.wells,
       groups: groups ?? this.groups,
       notes: notes ?? this.notes,

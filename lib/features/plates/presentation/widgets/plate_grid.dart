@@ -11,7 +11,6 @@ import '../../application/plate_editor_controller.dart';
 import '../../domain/plate.dart';
 import '../../domain/well.dart';
 import '../../domain/well_group.dart';
-import '../../domain/well_role.dart';
 
 /// View-only condition/result presentation; switching views never changes data.
 class PlateGrid extends StatefulWidget {
@@ -58,10 +57,18 @@ class _PlateGridState extends State<PlateGrid> {
   PlateView get _currentView => widget.view ?? _view;
   bool get _showResults => _currentView == PlateView.results;
   bool get _showCells => _currentView == PlateView.cells;
-  List<CellCondition> get _cellConditions =>
-      widget.plate.wells.map((w) => w.cellCondition).nonNulls.toSet().toList();
-  List<AssayCondition> get _assayConditions =>
-      widget.plate.wells.map((w) => w.assayCondition).nonNulls.toSet().toList();
+  Iterable<CellCondition> get _cellConditions {
+    final active =
+        widget.plate.wells.map((w) => w.cellCondition).nonNulls.toSet();
+    return widget.plate.cellOrder.where(active.contains);
+  }
+
+  Iterable<AssayCondition> get _assayConditions {
+    final active =
+        widget.plate.wells.map((w) => w.assayCondition).nonNulls.toSet();
+    return widget.plate.mediumOrder.where(active.contains);
+  }
+
   final _gridKey = GlobalKey();
   final _viewportKey = GlobalKey();
   final _tableKey = GlobalKey();
@@ -176,22 +183,10 @@ class _PlateGridState extends State<PlateGrid> {
     _moveDrag(pointer);
   }
 
-  bool _isAssigned(Well well) =>
-      well.assayCondition != null ||
-      well.cellCondition != null ||
-      well.groupId != null ||
-      well.role != WellRole.empty ||
-      well.concentrationValue != null ||
-      well.resultValue != null;
-
   @override
   Widget build(BuildContext context) {
     final plate = widget.plate;
-    final measured = plate.wells.where((w) => w.resultValue != null).length;
-    final missing = plate.wells
-        .where((w) => _isAssigned(w) && !w.excluded && w.resultValue == null)
-        .length;
-    final excluded = plate.wells.where((w) => w.excluded).length;
+    final progress = plate.resultProgress;
     final units = plate.wells
         .where((w) => w.resultValue != null)
         .map((w) =>
@@ -233,9 +228,10 @@ class _PlateGridState extends State<PlateGrid> {
           ]),
           if (_showResults) ...[
             const SizedBox(height: 6),
-            Text('입력 $measured개 · 미입력 $missing개 · 제외 $excluded개',
+            Text(
+                '입력 대상 ${progress.target}개 중 ${progress.entered}개 완료 · ${progress.target - progress.entered}개 남음',
                 key: const ValueKey('plate-results-progress')),
-            const Text('미입력은 배치된 well 중 제외되지 않은 항목입니다. ×는 분석 제외입니다.'),
+            Text('분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개'),
             if (fit) const Text('전체 보기: ● 입력됨 / — 미입력 / × 제외 / · 빈 well'),
             if (units.isNotEmpty) Text('결과 단위: ${units.join(' · ')}'),
             const Text('표시값은 반올림됩니다. 정확한 값과 단위는 well 상세에서 확인하세요.'),
@@ -472,6 +468,7 @@ class _PlateGridState extends State<PlateGrid> {
         ? [
             for (final c in _cellConditions)
               (
+                number: widget.plate.cellOrder.indexOf(c) + 1,
                 label: c.label,
                 color: ConditionColors.cell(c),
                 count:
@@ -481,6 +478,7 @@ class _PlateGridState extends State<PlateGrid> {
         : [
             for (final c in _assayConditions)
               (
+                number: widget.plate.mediumOrder.indexOf(c) + 1,
                 label: c.label,
                 color: ConditionColors.medium(c),
                 count: widget.plate.wells
@@ -504,20 +502,20 @@ class _PlateGridState extends State<PlateGrid> {
               child:
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Container(
-                    key: ValueKey('legend-$prefix${i + 1}-color'),
+                    key: ValueKey('legend-$prefix${entries[i].number}-color'),
                     padding:
                         const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                     decoration: BoxDecoration(
                         color: entries[i].color,
                         borderRadius: BorderRadius.circular(6)),
-                    child: Text('$prefix${i + 1}',
+                    child: Text('$prefix${entries[i].number}',
                         style: TextStyle(
                             color: readableForeground(entries[i].color),
                             fontWeight: FontWeight.w700))),
                 const SizedBox(width: 8),
                 Expanded(
                     child: Text(
-                        '$prefix${i + 1} · ${entries[i].label} · ${entries[i].count}개 well')),
+                        '$prefix${entries[i].number} · ${entries[i].label} · ${entries[i].count}개 well')),
               ])),
         const Text('실험군·처리 농도는 well 상세와 요약에서 확인하세요.'),
         Text(_showCells
@@ -575,10 +573,10 @@ class _PlateGridState extends State<PlateGrid> {
           conditionCode: _showCells
               ? well.cellCondition == null
                   ? '—'
-                  : 'C${_cellConditions.indexOf(well.cellCondition!) + 1}'
+                  : 'C${widget.plate.cellOrder.indexOf(well.cellCondition!) + 1}'
               : well.assayCondition == null
                   ? '—'
-                  : 'M${_assayConditions.indexOf(well.assayCondition!) + 1}',
+                  : 'M${widget.plate.mediumOrder.indexOf(well.assayCondition!) + 1}',
           conditionColor: _showCells
               ? well.cellCondition == null
                   ? null
@@ -586,7 +584,7 @@ class _PlateGridState extends State<PlateGrid> {
               : well.assayCondition == null
                   ? null
                   : ConditionColors.medium(well.assayCondition!),
-          assigned: _isAssigned(well),
+          assigned: well.isUsed,
           selected: widget.selectedPositions.contains(position),
           onTap: () => widget.onSelected(position),
           onLongPress: () => widget.onRangeSelected(position),
@@ -734,17 +732,15 @@ class _WellCell extends StatelessWidget {
                 : '${_shortNumber(well.assayCondition!.vehiclePercent)}% v/v';
     final coordinate =
         '${selected ? '✓ ' : ''}${well.label}${results ? '' : ' · $conditionCode'}${well.excluded ? ' ×' : ''}';
-    final content = selected
-        ? '✓'
-        : !results
-            ? conditionCode
-            : well.excluded
-                ? '×'
-                : hasResult
-                    ? '●'
-                    : assigned
-                        ? '—'
-                        : '·';
+    final content = !results
+        ? conditionCode
+        : well.excluded
+            ? '×'
+            : hasResult
+                ? '●'
+                : assigned
+                    ? '—'
+                    : '·';
     return Semantics(
       label: details,
       hint: '탭하여 선택, 길게 눌러 범위 선택',

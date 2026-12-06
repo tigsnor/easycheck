@@ -50,12 +50,7 @@ class _ExperimentResultSummaryState extends State<ExperimentResultSummary> {
                 return const Text(
                     '아직 Plate 기록이 없습니다. 설계에서 배치를 만들거나 결과 입력을 시작하세요.');
               }
-              final used = plate.wells.where((w) => w.isUsed).length;
-              final included = plate.wells
-                  .where((well) => well.resultValue != null && !well.excluded)
-                  .length;
-              final excluded =
-                  plate.wells.where((well) => well.excluded).length;
+              final progress = plate.resultProgress;
               return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -63,8 +58,9 @@ class _ExperimentResultSummaryState extends State<ExperimentResultSummary> {
                         style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 8),
                     Text(
-                        '결과 입력 $included / ${used - excluded} well · 미사용 ${plate.wells.length - used}개'),
-                    Text('분석에 포함된 측정값 $included개 · 분석 제외 표시 $excluded개'),
+                        '입력 대상 ${progress.target}개 중 ${progress.entered}개 완료 · ${progress.target - progress.entered}개 남음'),
+                    Text(
+                        '분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개'),
                     const SizedBox(height: 8),
                     const Text('입력 대상은 사용 중인 well에서 분석 제외 자리를 뺀 수입니다.'),
                   ]);

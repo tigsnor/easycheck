@@ -165,8 +165,8 @@ void main() {
         original.wells.first.concentrationValue);
     await tap(tester, key('plate-cells-view'));
     await tap(tester, key('plate-cells-legend'));
-    expect(find.textContaining('C1 · HEK293 · 5000 cells/mL'), findsOneWidget);
-    expect(find.textContaining('C3 · HeLa · 5000 cells/mL'), findsOneWidget);
+    expect(find.textContaining('C4 · HEK293 · 5000 cells/mL'), findsOneWidget);
+    expect(find.textContaining('C6 · HeLa · 5000 cells/mL'), findsOneWidget);
   });
 
   testWidgets(

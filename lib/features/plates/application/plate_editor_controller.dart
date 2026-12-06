@@ -32,6 +32,7 @@ class PlateEditorController extends ChangeNotifier {
   WellPosition? _rangeAnchor;
 
   void selectRectangle(WellPosition start, WellPosition end) {
+    _previousRange = null;
     _selectedPosition = end;
     _selectedPositions = _rectangle(start, end).toSet();
     _rangeAnchor = null;
@@ -63,7 +64,25 @@ class PlateEditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Set<WellPosition>? _previousRange;
+  WellPosition? _previousPosition;
+  bool get canRestoreSelection => _previousRange != null;
+
+  void restoreSelection() {
+    final range = _previousRange;
+    if (range == null) return;
+    _selectedPositions = range;
+    _selectedPosition = _previousPosition;
+    _previousRange = null;
+    _rangeAnchor = null;
+    notifyListeners();
+  }
+
   void selectWell(WellPosition position) {
+    if (_selectedPositions.length > 1 && _rangeAnchor == null) {
+      _previousRange = Set.unmodifiable(_selectedPositions);
+      _previousPosition = _selectedPosition;
+    }
     _selectedPosition = position;
     final anchor = _rangeAnchor;
     _selectedPositions =
@@ -73,6 +92,7 @@ class PlateEditorController extends ChangeNotifier {
   }
 
   void selectRangeTo(WellPosition position) {
+    _previousRange = null;
     final anchor = _selectedPosition ?? _rangeAnchor ?? position;
     _selectedPosition = position;
     _selectedPositions = _rectangle(anchor, position).toSet();
@@ -81,6 +101,7 @@ class PlateEditorController extends ChangeNotifier {
   }
 
   void selectRow(int rowIndex, int columnCount) {
+    _previousRange = null;
     _selectedPosition = WellPosition(rowIndex: rowIndex, columnIndex: 0);
     _selectedPositions = {
       for (var column = 0; column < columnCount; column++)
@@ -91,6 +112,7 @@ class PlateEditorController extends ChangeNotifier {
   }
 
   void selectColumn(int columnIndex, int rowCount) {
+    _previousRange = null;
     _selectedPosition = WellPosition(rowIndex: 0, columnIndex: columnIndex);
     _selectedPositions = {
       for (var row = 0; row < rowCount; row++)
@@ -130,6 +152,7 @@ class PlateEditorController extends ChangeNotifier {
   void selectMatchingCondition(Plate plate) {
     final positions = matchingConditionPositions(plate);
     if (positions.isEmpty) return;
+    _previousRange = null;
     _selectedPositions = Set.unmodifiable(positions);
     _rangeAnchor = null;
     notifyListeners();
@@ -143,6 +166,7 @@ class PlateEditorController extends ChangeNotifier {
   }
 
   void clearSelection() {
+    _previousRange = null;
     if (_selectedPosition == null && _selectedPositions.isEmpty) {
       return;
     }

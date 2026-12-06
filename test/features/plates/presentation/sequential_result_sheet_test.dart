@@ -67,6 +67,28 @@ void main() {
   }
 
   testWidgets(
+      'keyboard and pinned action return to a corrected result and resume the selected route',
+      (tester) async {
+    final saved = <Well>[];
+    await show(tester,
+        selection: {'A1', 'B2', 'C3'}.map(WellPosition.fromLabel).toSet(),
+        save: (w) async {
+      saved.add(w);
+      return true;
+    });
+    await tester.enterText(key('sequential-value'), '2');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    expect(find.text('B2 · 결과 연속 입력'), findsOneWidget);
+    await tap(tester, 'sequential-previous');
+    expect(tester.widget<TextField>(key('sequential-value')).controller!.text,
+        '2.0');
+    await tester.enterText(key('sequential-value'), '3');
+    await tap(tester, 'sequential-save-next');
+    expect(find.text('B2 · 결과 연속 입력'), findsOneWidget);
+    expect(saved.map((w) => w.resultValue), [2, 3]);
+  });
+  testWidgets(
       'frozen discontiguous selection starts at first well, reorders remaining wells and never writes outside it',
       (tester) async {
     final selection =
@@ -206,7 +228,10 @@ void main() {
     });
     await tester.ensureVisible(key('sequential-value'));
     await tester.enterText(key('sequential-value'), '1.25');
-    await tap(tester, 'sequential-save-next');
+    await tester.pumpAndSettle();
+    expect(key('sequential-save-next').hitTestable(), findsOneWidget);
+    await tester.tap(key('sequential-save-next'));
+    await tester.pumpAndSettle();
     expect(saved.single.resultValue, 1.25);
     expect(find.text('A2 · 결과 연속 입력'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -330,7 +355,7 @@ void main() {
       saved.add(w);
       return true;
     });
-    expect(find.text('저장 후 마치기'), findsOneWidget);
+    expect(find.text('H12 저장 후 마치기'), findsOneWidget);
     for (final value in ['', 'NaN', 'Infinity', 'oops']) {
       await tester.enterText(key('sequential-value'), value);
       await tap(tester, 'sequential-save-next');
