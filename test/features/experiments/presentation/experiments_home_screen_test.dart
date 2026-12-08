@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:easycheck/features/experiments/data/deleted_experiment_repository.dart';
 import 'package:easycheck/features/attachments/domain/experiment_attachment.dart';
 import '../../../support/deleted_experiment_fixture.dart';
@@ -23,9 +25,11 @@ class FakeExperimentRepository implements ExperimentRepository {
   FakeExperimentRepository(this.experiments);
 
   final List<Experiment> experiments;
+  Future<void>? writeDelay;
 
   @override
   Future<void> deleteExperiment(String id) async {
+    await writeDelay;
     experiments.removeWhere((experiment) => experiment.id == id);
   }
 
@@ -34,6 +38,7 @@ class FakeExperimentRepository implements ExperimentRepository {
 
   @override
   Future<void> saveExperiment(Experiment experiment) async {
+    await writeDelay;
     final index = experiments.indexWhere((item) => item.id == experiment.id);
     if (index == -1) {
       experiments.add(experiment);
@@ -96,6 +101,8 @@ class FakePlateTemplateRepository implements PlateTemplateRepository {
       : templates = [...templates];
 
   final List<PlateTemplate> templates;
+  Future<void>? loadDelay;
+  int loadCount = 0;
 
   @override
   Future<void> deleteTemplate(String id) async {
@@ -103,7 +110,11 @@ class FakePlateTemplateRepository implements PlateTemplateRepository {
   }
 
   @override
-  Future<List<PlateTemplate>> loadTemplates() async => [...templates];
+  Future<List<PlateTemplate>> loadTemplates() async {
+    loadCount++;
+    await loadDelay;
+    return [...templates];
+  }
 
   @override
   Future<void> saveTemplate(PlateTemplate template) async {
@@ -129,6 +140,33 @@ class _DesignPlateRepository implements PlateRepository {
 }
 
 void main() {
+  testWidgets('rapid create taps load once and a failed load can be retried',
+      (tester) async {
+    final gate = Completer<void>();
+    final templates = FakePlateTemplateRepository()..loadDelay = gate.future;
+    await tester.pumpWidget(MaterialApp(
+        home: ExperimentsHomeScreen(
+      repository: FakeExperimentRepository([]),
+      plateTemplateRepository: templates,
+    )));
+    await tester.pumpAndSettle();
+    final create = find.byType(FloatingActionButton);
+    await tester.tap(create);
+    await tester.tap(find.byTooltip('새 실험'));
+    await tester.pump();
+    expect(templates.loadCount, 1);
+    expect(find.text('템플릿 불러오는 중…'), findsOneWidget);
+    gate.completeError(StateError('read failed'));
+    await tester.pumpAndSettle();
+    expect(find.text('템플릿 불러오는 중…'), findsNothing);
+    expect(find.textContaining('템플릿을 불러오지 못했습니다'), findsOneWidget);
+    templates.loadDelay = null;
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(find.text('새 실험 노트'), findsOneWidget);
+    expect(templates.loadCount, 2);
+  });
+
   testWidgets(
       'confirms design duplication and opens the copied layout through details',
       (tester) async {
@@ -496,9 +534,17 @@ void main() {
 
       expect(find.text('실험을 삭제할까요?'), findsOneWidget);
       expect(repository.experiments, hasLength(1));
+      final deletion = Completer<void>();
+      final restoration = Completer<void>();
+      if (recovery == 'undo') repository.writeDelay = deletion.future;
       await tester.tap(
         find.byKey(const ValueKey('confirm-delete-experiment-button')),
       );
+      if (recovery == 'undo') {
+        await tester.pump();
+        expect(find.text('삭제 중 · Delete safety test'), findsOneWidget);
+        deletion.complete();
+      }
       await tester.pumpAndSettle();
 
       if (recovery == 'save failure') {
@@ -514,7 +560,13 @@ void main() {
         expect(find.text('실행 취소'), findsOneWidget);
       }
       if (recovery == 'undo' || recovery == 'accessible') {
+        if (recovery == 'undo') repository.writeDelay = restoration.future;
         await tester.tap(find.text('실행 취소'));
+        if (recovery == 'undo') {
+          await tester.pump();
+          expect(find.text('복구 중 · Delete safety test'), findsOneWidget);
+          restoration.complete();
+        }
       } else {
         if (recovery == 'close' || recovery == 'narrow') {
           await tester.tap(find.descendant(

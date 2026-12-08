@@ -101,11 +101,14 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
   bool _isDuplicateOpen = false;
 
   bool _isDeletingOrRecovering = false;
+  String? _homeActionMessage;
+
   bool get _isDataBusy =>
       _isRestoring ||
       _isDuplicating ||
       _isPreparingBackup ||
-      _isDeletingOrRecovering;
+      _isDeletingOrRecovering ||
+      _homeActionMessage != null;
   DateTime get _now => widget.now?.call() ?? DateTime.now();
   bool get _hasFilters =>
       _query.isNotEmpty || _statusFilter != null || _projectFilter != null;
@@ -381,6 +384,14 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
     final now = _now;
     final urgent = ExperimentHomeOverview.urgentTasks(experiments, now);
 
+    final progressMessage = _homeActionMessage ??
+        (_isRestoring
+            ? '백업 복원 중…'
+            : _isDuplicating
+                ? '실험 설계 복제 중…'
+                : _isPreparingBackup
+                    ? '백업 준비 중…'
+                    : null);
     return PopScope(
       canPop: !_isDataBusy,
       child: Stack(children: [
@@ -590,12 +601,27 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                 label: const Text('새 실험'),
               ),
             )),
-        if (_isRestoring || _isDuplicating || _isPreparingBackup)
+        if (progressMessage != null) ...[
           const Positioned.fill(
-              child: ColoredBox(
-            color: Color(0x99000000),
-            child: Center(child: CircularProgressIndicator()),
-          )),
+              child: ModalBarrier(dismissible: false, color: Colors.black54)),
+          Center(
+              child: SafeArea(
+                  child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const CircularProgressIndicator(),
+                const SizedBox(height: 12),
+                Semantics(
+                    liveRegion: true,
+                    child: Text(progressMessage,
+                        textAlign: TextAlign.center,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis)),
+              ]),
+            ),
+          ))),
+        ],
       ]),
     );
   }
@@ -722,13 +748,21 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
     }
   }
 
+  void _finishDeletionOrRecovery() {
+    if (!mounted) return;
+    setState(() {
+      _isDeletingOrRecovering = false;
+      _homeActionMessage = null;
+    });
+  }
+
   Future<void> _deleteExperiment(Experiment experiment) async {
     if (_isDataBusy) return;
     setState(() => _isDeletingOrRecovering = true);
     try {
       await _deleteExperimentRecord(experiment);
     } finally {
-      if (mounted) setState(() => _isDeletingOrRecovering = false);
+      _finishDeletionOrRecovery();
     }
   }
 
@@ -757,6 +791,8 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
       return;
     }
 
+    if (!mounted) return;
+    setState(() => _homeActionMessage = '삭제 중 · ${experiment.title}');
     Plate? deletedPlate;
     try {
       deletedPlate = await widget.plateRepository.loadPlate(experiment.id);
@@ -811,7 +847,10 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
 
   Future<void> _showDeletedExperiments() async {
     if (_isDataBusy) return;
-    setState(() => _isDeletingOrRecovering = true);
+    setState(() {
+      _isDeletingOrRecovering = true;
+      _homeActionMessage = '최근 삭제한 작업 불러오는 중…';
+    });
     try {
       final entries = await widget.deletedRepository.load();
       final existing =
@@ -821,6 +860,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
           .toList()
         ..sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
       if (!mounted) return;
+      setState(() => _homeActionMessage = null);
       final selected =
           await Navigator.of(context).push<DeletedExperiment>(MaterialPageRoute(
               builder: (context) => Scaffold(
@@ -852,7 +892,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
     } on Object catch (error) {
       if (mounted) _showError('삭제한 작업을 불러오지 못했습니다: $error');
     } finally {
-      if (mounted) setState(() => _isDeletingOrRecovering = false);
+      _finishDeletionOrRecovery();
     }
   }
 
@@ -863,12 +903,13 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
     try {
       await _restoreDeletedRecord(experiment: experiment, plate: plate);
     } finally {
-      if (mounted) setState(() => _isDeletingOrRecovering = false);
+      _finishDeletionOrRecovery();
     }
   }
 
   Future<void> _restoreDeletedRecord(
       {required Experiment experiment, required Plate? plate}) async {
+    setState(() => _homeActionMessage = '복구 중 · ${experiment.title}');
     try {
       final existing = await widget.repository.loadExperiments();
       if (existing.any((e) => e.id == experiment.id)) {
@@ -1028,6 +1069,8 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
   }
 
   Future<void> _showCreateExperimentSheet() async {
+    if (_isDataBusy) return;
+    setState(() => _homeActionMessage = '템플릿 불러오는 중…');
     final List<PlateTemplate> templates;
     try {
       templates = DefaultPlateTemplates.mergeWithSaved(
@@ -1038,6 +1081,8 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
         _showError('Plate 템플릿을 불러오지 못했습니다: $error');
       }
       return;
+    } finally {
+      if (mounted) setState(() => _homeActionMessage = null);
     }
     if (!mounted) return;
 
