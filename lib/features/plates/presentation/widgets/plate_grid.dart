@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../shared/models/well_position.dart';
 import '../../../../shared/presentation/readable_foreground.dart';
@@ -109,6 +110,7 @@ class _PlateGridState extends State<PlateGrid> {
 
   void _beginDrag(WellPosition start, Offset pointer) {
     _stopDrag();
+    unawaited(HapticFeedback.selectionClick());
     _dragStart = start;
     _dragEnd = start;
     _pointer = pointer;

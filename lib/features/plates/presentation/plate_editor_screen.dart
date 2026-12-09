@@ -1198,13 +1198,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       ),
     );
     if (draft == null || !mounted) return;
-    if (plate.wells
-        .where((w) => positions.contains(w.position))
-        .every((w) => w.cellCondition == draft.applyTo(w.cellCondition))) {
-      _editorController.setView(PlateView.cells);
-      return;
-    }
-    final saved = await _savePlate(
+    await _saveConditionEdit(
+        plate,
         plate.copyWith(wells: [
           for (final well in plate.wells)
             positions.contains(well.position)
@@ -1212,9 +1207,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                     cellCondition: draft.applyTo(well.cellCondition))
                 : well,
         ]),
+        positions,
+        PlateView.cells,
         changeSummary:
             '세포 조건 지정: ${positions.map((p) => p.label).join(', ')} · ${draft.description}');
-    if (saved && mounted) _editorController.setView(PlateView.cells);
   }
 
   Future<void> _assignAssayConditions() async {
@@ -1241,13 +1237,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       ),
     );
     if (draft == null || !mounted) return;
-    if (plate.wells
-        .where((w) => positions.contains(w.position))
-        .every((w) => w.assayCondition == draft.applyTo(w.assayCondition))) {
-      _editorController.setView(PlateView.medium);
-      return;
-    }
-    final saved = await _savePlate(
+    await _saveConditionEdit(
+        plate,
         plate.copyWith(wells: [
           for (final well in plate.wells)
             positions.contains(well.position)
@@ -1255,9 +1246,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                     assayCondition: draft.applyTo(well.assayCondition))
                 : well,
         ]),
+        positions,
+        PlateView.medium,
         changeSummary:
             '배지·용매 조건 지정: ${positions.map((p) => p.label).join(', ')} · ${draft.description}');
-    if (saved && mounted) _editorController.setView(PlateView.medium);
   }
 
   Future<void> _calculateMediumChange() async {
@@ -1288,14 +1280,55 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       plan: draft.plan,
       finalMedium: draft.finalMedium,
     );
-    if (jsonEncode(updated.toJson()) == jsonEncode(plate.toJson())) {
-      _editorController.setView(PlateView.medium);
-      return;
-    }
-    final saved = await _savePlate(updated,
+    await _saveConditionEdit(plate, updated, positions, PlateView.medium,
         changeSummary:
             '추가·교체 계산 조건 기록: ${positions.map((p) => p.label).join(', ')}\n${draft.plan.description}\n최종 배지 ${draft.finalMedium}');
-    if (saved && mounted) _editorController.setView(PlateView.medium);
+  }
+
+  Future<void> _saveConditionEdit(
+      Plate before, Plate after, Set<WellPosition> positions, PlateView view,
+      {required String changeSummary}) async {
+    final isCell = view == PlateView.cells;
+    final label = isCell ? '세포' : '배지';
+    final codes = <String>{};
+    var count = 0;
+    for (final next
+        in after.wells.where((w) => positions.contains(w.position))) {
+      final old = before.wellAt(next.position);
+      if (isCell) {
+        if (next.cellCondition == old.cellCondition) continue;
+        codes.add(next.cellCondition == null
+            ? '조건 해제'
+            : 'C${after.cellOrder.indexOf(next.cellCondition!) + 1}');
+      } else {
+        // Medium replacement can change volumes or concentrations even with the same medium.
+        if (old.assayCondition == next.assayCondition &&
+            old.volumeValue == next.volumeValue &&
+            old.volumeUnit == next.volumeUnit &&
+            old.concentrationValue == next.concentrationValue &&
+            old.concentrationUnit == next.concentrationUnit) {
+          continue;
+        }
+        codes.add(next.assayCondition == null
+            ? '조건 해제'
+            : 'M${after.mediumOrder.indexOf(next.assayCondition!) + 1}');
+      }
+      count++;
+    }
+    if (count == 0) {
+      _editorController.setView(view);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('$label · 변경된 well 없음')));
+      return;
+    }
+
+    final description =
+        codes.length == 1 ? codes.single : '조건 ${codes.length}종';
+    final saved = await _savePlate(after,
+        changeSummary: changeSummary,
+        successMessage: '$label $description · $count개 well 변경');
+    if (saved && mounted) _editorController.setView(view);
   }
 
   Future<void> _editSelectedWell() async {
