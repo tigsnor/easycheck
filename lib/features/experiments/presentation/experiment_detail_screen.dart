@@ -253,6 +253,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                             children: [
                               Text(
                                   '${_pendingTask!.task.title}: 단계 기록을 저장하지 못했습니다.'),
+                              if (_pendingTask!.task.isCompleted)
+                                Text(
+                                    '미저장 기록 · ${_completedLabel(_pendingTask!.task)}'),
                               const Text(
                                   '처음 누른 시각으로 다시 저장합니다. 알림은 저장된 기록을 따릅니다.'),
                               Wrap(spacing: 8, children: [
@@ -2010,35 +2013,35 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
       '${_dateTimeLabel(startedAt)} 시작 · ${_durationLabel(DateTime.now().difference(startedAt))} 경과',
     );
   }
+}
 
-  String _completedLabel(ExperimentTask task) {
-    final completedAt = task.completedAt;
-    final startedAt = task.startedAt;
-    final completed =
-        completedAt == null ? '완료 시각 미기록' : '${_dateTimeLabel(completedAt)} 완료';
-    if (startedAt == null) return '$completed · 시작 시각 미기록';
-    if (completedAt == null) {
-      return '$completed · ${_dateTimeLabel(startedAt)} 시작';
-    }
-    return '${_dateTimeLabel(completedAt)} 완료 · ${_durationLabel(completedAt.difference(startedAt))}';
+String _completedLabel(ExperimentTask task) {
+  final completedAt = task.completedAt;
+  final startedAt = task.startedAt;
+  final completed =
+      completedAt == null ? '완료 시각 미기록' : '${_dateTimeLabel(completedAt)} 완료';
+  if (startedAt == null) return '$completed · 시작 시각 미기록';
+  if (completedAt == null) {
+    return '$completed · ${_dateTimeLabel(startedAt)} 시작';
   }
+  return '${_dateTimeLabel(completedAt)} 완료 · ${_durationLabel(completedAt.difference(startedAt))}';
+}
 
-  String _dateTimeLabel(DateTime timestamp) {
-    final value = timestamp.toLocal();
-    String twoDigits(int number) => number.toString().padLeft(2, '0');
-    return '${value.year}.${twoDigits(value.month)}.${twoDigits(value.day)} ${twoDigits(value.hour)}:${twoDigits(value.minute)}';
-  }
+String _dateTimeLabel(DateTime timestamp) {
+  final value = timestamp.toLocal();
+  String twoDigits(int number) => number.toString().padLeft(2, '0');
+  return '${value.year}.${twoDigits(value.month)}.${twoDigits(value.day)} ${twoDigits(value.hour)}:${twoDigits(value.minute)}';
+}
 
-  String _durationLabel(Duration duration) {
-    final safeSeconds = duration.isNegative ? 0 : duration.inSeconds;
-    final hours = safeSeconds ~/ 3600;
-    final minutes = (safeSeconds % 3600) ~/ 60;
-    final seconds = safeSeconds % 60;
-    String twoDigits(int number) => number.toString().padLeft(2, '0');
-    return hours > 0
-        ? '$hours:${twoDigits(minutes)}:${twoDigits(seconds)}'
-        : '${twoDigits(minutes)}:${twoDigits(seconds)}';
-  }
+String _durationLabel(Duration duration) {
+  final safeSeconds = duration.isNegative ? 0 : duration.inSeconds;
+  final hours = safeSeconds ~/ 3600;
+  final minutes = (safeSeconds % 3600) ~/ 60;
+  final seconds = safeSeconds % 60;
+  String twoDigits(int number) => number.toString().padLeft(2, '0');
+  return hours > 0
+      ? '$hours:${twoDigits(minutes)}:${twoDigits(seconds)}'
+      : '${twoDigits(minutes)}:${twoDigits(seconds)}';
 }
 
 class _TaskTimerButton extends StatelessWidget {
