@@ -4,6 +4,7 @@ import 'package:easycheck/features/plates/presentation/widgets/plate_grid.dart';
 import 'package:easycheck/shared/models/well_position.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -91,6 +92,32 @@ void main() {
             of: find.byKey(const ValueKey('well-A1')),
             matching: find.text('—')),
         findsOneWidget);
+  });
+
+  testWidgets('only the start of each range drag triggers selection feedback',
+      (tester) async {
+    await showGrid(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final haptics = <Object?>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'HapticFeedback.vibrate') haptics.add(call.arguments);
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    final start = tester.getCenter(find.byKey(const ValueKey('well-A1')));
+    await tester.tapAt(start);
+    await tester.dragFrom(start, const Offset(40, 0));
+    expect(haptics, isEmpty);
+    for (var i = 1; i <= 2; i++) {
+      final gesture = await tester.startGesture(start);
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveBy(const Offset(55, 0));
+      await gesture.moveBy(const Offset(0, 55));
+      await tester.pump(const Duration(milliseconds: 100));
+      await gesture.up();
+      expect(haptics, List.filled(i, 'HapticFeedbackType.selectionClick'));
+    }
   });
 
   testWidgets('allows screen readers to select a well and start a range',

@@ -68,6 +68,7 @@ void main() {
     final repo = await open(tester, plate: original);
     await edit(tester, 'row-header-A');
     await enter(tester, dmsoLow);
+    expect(find.text('배지 M1 · 12개 well 변경'), findsOneWidget);
     expect(
         tester
             .widget<ChoiceChip>(find.byKey(const ValueKey('plate-medium-view')))
@@ -91,6 +92,7 @@ void main() {
         dmsoLow.medium);
     await tap(tester, key('apply-assay-condition'));
     expect(repo.saveCount, count);
+    expect(find.text('배지 · 변경된 well 없음'), findsOneWidget);
   });
 
   testWidgets(

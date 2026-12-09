@@ -211,10 +211,25 @@ void main() {
     await tap(tester, key('clear-cell-condition'));
     await tap(tester, find.widgetWithText(FilledButton, '세포 조건 해제'));
     expect(repo.plate!.wells.first.cellCondition, isNull);
+    expect(find.text('세포 조건 해제 · 1개 well 변경'), findsOneWidget);
     expect(repo.plate!.wells.first.note, 'memo');
     expect(repo.plate!.wells.first.concentrationValue, 2);
     expect(repo.plate!.revisions.single.snapshot!.wells.first.cellCondition,
         hekLow);
+  });
+
+  testWidgets('applying an existing cell condition counts only changed wells',
+      (tester) async {
+    final base = empty();
+    await open(tester,
+        plate: base.copyWith(wells: [
+          base.wells.first.copyWith(cellCondition: hekLow),
+          ...base.wells.skip(1),
+        ]));
+    await edit(tester, 'row-header-A');
+    await tap(tester, find.widgetWithText(ActionChip, hekLow.label));
+    await tap(tester, key('apply-cell-condition'));
+    expect(find.text('세포 C1 · 11개 well 변경'), findsOneWidget);
   });
 
   testWidgets('mixed selection is explicit and closing protects edited fields',
