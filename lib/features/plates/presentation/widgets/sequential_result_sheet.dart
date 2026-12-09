@@ -14,12 +14,14 @@ class SequentialResultSheet extends StatefulWidget {
     this.selectedPositions = const {},
     this.recentUnits = const [],
     this.onUnitSaved,
+    this.onFinished,
     super.key,
   });
 
   final Set<WellPosition> selectedPositions;
   final List<String> recentUnits;
   final ValueChanged<String>? onUnitSaved;
+  final void Function(int saved, int skipped)? onFinished;
   final Plate plate;
   final WellPosition start;
   final Future<bool> Function(Well) onSave;
@@ -129,7 +131,12 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   }
 
   Future<void> _selectScope(bool selectionOnly) async {
-    if (_saving || _confirming || selectionOnly == _selectionOnly) return;
+    if (_allowPop ||
+        _saving ||
+        _confirming ||
+        selectionOnly == _selectionOnly) {
+      return;
+    }
     WellPosition? target = _well.position;
     if (selectionOnly && !_selection.contains(target)) {
       target =
@@ -162,7 +169,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   }
 
   Future<void> _previous() async {
-    if (_saving || _confirming || _back.isEmpty) return;
+    if (_allowPop || _saving || _confirming || _back.isEmpty) return;
     if (_dirty &&
         !await _discardForMove('현재 입력을 버리고 이전 well로 이동할까요?', '입력 버리고 이동')) {
       return;
@@ -179,7 +186,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   }
 
   Future<void> _skip() async {
-    if (_saving || _confirming) return;
+    if (_allowPop || _saving || _confirming) return;
     if (_dirty &&
         !await _discardForMove('현재 well의 입력을 버리고 건너뛸까요?', '입력 버리고 건너뛰기')) {
       return;
@@ -188,7 +195,9 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     final next = _next;
     final previous = _well;
     _visited.add(previous.position);
-    _skipped.add(previous.position);
+    if (!_savedWells.containsKey(previous.position)) {
+      _skipped.add(previous.position);
+    }
     if (next == null) {
       await _pop();
       return;
@@ -203,7 +212,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   }
 
   void _insertNumberText(String text) {
-    if (_saving || _confirming) return;
+    if (_allowPop || _saving || _confirming) return;
     final selection = _value.selection;
     final start = selection.isValid ? selection.start : _value.text.length;
     final end = selection.isValid ? selection.end : start;
@@ -236,7 +245,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   }
 
   Future<void> _close() async {
-    if (_saving || _confirming) return;
+    if (_allowPop || _saving || _confirming) return;
     if (_dirty) {
       _confirming = true;
       final discard = await showDialog<bool>(
@@ -261,6 +270,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   }
 
   Future<void> _pop() async {
+    if (_allowPop) return;
     setState(() => _allowPop = true);
     // Update PopScope before popping; it must still block back while saving.
     await WidgetsBinding.instance.endOfFrame;
@@ -268,7 +278,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   }
 
   Future<void> _save({required bool advance}) async {
-    if (_saving || _confirming) return;
+    if (_allowPop || _saving || _confirming) return;
     final value = double.tryParse(_value.text.trim());
     if (value == null || !value.isFinite) {
       setState(() => _error = '유한한 숫자를 입력해주세요. 0도 결과값으로 저장됩니다.');
@@ -332,7 +342,11 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     return PopScope(
       canPop: _allowPop || (!_saving && !_dirty),
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) _close();
+        if (didPop) {
+          widget.onFinished?.call(_savedWells.length, _skipped.length);
+        } else {
+          _close();
+        }
       },
       child: SafeArea(
           top: false,

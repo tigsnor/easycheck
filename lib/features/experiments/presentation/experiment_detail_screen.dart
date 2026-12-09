@@ -93,6 +93,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     ExperimentTask before,
     ExperimentTask task
   })? _pendingTask;
+  String? _lastFinishedTaskMessage;
 
   bool _allowPop = false;
   DateTime? _lastSavedAt;
@@ -310,7 +311,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   void _selectSection(int index) {
     if (_isSaving) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _section = index);
+    setState(() {
+      _section = index;
+      _lastFinishedTaskMessage = null;
+    });
   }
 
   List<Widget> _designContent() => [
@@ -467,6 +471,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                   child: Text(
                       widget.reminderTarget!.message(_persistedExperiment)))),
         _ExperimentChecklistCard(
+          lastFinishedTaskMessage: _lastFinishedTaskMessage,
           onManage: _canManageProtocol ? _manageProtocol : null,
           canRecord: !_hasEditedSavedProtocol,
           protocolDraftPending: _hasEditedSavedProtocol,
@@ -830,7 +835,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                 before: _persistedExperiment.copyWith(revisions: [])),
         ]);
     setState(() {
-      _tasks = [for (final item in _tasks) item.id == task.id ? task : item];
+      _lastFinishedTaskMessage = null;
       _pendingTask = (experiment: updated, before: before, task: task);
     });
     await _commitTask();
@@ -865,6 +870,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           pending.experiment.tasks.map((task) => task.toJson()).toList();
       _savedFingerprint = jsonEncode(baseline);
       _persistedExperiment = pending.experiment;
+      final task = pending.task;
+      _tasks = [for (final item in _tasks) item.id == task.id ? task : item];
+      if (!pending.before.isFinished && task.isFinished) {
+        _lastFinishedTaskMessage =
+            '${task.title} · ${task.isSkipped ? '생략' : '완료'} 기록 저장됨';
+      }
       _lastSavedAt = pending.experiment.updatedAt;
       _pendingTask = null;
       _isSaving = false;
@@ -891,10 +902,6 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                 ]));
     if (discard != true || !mounted) return;
     setState(() {
-      _tasks = [
-        for (final item in _tasks)
-          item.id == pending.task.id ? pending.before : item
-      ];
       _pendingTask = null;
       _saveError = null;
     });
@@ -1331,6 +1338,7 @@ class _ExperimentChecklistCard extends StatefulWidget {
     required this.onRecord,
     required this.recordStatus,
     required this.historyEnabled,
+    this.lastFinishedTaskMessage,
     this.focusTaskId,
     this.focusLabel = '선택한 단계',
   });
@@ -1338,6 +1346,7 @@ class _ExperimentChecklistCard extends StatefulWidget {
   final VoidCallback? onManage;
   final bool canRecord, protocolDraftPending;
   final bool historyEnabled;
+  final String? lastFinishedTaskMessage;
   final String? focusTaskId;
   final String focusLabel;
   final Future<void> Function(ExperimentTask task) onRecord;
@@ -1637,6 +1646,11 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
               const Text('구성 편집은 저장 처리 후 또는 완료·보관 잠금을 해제한 뒤 가능합니다.'),
             if (widget.protocolDraftPending)
               const Text('단계 구성 변경이 아직 저장되지 않았습니다. 상단에서 저장한 뒤 실행해주세요.'),
+            if (widget.lastFinishedTaskMessage case final message?)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Semantics(liveRegion: true, child: Text(message)),
+              ),
             ..._focusedTasks(),
             ExpansionTile(
               key: const PageStorageKey('all-experiment-tasks'),

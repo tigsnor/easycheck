@@ -300,10 +300,14 @@ void main() {
     await open(tester);
     fail = true;
     await key(tester, 'focused-task-a');
+    expect(find.text('반응 A · 완료 기록 저장됨'), findsNothing);
+    await reveal(tester, find.byKey(const ValueKey('focused-task-a')));
     final completed = attempts.single.tasks.first.completedAt;
     await tester.pump(const Duration(seconds: 10));
     fail = false;
     await key(tester, 'retry-task-record');
+    await reveal(tester, find.text('반응 A · 완료 기록 저장됨'));
+    expect(find.byKey(const ValueKey('focused-task-b')), findsOneWidget);
     expect(stored.tasks.first.completedAt, completed);
     expect(stored.tasks.first.startedAt, start);
     expect(stored.status, ExperimentStatus.inProgress);
@@ -659,6 +663,7 @@ void main() {
     await tap(tester, find.widgetWithText(FilledButton, '단계 변경 취소'));
     fail = false;
     await resetTask(tester, 'focused-skip-a', '시료 부족');
+    await reveal(tester, find.text('반응 A · 생략 기록 저장됨'));
     expect(stored.tasks.first.isSkipped, true);
     expect(stored.tasks.first.isCompleted, false);
     expect(stored.tasks.first.executionHistory, hasLength(1));

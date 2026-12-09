@@ -346,6 +346,7 @@ void main() {
     await save('2');
     expect(find.text('B2 · 결과 연속 입력'), findsOneWidget);
     await save('3');
+    expect(find.text('이번 입력 · 저장 3개 · 건너뜀 1개'), findsOneWidget);
     expect(find.byKey(const ValueKey('sequential-value')), findsNothing);
     expect(repository.saveCount, 3);
     expect(
@@ -414,6 +415,7 @@ void main() {
     expect(repository.plate!.revisions.map((r) => r.summary),
         ['결과 연속 입력: A2', '결과 연속 입력: A3']);
     expect(find.text('1개 well 선택됨 · A3'), findsOneWidget);
+    expect(find.text('이번 입력 · 저장 2개 · 건너뜀 0개'), findsOneWidget);
     await tester.tap(find.byTooltip('마지막 Plate 변경 실행 취소'));
     await tester.pumpAndSettle();
     expect(repository.plate!.wells[1].resultValue, 0);
