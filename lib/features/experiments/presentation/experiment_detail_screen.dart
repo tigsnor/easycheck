@@ -93,6 +93,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     ExperimentTask before,
     ExperimentTask task
   })? _pendingTask;
+  String? _lastFinishedTaskMessage;
 
   bool _allowPop = false;
   DateTime? _lastSavedAt;
@@ -252,6 +253,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                             children: [
                               Text(
                                   '${_pendingTask!.task.title}: 단계 기록을 저장하지 못했습니다.'),
+                              if (_pendingTask!.task.isCompleted)
+                                Text(
+                                    '미저장 기록 · ${_completedLabel(_pendingTask!.task)}'),
                               const Text(
                                   '처음 누른 시각으로 다시 저장합니다. 알림은 저장된 기록을 따릅니다.'),
                               Wrap(spacing: 8, children: [
@@ -310,7 +314,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   void _selectSection(int index) {
     if (_isSaving) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _section = index);
+    setState(() {
+      _section = index;
+      _lastFinishedTaskMessage = null;
+    });
   }
 
   List<Widget> _designContent() => [
@@ -467,6 +474,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                   child: Text(
                       widget.reminderTarget!.message(_persistedExperiment)))),
         _ExperimentChecklistCard(
+          lastFinishedTaskMessage: _lastFinishedTaskMessage,
           onManage: _canManageProtocol ? _manageProtocol : null,
           canRecord: !_hasEditedSavedProtocol,
           protocolDraftPending: _hasEditedSavedProtocol,
@@ -830,7 +838,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                 before: _persistedExperiment.copyWith(revisions: [])),
         ]);
     setState(() {
-      _tasks = [for (final item in _tasks) item.id == task.id ? task : item];
+      _lastFinishedTaskMessage = null;
       _pendingTask = (experiment: updated, before: before, task: task);
     });
     await _commitTask();
@@ -865,6 +873,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           pending.experiment.tasks.map((task) => task.toJson()).toList();
       _savedFingerprint = jsonEncode(baseline);
       _persistedExperiment = pending.experiment;
+      final task = pending.task;
+      _tasks = [for (final item in _tasks) item.id == task.id ? task : item];
+      if (!pending.before.isFinished && task.isFinished) {
+        _lastFinishedTaskMessage =
+            '${task.title} · ${task.isSkipped ? '생략' : '완료'} 기록 저장됨';
+      }
       _lastSavedAt = pending.experiment.updatedAt;
       _pendingTask = null;
       _isSaving = false;
@@ -891,10 +905,6 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                 ]));
     if (discard != true || !mounted) return;
     setState(() {
-      _tasks = [
-        for (final item in _tasks)
-          item.id == pending.task.id ? pending.before : item
-      ];
       _pendingTask = null;
       _saveError = null;
     });
@@ -1331,6 +1341,7 @@ class _ExperimentChecklistCard extends StatefulWidget {
     required this.onRecord,
     required this.recordStatus,
     required this.historyEnabled,
+    this.lastFinishedTaskMessage,
     this.focusTaskId,
     this.focusLabel = '선택한 단계',
   });
@@ -1338,6 +1349,7 @@ class _ExperimentChecklistCard extends StatefulWidget {
   final VoidCallback? onManage;
   final bool canRecord, protocolDraftPending;
   final bool historyEnabled;
+  final String? lastFinishedTaskMessage;
   final String? focusTaskId;
   final String focusLabel;
   final Future<void> Function(ExperimentTask task) onRecord;
@@ -1637,6 +1649,11 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
               const Text('구성 편집은 저장 처리 후 또는 완료·보관 잠금을 해제한 뒤 가능합니다.'),
             if (widget.protocolDraftPending)
               const Text('단계 구성 변경이 아직 저장되지 않았습니다. 상단에서 저장한 뒤 실행해주세요.'),
+            if (widget.lastFinishedTaskMessage case final message?)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Semantics(liveRegion: true, child: Text(message)),
+              ),
             ..._focusedTasks(),
             ExpansionTile(
               key: const PageStorageKey('all-experiment-tasks'),
@@ -1996,35 +2013,35 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
       '${_dateTimeLabel(startedAt)} 시작 · ${_durationLabel(DateTime.now().difference(startedAt))} 경과',
     );
   }
+}
 
-  String _completedLabel(ExperimentTask task) {
-    final completedAt = task.completedAt;
-    final startedAt = task.startedAt;
-    final completed =
-        completedAt == null ? '완료 시각 미기록' : '${_dateTimeLabel(completedAt)} 완료';
-    if (startedAt == null) return '$completed · 시작 시각 미기록';
-    if (completedAt == null) {
-      return '$completed · ${_dateTimeLabel(startedAt)} 시작';
-    }
-    return '${_dateTimeLabel(completedAt)} 완료 · ${_durationLabel(completedAt.difference(startedAt))}';
+String _completedLabel(ExperimentTask task) {
+  final completedAt = task.completedAt;
+  final startedAt = task.startedAt;
+  final completed =
+      completedAt == null ? '완료 시각 미기록' : '${_dateTimeLabel(completedAt)} 완료';
+  if (startedAt == null) return '$completed · 시작 시각 미기록';
+  if (completedAt == null) {
+    return '$completed · ${_dateTimeLabel(startedAt)} 시작';
   }
+  return '${_dateTimeLabel(completedAt)} 완료 · ${_durationLabel(completedAt.difference(startedAt))}';
+}
 
-  String _dateTimeLabel(DateTime timestamp) {
-    final value = timestamp.toLocal();
-    String twoDigits(int number) => number.toString().padLeft(2, '0');
-    return '${value.year}.${twoDigits(value.month)}.${twoDigits(value.day)} ${twoDigits(value.hour)}:${twoDigits(value.minute)}';
-  }
+String _dateTimeLabel(DateTime timestamp) {
+  final value = timestamp.toLocal();
+  String twoDigits(int number) => number.toString().padLeft(2, '0');
+  return '${value.year}.${twoDigits(value.month)}.${twoDigits(value.day)} ${twoDigits(value.hour)}:${twoDigits(value.minute)}';
+}
 
-  String _durationLabel(Duration duration) {
-    final safeSeconds = duration.isNegative ? 0 : duration.inSeconds;
-    final hours = safeSeconds ~/ 3600;
-    final minutes = (safeSeconds % 3600) ~/ 60;
-    final seconds = safeSeconds % 60;
-    String twoDigits(int number) => number.toString().padLeft(2, '0');
-    return hours > 0
-        ? '$hours:${twoDigits(minutes)}:${twoDigits(seconds)}'
-        : '${twoDigits(minutes)}:${twoDigits(seconds)}';
-  }
+String _durationLabel(Duration duration) {
+  final safeSeconds = duration.isNegative ? 0 : duration.inSeconds;
+  final hours = safeSeconds ~/ 3600;
+  final minutes = (safeSeconds % 3600) ~/ 60;
+  final seconds = safeSeconds % 60;
+  String twoDigits(int number) => number.toString().padLeft(2, '0');
+  return hours > 0
+      ? '$hours:${twoDigits(minutes)}:${twoDigits(seconds)}'
+      : '${twoDigits(minutes)}:${twoDigits(seconds)}';
 }
 
 class _TaskTimerButton extends StatelessWidget {

@@ -63,11 +63,15 @@ void main() {
 
   Future<void> reveal(WidgetTester tester, Finder f) async {
     if (f.evaluate().isEmpty) {
-      tester
-          .state<ScrollableState>(find.byType(Scrollable).first)
-          .position
-          .jumpTo(0);
-      await tester.pumpAndSettle();
+      // Lazy layout may correct the offset after the failure panel is inserted.
+      for (var i = 0; i < 3; i++) {
+        final pos = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        pos.jumpTo(pos.minScrollExtent);
+        await tester.pumpAndSettle();
+        if (pos.pixels == pos.minScrollExtent) break;
+      }
       await tester.scrollUntilVisible(f, 200,
           scrollable: find.byType(Scrollable).first);
     }
@@ -123,7 +127,7 @@ void main() {
     await tester.pumpAndSettle();
     repo.fail = true;
     await toggleTask(tester);
-    await reveal(tester, find.textContaining('시작 시각 미기록'));
+    await reveal(tester, find.textContaining('미저장 기록 ·'));
     expect(find.textContaining('시작 시각 미기록'), findsOneWidget);
     repo.fail = true;
     await save(tester);

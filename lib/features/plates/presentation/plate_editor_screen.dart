@@ -1144,6 +1144,15 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         plate: plate,
         selectedPositions: selectedForEntry,
         recentUnits: [..._recentResultUnits],
+        onFinished: (saved, skipped) {
+          if (!mounted || (saved == 0 && skipped == 0)) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(
+              content: Text('이번 입력 · 저장 $saved개 · 건너뜀 $skipped개'),
+              showCloseIcon: true,
+            ));
+        },
         onUnitSaved: (unit) {
           _recentResultUnits.remove(unit);
           _recentResultUnits.insert(0, unit);

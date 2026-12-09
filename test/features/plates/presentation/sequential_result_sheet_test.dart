@@ -25,6 +25,7 @@ void main() {
       Set<WellPosition> selection = const {},
       List<String> recentUnits = const [],
       ValueChanged<String>? unitSaved,
+      void Function(int, int)? finished,
       double textScale = 1,
       ValueChanged<WellPosition>? changed}) async {
     await tester.pumpWidget(MaterialApp(
@@ -49,6 +50,7 @@ void main() {
                         selectedPositions: selection,
                         recentUnits: recentUnits,
                         onUnitSaved: unitSaved,
+                        onFinished: finished,
                         onSave: save,
                         onPositionChanged: changed ?? (_) {},
                       ),
@@ -65,6 +67,22 @@ void main() {
     await tester.tap(find.text('열 방향 · A1 → B1').last);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('back reports distinct saved wells even after a revisit and skip',
+      (tester) async {
+    final totals = <(int, int)>[];
+    await show(tester,
+        save: (_) async => true,
+        finished: (saved, skipped) => totals.add((saved, skipped)));
+    await tester.enterText(key('sequential-value'), '0');
+    await tap(tester, 'sequential-save-next');
+    await tap(tester, 'sequential-previous');
+    await tap(tester, 'sequential-skip');
+    expect(totals, isEmpty);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(totals, [(1, 0)]);
+  });
 
   testWidgets(
       'keyboard and pinned action return to a corrected result and resume the selected route',
