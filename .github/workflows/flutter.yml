@@ -15,6 +15,10 @@ concurrency:
   group: flutter-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+  SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+
 jobs:
   quality:
     name: Format, analyze, and test
@@ -46,6 +50,33 @@ jobs:
       - name: Run tests
         run: flutter test
 
+  web:
+    name: Test and build Flutter web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: .fvmrc
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Test browser storage and platform integrations
+        run: |
+          for suite in test/web/*_browser.dart; do
+            flutter test --platform chrome "$suite"
+          done
+      - name: Test account workflows in Chrome
+        run: flutter test --platform chrome test/features/cloud
+      - name: Build web app
+        run: scripts/build_app.sh web --release --no-web-resources-cdn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: platenote-web-${{ github.run_number }}
+          path: build/web
+          if-no-files-found: error
+          retention-days: 14
+
   android-alpha:
     name: Build Android alpha APK
     needs: quality
@@ -72,7 +103,7 @@ jobs:
         run: flutter pub get --enforce-lockfile
 
       - name: Build Android debug APK
-        run: flutter build apk --debug
+        run: scripts/build_app.sh apk --debug
 
       - name: Package Android alpha artifact
         run: |
@@ -112,7 +143,7 @@ jobs:
         run: flutter pub get --enforce-lockfile
 
       - name: Build iOS Simulator app
-        run: flutter build ios --simulator --debug
+        run: scripts/build_app.sh ios --simulator --debug
 
       - name: Package iOS Simulator artifact
         run: |

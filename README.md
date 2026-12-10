@@ -1,10 +1,12 @@
 # PlateNote
 
-PlateNote는 생명과학 연구원이 96-well plate 실험 설계, 농도 계산, 실험 노트, 결과 관리를 모바일에서 수행할 수 있도록 만드는 Flutter 앱 프로젝트입니다.
+PlateNote는 생명과학 연구원이 96-well plate 실험 설계, 농도 계산, 실험 노트, 결과 관리를 휴대폰과 PC 브라우저에서 수행하는 Flutter 앱입니다.
 
-현재 제품 우선순위는 **한 명의 연구자가 한 기기에서 오프라인으로 안정적으로 사용할 수 있는 버전**입니다. Cloud sync, 협업, 계정과 고급 제품 기능은 단일 사용자 버전이 실제 실험에서 검증된 뒤로 미룹니다.
+모바일과 웹은 같은 저장소에서 개발합니다. 기존 실험 노트는 기기에 저장하고, 웹 로컬 모드는 브라우저의 IndexedDB에 저장합니다. 계정 연동판에서는 이메일과 비밀번호로 로그인해 같은 계정의 실험 제목과 96-well 결과값·단위를 두 기기에서 이어서 편집할 수 있습니다. 기존 노트와 첨부의 계정 이전, 실험실 공동 편집은 후속 범위입니다.
 
 ## 문서
+
+- [계정 연동 설정과 두 기기 검증](docs/web-sync.md)
 
 - [Flutter 개발 플랜](docs/flutter-development-plan.md)
 - [단일 사용자 우선 출시 계획](docs/single-user-release-plan.md)
@@ -117,6 +119,15 @@ flutter pub get
 flutter run
 ```
 
+### PC 브라우저에서 실행
+
+```bash
+flutter run -d chrome --web-port 3000
+flutter build web --release --no-web-resources-cdn
+```
+
+서버 설정을 생략하면 로컬 실험 노트가 열립니다. 같은 브라우저 프로필에서 주소와 포트를 유지해야 이전 기록을 다시 볼 수 있습니다. 백업은 홈의 ‘전체 데이터 백업 및 복원’에서 만듭니다. 계정 연동 빌드에는 모바일과 웹 모두 같은 Supabase 프로젝트의 주소와 공개 키를 지정합니다. [계정 연동 설정](docs/web-sync.md)
+
 ### iOS/Android에서 실행 확인
 
 이 저장소에는 iOS/Android platform scaffold가 포함되어 있습니다. 실행 가능한 기기나 시뮬레이터가 연결된 상태에서 아래 명령으로 대상 기기를 확인하고 앱을 실행합니다.
@@ -149,7 +160,7 @@ flutter test
 
 ## CI
 
-GitHub Actions의 [Flutter CI](.github/workflows/flutter.yml)는 고정된 Flutter 버전으로 포맷, 정적 분석, 전체 테스트를 실행한 뒤 Android 알파 APK와 iOS Simulator 앱을 빌드해 14일간 artifact로 제공합니다. 실제 기기 설치 절차는 [알파 테스트 가이드](docs/alpha-testing-guide.md)를 확인합니다.
+GitHub Actions의 [Flutter CI](.github/workflows/flutter.yml)는 고정된 Flutter 버전으로 포맷, 정적 분석, 전체 테스트를 실행한 뒤 Android 알파 APK, iOS Simulator 앱, 웹 정적 파일을 빌드해 14일간 artifact로 제공합니다. 저장소의 Actions 변수에 `SUPABASE_URL`과 `SUPABASE_PUBLISHABLE_KEY`를 함께 등록하면 세 빌드가 같은 계정 서버를 사용합니다. 두 값을 비워 두면 기기별 로컬 빌드로 생성됩니다. 실제 기기 설치 절차는 [알파 테스트 가이드](docs/alpha-testing-guide.md)를 확인합니다.
 
 ### 실행 취소와 삭제 복구
 

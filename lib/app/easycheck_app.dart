@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../features/experiments/presentation/experiments_home_screen.dart';
+import '../features/cloud/plate_cloud_screen.dart';
+import 'local_home_native.dart'
+    if (dart.library.js_interop) 'local_home_web.dart';
 import '../shared/presentation/local_data_recovery_listener.dart';
 import 'theme.dart';
 
@@ -18,7 +21,11 @@ class EasyCheckApp extends StatelessWidget {
         onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
         child: child ?? const SizedBox.shrink(),
       ),
-      home: const LocalDataRecoveryListener(child: ExperimentsHomeScreen()),
+      home: kIsWeb &&
+              (const bool.hasEnvironment('SUPABASE_URL') ||
+                  const bool.hasEnvironment('SUPABASE_PUBLISHABLE_KEY'))
+          ? const PlateCloudScreen()
+          : const LocalDataRecoveryListener(child: localHome),
     );
   }
 }
