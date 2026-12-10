@@ -1,0 +1,548 @@
+import 'package:flutter/material.dart';
+import 'package:uuid/uuid.dart';
+
+import 'plate_cloud_client.dart';
+
+String _errorText(Object error) =>
+    error is CloudFailure ? error.message : '요청을 처리하지 못했습니다. 다시 시도해 주세요.';
+
+class PlateCloudScreen extends StatefulWidget {
+  const PlateCloudScreen({this.createClient, super.key});
+
+  final PlateCloudClient Function()? createClient;
+  static const _url = String.fromEnvironment('SUPABASE_URL');
+  static const _key = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+  static bool get configured => _url.isNotEmpty && _key.isNotEmpty;
+
+  @override
+  State<PlateCloudScreen> createState() => _PlateCloudScreenState();
+}
+
+class _PlateCloudScreenState extends State<PlateCloudScreen> {
+  PlateCloudClient? _client;
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _title = TextEditingController();
+  List<CloudExperiment> _experiments = [];
+  bool _busy = false;
+  String? _error;
+  ({String id, String title})? _pendingCreate;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.createClient == null && !PlateCloudScreen.configured) {
+      _error = '클라우드 연결에 필요한 서버 주소와 공개 키를 설정해 주세요.';
+      return;
+    }
+    try {
+      _client = widget.createClient?.call() ??
+          PlateCloudClient(PlateCloudScreen._url, PlateCloudScreen._key);
+    } catch (e) {
+      _error = _errorText(e);
+    }
+  }
+
+  @override
+  void dispose() {
+    _client?.dispose();
+    _email.dispose();
+    _password.dispose();
+    _title.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run(Future<void> Function(PlateCloudClient) fn) async {
+    final client = _client;
+    if (_busy || client == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await fn(client);
+    } catch (e) {
+      if (mounted) _error = _errorText(e);
+    } finally {
+      if (mounted) {
+        if (!client.signedIn) {
+          _experiments = [];
+          _pendingCreate = null;
+          _title.clear();
+        }
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _load(PlateCloudClient client) async {
+    final experiments = await client.experiments();
+    if (mounted) _experiments = experiments;
+  }
+
+  Future<void> _signIn() => _run((client) async {
+        if (_email.text.trim().isEmpty || _password.text.isEmpty) {
+          throw const CloudFailure('이메일과 비밀번호를 입력해 주세요.');
+        }
+        await client.signIn(_email.text.trim(), _password.text);
+        if (!mounted) return;
+        _password.clear();
+        await _load(client);
+      });
+
+  Future<void> _create() => _run((client) async {
+        final title = _title.text.trim();
+        if (title.isEmpty) throw const CloudFailure('실험 제목을 입력해 주세요.');
+        if (_pendingCreate?.title != title) {
+          _pendingCreate = (id: const Uuid().v4(), title: title);
+        }
+        await client.create(_pendingCreate!.id, title);
+        if (!mounted) return;
+        _title.clear();
+        _pendingCreate = null;
+        await _load(client);
+      });
+
+  Future<void> _signOut() => _run((client) async {
+        _email.clear();
+        _password.clear();
+        _title.clear();
+        _experiments = [];
+        _pendingCreate = null;
+        await client.signOut();
+      });
+
+  Future<void> _open(CloudExperiment experiment) async {
+    final client = _client!;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => _CloudPlate(client: client, experiment: experiment),
+    ));
+    if (!mounted) return;
+    if (!client.signedIn) {
+      setState(() {
+        _error = '세션이 만료되었습니다. 다시 로그인해 주세요.';
+        _experiments = [];
+        _title.clear();
+        _pendingCreate = null;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final signedIn = _client?.signedIn == true;
+    return Scaffold(
+      appBar: AppBar(title: const Text('클라우드 실험'), actions: [
+        if (signedIn)
+          TextButton(
+              onPressed: _busy ? null : _signOut, child: const Text('로그아웃')),
+      ]),
+      body: SafeArea(
+          child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: ListView(padding: const EdgeInsets.all(20), children: [
+                    if (_busy) const LinearProgressIndicator(),
+                    if (_error != null)
+                      Semantics(
+                          liveRegion: true,
+                          child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Text(_error!,
+                                  style: TextStyle(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .error)))),
+                    if (!signedIn) ...[
+                      Text('이메일로 로그인',
+                          style: Theme.of(context).textTheme.headlineSmall),
+                      const SizedBox(height: 8),
+                      const Text('같은 계정으로 휴대폰과 PC에서 클라우드 실험의 well 측정값을 기록합니다.'),
+                      const SizedBox(height: 16),
+                      AutofillGroup(
+                          child: Column(children: [
+                        TextField(
+                            controller: _email,
+                            enabled: _client != null && !_busy,
+                            autofillHints: const [AutofillHints.username],
+                            keyboardType: TextInputType.emailAddress,
+                            decoration:
+                                const InputDecoration(labelText: '이메일')),
+                        TextField(
+                            controller: _password,
+                            enabled: _client != null && !_busy,
+                            autofillHints: const [AutofillHints.password],
+                            obscureText: true,
+                            decoration:
+                                const InputDecoration(labelText: '비밀번호'),
+                            onSubmitted: (_) => _signIn()),
+                      ])),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                          onPressed: _client == null || _busy ? null : _signIn,
+                          child: const Text('로그인')),
+                    ] else ...[
+                      Row(children: [
+                        Expanded(
+                            child: Text('내 클라우드 실험',
+                                style:
+                                    Theme.of(context).textTheme.headlineSmall)),
+                        IconButton(
+                            onPressed: _busy ? null : () => _run(_load),
+                            tooltip: '실험 목록 새로고침',
+                            icon: const Icon(Icons.refresh)),
+                      ]),
+                      const Text('이 계정 전용 실험입니다. 기기에 저장된 노트는 별도로 관리합니다.'),
+                      const SizedBox(height: 16),
+                      TextField(
+                          controller: _title,
+                          enabled: !_busy,
+                          maxLength: 200,
+                          decoration:
+                              const InputDecoration(labelText: '새 실험 제목'),
+                          onSubmitted: (_) => _create()),
+                      FilledButton(
+                          onPressed: _busy ? null : _create,
+                          child: const Text('클라우드 실험 만들기')),
+                      const SizedBox(height: 16),
+                      if (!_busy && _error == null && _experiments.isEmpty)
+                        const Text('아직 클라우드 실험이 없습니다.'),
+                      for (final experiment in _experiments)
+                        ListTile(
+                            title: Text(experiment.title),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: _busy ? null : () => _open(experiment)),
+                    ],
+                  ])))),
+    );
+  }
+}
+
+class _CloudPlate extends StatefulWidget {
+  const _CloudPlate({required this.client, required this.experiment});
+  final PlateCloudClient client;
+  final CloudExperiment experiment;
+  @override
+  State<_CloudPlate> createState() => _CloudPlateState();
+}
+
+class _CloudPlateState extends State<_CloudPlate> {
+  Map<String, CloudResult>? _results;
+  bool _busy = false;
+  String? _error;
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final results = await widget.client.results(widget.experiment.id);
+      if (mounted) _results = results;
+    } catch (e) {
+      if (mounted) {
+        _error = _errorText(e);
+        _results = null;
+        if (!widget.client.signedIn &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.pop(context);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _edit(String well) async {
+    if (_busy || _results == null) return;
+    final initial = _results![well];
+    final saved = await Navigator.push<CloudResult>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _WellEditor(
+              client: widget.client,
+              experiment: widget.experiment,
+              well: well,
+              initial: initial),
+        ));
+    if (!mounted) return;
+    if (!widget.client.signedIn) {
+      Navigator.pop(context);
+      return;
+    }
+    if (saved != null) {
+      setState(() => _results![well] = saved);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+            SnackBar(content: Text('$well 서버 저장 완료'), showCloseIcon: true));
+    } else {
+      await _reload();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(widget.experiment.title), actions: [
+          IconButton(
+              onPressed: _busy ? null : _reload,
+              tooltip: '서버에서 다시 읽기',
+              icon: const Icon(Icons.refresh)),
+        ]),
+        body: SafeArea(
+            child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 900),
+                    child:
+                        ListView(padding: const EdgeInsets.all(16), children: [
+                      if (_busy) const LinearProgressIndicator(),
+                      if (_error != null) Text(_error!),
+                      if (_results != null) ...[
+                        Text('96-well 결과 · ${_results!.length}개 입력',
+                            style: Theme.of(context).textTheme.titleLarge),
+                        const Text(
+                            '좌표를 눌러 측정값을 입력하세요. 가로로 밀면 나머지 열을 볼 수 있습니다.'),
+                        const SizedBox(height: 12),
+                        SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Column(children: [
+                              for (final row in 'ABCDEFGH'.split(''))
+                                Row(children: [
+                                  for (var col = 1; col <= 12; col++)
+                                    _wellButton('$row$col')
+                                ]),
+                            ])),
+                      ],
+                    ])))),
+      );
+
+  Widget _wellButton(String well) {
+    final value = _results![well];
+    return SizedBox(
+        width: 70,
+        height: 50,
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: OutlinedButton(
+            onPressed: _busy ? null : () => _edit(well),
+            style: OutlinedButton.styleFrom(
+                padding: EdgeInsets.zero,
+                backgroundColor: value == null
+                    ? null
+                    : Theme.of(context).colorScheme.secondaryContainer),
+            child: Text(value == null ? well : '✓ $well',
+                semanticsLabel: value == null
+                    ? '$well 미입력'
+                    : '$well ${value.value} ${value.unit}'),
+          ),
+        ));
+  }
+}
+
+class _WellEditor extends StatefulWidget {
+  const _WellEditor(
+      {required this.client,
+      required this.experiment,
+      required this.well,
+      required this.initial});
+  final PlateCloudClient client;
+  final CloudExperiment experiment;
+  final String well;
+  final CloudResult? initial;
+  @override
+  State<_WellEditor> createState() => _WellEditorState();
+}
+
+class _WellEditorState extends State<_WellEditor> {
+  late CloudResult? _base;
+  late final TextEditingController _value, _unit;
+  bool _busy = false;
+  bool _conflict = false;
+  bool _allowExit = false;
+  bool _confirmingExit = false;
+  String? _error;
+  @override
+  void initState() {
+    super.initState();
+    _base = widget.initial;
+    _value = TextEditingController(text: _base?.value.toString() ?? '');
+    _unit = TextEditingController(text: _base?.unit ?? '');
+  }
+
+  @override
+  void dispose() {
+    _value.dispose();
+    _unit.dispose();
+    super.dispose();
+  }
+
+  bool get _dirty =>
+      _value.text != (_base?.value.toString() ?? '') ||
+      _unit.text != (_base?.unit ?? '');
+
+  Future<void> _confirmExit() async {
+    if (_busy || _allowExit || _confirmingExit) return;
+    _confirmingExit = true;
+    final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+              title: const Text('입력한 값을 버릴까요?'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('계속 입력')),
+                TextButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('버리고 닫기'))
+              ],
+            ));
+    _confirmingExit = false;
+    if (mounted && discard == true) Navigator.pop(context);
+  }
+
+  Future<void> _save() async {
+    if (_busy || _conflict || !widget.client.signedIn) return;
+    final value = double.tryParse(_value.text.trim());
+    if (value == null || !value.isFinite) {
+      setState(() => _error = '유한한 숫자를 입력해 주세요.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final saved = await widget.client.save(widget.experiment.id, widget.well,
+          value, _unit.text.trim(), _base?.revision ?? 0);
+      if (mounted) {
+        _allowExit = true;
+        Navigator.pop(context, saved);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = _errorText(e);
+          _conflict = e is CloudFailure && e.conflict;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _review() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final rows = await widget.client.results(widget.experiment.id);
+      if (!mounted) return;
+      final current = rows[widget.well];
+      final accept = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+                title: Text('${widget.well} 서버 기록 확인'),
+                content: Text(
+                    '서버 값  ${current == null ? '미입력' : '${current.value} ${current.unit}'}\n내 입력  ${_value.text} ${_unit.text}'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('서버 값 사용')),
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('내 입력으로 계속'))
+                ],
+              ));
+      if (!mounted || accept == null) return;
+      if (!accept) {
+        Navigator.pop(context);
+        return;
+      }
+      setState(() {
+        _base = current;
+        _error = null;
+        _conflict = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = _errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<CloudResult>(
+        canPop: _allowExit || (!_busy && !_dirty),
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _confirmExit();
+        },
+        child: Scaffold(
+          appBar: AppBar(title: Text('${widget.well} 결과')),
+          body: SafeArea(
+              child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 500),
+                      child: ListView(
+                          padding: const EdgeInsets.all(20),
+                          children: [
+                            Text(widget.experiment.title,
+                                style: Theme.of(context).textTheme.titleMedium),
+                            TextField(
+                                controller: _value,
+                                enabled: !_busy,
+                                onChanged: (_) => setState(() {}),
+                                decoration: const InputDecoration(
+                                    labelText: '측정값', hintText: '예: 0.25'),
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                        decimal: true, signed: true)),
+                            TextField(
+                                controller: _unit,
+                                enabled: !_busy,
+                                maxLength: 64,
+                                onChanged: (_) => setState(() {}),
+                                decoration: const InputDecoration(
+                                    labelText: '단위 (선택)')),
+                            if (_error != null)
+                              Semantics(
+                                  liveRegion: true,
+                                  child: Text(_error!,
+                                      style: TextStyle(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .error))),
+                            if (!widget.client.signedIn)
+                              OutlinedButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () {
+                                          if (_dirty) {
+                                            _confirmExit();
+                                          } else {
+                                            Navigator.pop(context);
+                                          }
+                                        },
+                                  child: const Text('로그인 화면으로')),
+                            if (_conflict && widget.client.signedIn)
+                              OutlinedButton(
+                                  onPressed: _busy ? null : _review,
+                                  child: const Text('서버 값과 비교')),
+                            FilledButton(
+                                onPressed: _busy ||
+                                        _conflict ||
+                                        !widget.client.signedIn
+                                    ? null
+                                    : _save,
+                                child: Text(_busy ? '처리 중…' : '서버에 저장')),
+                          ])))),
+        ),
+      );
+}

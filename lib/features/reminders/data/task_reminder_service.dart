@@ -27,13 +27,14 @@ class PlatformTaskReminderService
       : _testPlatform = platform;
 
   final TargetPlatform? _testPlatform;
-  TargetPlatform? get _platform =>
-      _testPlatform ??
-      (Platform.isAndroid
-          ? TargetPlatform.android
-          : Platform.isIOS
-              ? TargetPlatform.iOS
-              : null);
+  TargetPlatform? get _platform {
+    if (kIsWeb) return null;
+    if (_testPlatform != null) return _testPlatform;
+    if (Platform.isAndroid) return TargetPlatform.android;
+    if (Platform.isIOS) return TargetPlatform.iOS;
+    return null;
+  }
+
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   Future<void>? _initializing;

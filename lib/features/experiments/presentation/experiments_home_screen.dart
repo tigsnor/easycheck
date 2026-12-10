@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../data/deleted_experiment_repository.dart';
+import '../../cloud/plate_cloud_screen.dart';
 import 'dart:convert';
 import '../../../shared/models/cell_number.dart';
 import '../../../shared/presentation/scientific_cell_input.dart';
@@ -435,6 +436,24 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                             ?.copyWith(fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 12),
+                      if (kIsWeb)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 12),
+                          child: Text(
+                              '이 브라우저에 저장됩니다. 다른 기기로 옮기려면 전체 데이터 백업을 사용하세요.'),
+                        ),
+                      if (!kIsWeb && PlateCloudScreen.configured)
+                        ListTile(
+                          leading: const Icon(Icons.cloud_outlined),
+                          title: const Text('계정 실험 열기'),
+                          subtitle:
+                              const Text('같은 계정으로 PC에서도 well 결과를 이어서 기록합니다.'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                                builder: (_) => const PlateCloudScreen()),
+                          ),
+                        ),
                       SearchBar(
                         key: const ValueKey('home-search'),
                         controller: _searchController,

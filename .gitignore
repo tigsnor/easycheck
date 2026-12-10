@@ -42,3 +42,7 @@ ios/Runner/GeneratedPluginRegistrant.*
 # Flutter template binary placeholders (avoid GitHub binary PR diffs)
 android/app/src/main/res/mipmap-*/ic_launcher.png
 ios/Runner/Assets.xcassets/**/*.png
+
+# Local Supabase CLI state
+supabase/.branches/
+supabase/.temp/
