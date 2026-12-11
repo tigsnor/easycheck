@@ -5,6 +5,11 @@ import 'package:http/http.dart' as http;
 
 typedef CloudExperiment = ({String id, String title});
 typedef CloudResult = ({double value, String unit, int revision});
+typedef CloudPlateSnapshot = ({
+  int revision,
+  Map<String, Object?>? plate,
+  Map<String, CloudResult> results,
+});
 
 class CloudFailure implements Exception {
   const CloudFailure(this.message, {this.conflict = false});
@@ -12,9 +17,15 @@ class CloudFailure implements Exception {
   final bool conflict;
 }
 
+class CloudPlateUnavailable extends CloudFailure {
+  const CloudPlateUnavailable() : super('서버에 Plate 동기화 설정이 필요합니다.');
+}
+
 /// An explicitly signed-in, in-memory session. Credentials are never written
 /// to browser storage or included in error messages.
 class PlateCloudClient {
+  static final _wellLabel = RegExp(r'^[A-H]([1-9]|1[0-2])$');
+
   PlateCloudClient(String url, this._key, {http.Client? transport})
       : _base = Uri.parse(url),
         _transport = transport ?? http.Client() {
@@ -53,6 +64,7 @@ class PlateCloudClient {
   int _sessionId = 0;
   Future<void>? _refreshing;
   bool get signedIn => _access != null;
+  int get sessionGeneration => _sessionId;
 
   void _clearSession() {
     _sessionId++;
@@ -192,8 +204,29 @@ class PlateCloudClient {
       } on TypeError {
         // A proxy can return a non-object response.
       }
+      if (path == 'rpc/load_lab_plate' &&
+          response.statusCode == 404 &&
+          code == 'PGRST202') {
+        throw const CloudPlateUnavailable();
+      }
       if (code == 'PT409') {
-        throw const CloudFailure('다른 기기에서 이 well을 수정했습니다.', conflict: true);
+        throw CloudFailure(
+            path == 'rpc/save_lab_plate'
+                ? '다른 기기에서 이 Plate를 수정했습니다.'
+                : '다른 기기에서 이 well을 수정했습니다.',
+            conflict: true);
+      }
+      if (path == 'rpc/save_lab_plate') {
+        if (response.statusCode == 413) {
+          throw const CloudFailure('Plate 기록이 너무 커서 저장할 수 없습니다.');
+        }
+        if (code == '22003') {
+          throw const CloudFailure('저장할 수 있는 범위의 측정값인지 확인해 주세요.');
+        }
+        if (code == '22023') {
+          throw const CloudFailure(
+              'Plate 좌표와 결과 단위를 확인해 주세요. Plate 기록은 4MB까지 저장할 수 있습니다.');
+        }
       }
       if (response.statusCode == 403) {
         throw const CloudFailure('이 기록을 수정하거나 읽을 권한이 없습니다.');
@@ -235,15 +268,74 @@ class PlateCloudClient {
       'experiment_id': 'eq.$experimentId',
       'select': 'well,value,unit,revision',
     });
-    final rows = jsonDecode(utf8.decode(response.bodyBytes)) as List;
-    return {
-      for (final row in rows)
-        row['well'] as String: (
-          value: (row['value'] as num).toDouble(),
-          unit: row['unit'] as String,
-          revision: row['revision'] as int,
-        )
-    };
+    return _decodeResults(jsonDecode(utf8.decode(response.bodyBytes)));
+  }
+
+  Map<String, CloudResult> _decodeResults(Object? data) {
+    if (data is! List) throw const FormatException('Invalid well results.');
+    final results = <String, CloudResult>{};
+    for (final row in data) {
+      if (row is! Map) throw const FormatException('Invalid well result.');
+      final well = row['well'];
+      final value = row['value'];
+      final unit = row['unit'];
+      final revision = row['revision'];
+      if (well is! String ||
+          !_wellLabel.hasMatch(well) ||
+          results.containsKey(well) ||
+          value is! num ||
+          !value.isFinite ||
+          unit is! String ||
+          revision is! int ||
+          revision <= 0) {
+        throw const FormatException('Invalid well result.');
+      }
+      results[well] = (value: value.toDouble(), unit: unit, revision: revision);
+    }
+    return results;
+  }
+
+  Future<CloudPlateSnapshot> loadPlate(String experimentId) async {
+    final response = await _api('POST', 'rpc/load_lab_plate',
+        body: {'p_experiment_id': experimentId});
+    try {
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is! Map || !data.containsKey('plate')) {
+        throw const FormatException('Invalid Plate snapshot.');
+      }
+      final revision = data['revision'];
+      final plate = data['plate'];
+      if (revision is! int ||
+          revision < 0 ||
+          (plate != null && plate is! Map)) {
+        throw const FormatException('Invalid Plate snapshot.');
+      }
+      return (
+        revision: revision,
+        plate: plate == null ? null : Map<String, Object?>.from(plate),
+        results: _decodeResults(data['results']),
+      );
+    } on FormatException {
+      throw const CloudFailure('서버 Plate 기록을 읽을 수 없습니다.');
+    }
+  }
+
+  Future<int> savePlate(String experimentId, int expectedRevision,
+      Map<String, Object?> plate) async {
+    final response = await _api('POST', 'rpc/save_lab_plate', body: {
+      'p_experiment_id': experimentId,
+      'p_expected_revision': expectedRevision,
+      'p_plate': plate,
+    });
+    try {
+      final revision = jsonDecode(response.body);
+      if (revision is! int || revision <= expectedRevision) {
+        throw const FormatException('Invalid Plate revision.');
+      }
+      return revision;
+    } on FormatException {
+      throw const CloudFailure('서버에서 Plate 저장 결과를 확인하지 못했습니다. 새로고침해 주세요.');
+    }
   }
 
   Future<CloudResult> save(String experimentId, String well, double value,

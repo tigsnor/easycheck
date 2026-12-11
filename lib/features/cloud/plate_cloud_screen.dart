@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../plates/presentation/plate_editor_screen.dart';
+import 'cloud_plate_repository.dart';
 import 'plate_cloud_client.dart';
 
 String _errorText(Object error) =>
@@ -112,21 +114,28 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
         await client.signOut();
       });
 
-  Future<void> _open(CloudExperiment experiment) async {
-    final client = _client!;
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => _CloudPlate(client: client, experiment: experiment),
-    ));
-    if (!mounted) return;
-    if (!client.signedIn) {
-      setState(() {
-        _error = '세션이 만료되었습니다. 다시 로그인해 주세요.';
-        _experiments = [];
-        _title.clear();
-        _pendingCreate = null;
+  Future<void> _open(CloudExperiment experiment) => _run((client) async {
+        final repository = CloudPlateRepository(
+          client: client,
+          experimentId: experiment.id,
+          experimentTitle: experiment.title,
+        );
+        final hasSharedPlate = await repository.prepare();
+        if (!mounted) return;
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => hasSharedPlate
+              ? PlateEditorScreen(
+                  experimentId: experiment.id,
+                  experimentTitle: experiment.title,
+                  repository: repository,
+                  cloudSync: true,
+                )
+              : _CloudPlate(client: client, experiment: experiment),
+        ));
+        if (mounted && !client.signedIn) {
+          _error = '세션이 만료되었습니다. 다시 로그인해 주세요.';
+        }
       });
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +167,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
                       Text('이메일로 로그인',
                           style: Theme.of(context).textTheme.headlineSmall),
                       const SizedBox(height: 8),
-                      const Text('같은 계정으로 휴대폰과 PC에서 클라우드 실험의 well 측정값을 기록합니다.'),
+                      const Text('같은 계정으로 휴대폰과 PC에서 실험 Plate를 이어서 기록합니다.'),
                       const SizedBox(height: 16),
                       AutofillGroup(
                           child: Column(children: [
@@ -309,7 +318,7 @@ class _CloudPlateState extends State<_CloudPlate> {
                         Text('96-well 결과 · ${_results!.length}개 입력',
                             style: Theme.of(context).textTheme.titleLarge),
                         const Text(
-                            '좌표를 눌러 측정값을 입력하세요. 가로로 밀면 나머지 열을 볼 수 있습니다.'),
+                            '현재 서버에서는 측정값을 입력할 수 있습니다. 세포·배지 조건은 서버 업데이트 후 사용할 수 있습니다.'),
                         const SizedBox(height: 12),
                         SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
