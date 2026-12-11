@@ -8,6 +8,7 @@ class SaveStatusIndicator extends StatelessWidget {
     this.savedAt,
     this.onRetry,
     this.compact = false,
+    this.serverBacked = false,
     super.key,
   });
 
@@ -15,14 +16,21 @@ class SaveStatusIndicator extends StatelessWidget {
   final DateTime? savedAt;
   final VoidCallback? onRetry;
   final bool compact;
+  final bool serverBacked;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final savedLabel = switch ((serverBacked, savedAt)) {
+      (true, null) => '서버 기록 확인됨',
+      (true, final time?) => '서버 저장 완료 ${_time(time)}',
+      (false, null) => '저장됨',
+      (false, final time?) => '저장됨 ${_time(time)}',
+    };
     final (icon, label, color) = switch (status) {
       SaveStatus.saved => (
           Icons.cloud_done_outlined,
-          savedAt == null ? '저장됨' : '저장됨 ${_time(savedAt!)}',
+          savedLabel,
           colorScheme.onSurfaceVariant,
         ),
       SaveStatus.unsaved => (
@@ -30,8 +38,16 @@ class SaveStatusIndicator extends StatelessWidget {
           '저장되지 않은 변경',
           colorScheme.tertiary,
         ),
-      SaveStatus.saving => (Icons.sync, '저장 중…', colorScheme.primary),
-      SaveStatus.failed => (Icons.error_outline, '저장 실패', colorScheme.error),
+      SaveStatus.saving => (
+          Icons.sync,
+          serverBacked ? '서버에 저장 중…' : '저장 중…',
+          colorScheme.primary
+        ),
+      SaveStatus.failed => (
+          Icons.error_outline,
+          serverBacked ? '서버 저장 실패' : '저장 실패',
+          colorScheme.error
+        ),
     };
 
     final content = Row(

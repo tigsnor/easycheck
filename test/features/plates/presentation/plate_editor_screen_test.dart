@@ -44,6 +44,19 @@ class FakePlateRepository implements PlateRepository {
   }
 }
 
+class _ConflictingPlateRepository extends FakePlateRepository {
+  bool conflict = true;
+
+  @override
+  Future<void> savePlate(Plate plate) async {
+    if (conflict) {
+      saveCount++;
+      throw const PlateWriteConflict();
+    }
+    await super.savePlate(plate);
+  }
+}
+
 class FakePlateTemplateRepository implements PlateTemplateRepository {
   final List<PlateTemplate> templates = [];
 
@@ -1295,6 +1308,87 @@ void main() {
     expect(repository.plate!.wells.first.resultValue, 1.23);
     expect(find.text('저장 실패'), findsNothing);
     expect(find.textContaining('저장됨'), findsOneWidget);
+  });
+
+  testWidgets(
+      'an account Plate keeps a conflict draft until a successful refresh',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final plate = Plate(id: 'p', experimentId: 'cloud', name: 'Account Plate');
+    final repository = _ConflictingPlateRepository()..plate = plate;
+    await tester.pumpWidget(MaterialApp(
+      home: PlateEditorScreen(
+        experimentId: 'cloud',
+        repository: repository,
+        cloudSync: true,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('서버 기록 확인됨'), findsOneWidget);
+    expect(repository.saveCount, 0);
+
+    Future<void> tap(Key key) async {
+      final finder = find.byKey(key);
+      if (finder.evaluate().isEmpty) {
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        position.jumpTo(position.minScrollExtent);
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> record(String value) async {
+      await tap(const ValueKey('edit-selected-well-action'));
+      final field = find.byKey(const ValueKey('well-result-value-field'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+      await tap(const ValueKey('save-well-record-button'));
+    }
+
+    await tap(const ValueKey('well-A1'));
+    await record('1.23');
+    expect(repository.plate!.wells.first.resultValue, isNull);
+    expect(find.text('서버 저장 실패'), findsWidgets);
+    expect(find.byKey(const ValueKey('retry-save-button')), findsNothing);
+    const refresh = ValueKey('resolve-plate-conflict');
+    const confirm = ValueKey('confirm-reload-cloud-plate');
+    await tap(refresh);
+    await tester.tap(find.text('계속 확인'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(refresh), findsOneWidget);
+    expect(repository.saveCount, 1);
+
+    repository.failNextLoad = true;
+    await tap(refresh);
+    await tap(confirm);
+    expect(repository.failNextLoad, isFalse);
+    final scroll =
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    scroll.jumpTo(scroll.minScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.byKey(refresh), findsOneWidget);
+    expect(find.text('서버에서 Plate를 불러오지 못했습니다. 다시 시도해 주세요.'), findsOneWidget);
+
+    repository.plate = plate.copyWith(wells: [
+      plate.wells.first.copyWith(resultValue: 3, resultUnit: 'OD450'),
+      ...plate.wells.skip(1),
+    ]);
+    await tap(refresh);
+    await tap(confirm);
+    expect(find.byKey(refresh), findsNothing);
+    expect(repository.plate!.wells.first.resultValue, 3);
+    expect(repository.saveCount, 1);
+
+    repository.conflict = false;
+    await record('4.56');
+    expect(repository.plate!.wells.first.resultValue, 4.56);
+    expect(find.textContaining('서버 저장 완료'), findsOneWidget);
   });
 
   for (final readOnly in [false, true]) {

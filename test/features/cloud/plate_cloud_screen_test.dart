@@ -2,14 +2,23 @@ import 'dart:async';
 
 import 'package:easycheck/features/cloud/plate_cloud_client.dart';
 import 'package:easycheck/features/cloud/plate_cloud_screen.dart';
+import 'package:easycheck/features/plates/domain/plate.dart';
+import 'package:easycheck/features/plates/presentation/plate_editor_screen.dart';
+import 'package:easycheck/shared/models/well_position.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _AccountClient extends Fake implements PlateCloudClient {
+  _AccountClient({Map<String, String>? experiments})
+      : experimentsById = experiments ?? {};
+
   @override
   bool signedIn = false;
+  @override
+  int get sessionGeneration => 0;
   bool expireOnSave = false;
-  final experimentsById = <String, String>{};
+  CloudFailure loadPlateError = const CloudPlateUnavailable();
+  final Map<String, String> experimentsById;
   final wells = <String, CloudResult>{};
   final attemptedRevisions = <int>[];
   Completer<void>? pendingRead;
@@ -37,6 +46,10 @@ class _AccountClient extends Fake implements PlateCloudClient {
   }
 
   @override
+  Future<CloudPlateSnapshot> loadPlate(String experimentId) async =>
+      throw loadPlateError;
+
+  @override
   Future<Map<String, CloudResult>> results(String experimentId) async {
     await pendingRead?.future;
     return {...wells};
@@ -61,26 +74,157 @@ class _AccountClient extends Fake implements PlateCloudClient {
   void dispose() {}
 }
 
+class _PlateStore {
+  final experiments = <String, String>{};
+  Map<String, Object?>? plate;
+  int revision = 0;
+  final results = <String, CloudResult>{};
+}
+
+class _SharedPlateClient extends _AccountClient {
+  _SharedPlateClient(this.store) : super(experiments: store.experiments);
+
+  final _PlateStore store;
+
+  @override
+  Future<CloudPlateSnapshot> loadPlate(String experimentId) async => (
+        revision: store.revision,
+        plate: store.plate,
+        results: Map.of(store.results),
+      );
+
+  @override
+  Future<int> savePlate(String experimentId, int expectedRevision,
+      Map<String, Object?> plate) async {
+    if (store.revision != expectedRevision) {
+      throw const CloudFailure('Plate 버전 충돌', conflict: true);
+    }
+    final saved = Plate.fromJson(plate);
+    expect(saved.experimentId, experimentId);
+    store.plate = saved.toJson();
+    store.revision++;
+    store.results
+      ..clear()
+      ..addAll({
+        for (final well in saved.wells)
+          if (well.resultValue != null)
+            well.label: (
+              value: well.resultValue!,
+              unit: well.resultUnit ?? '',
+              revision: store.revision
+            ),
+      });
+    return store.revision;
+  }
+}
+
 void main() {
   Finder field(String label) => find.widgetWithText(TextField, label);
-  Future<void> tap(WidgetTester tester, String label) async {
-    final target = find.text(label);
+  Finder key(String value) => find.byKey(ValueKey(value));
+  Future<void> tapTarget(WidgetTester tester, Finder target) async {
     await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
     await tester.tap(target);
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester, _AccountClient client) async {
+  Future<void> tap(WidgetTester tester, String label) =>
+      tapTarget(tester, find.text(label));
+
+  Future<void> signIn(WidgetTester tester, PlateCloudClient client) async {
     await tester.pumpWidget(
         MaterialApp(home: PlateCloudScreen(createClient: () => client)));
     await tester.enterText(field('이메일'), 'member@example.org');
     await tester.enterText(field('비밀번호'), 'password');
     await tap(tester, '로그인');
+  }
+
+  Future<void> createExperiment(WidgetTester tester) async {
     await tester.enterText(field('새 실험 제목'), '실험 A');
     await tap(tester, '클라우드 실험 만들기');
+  }
+
+  Future<void> open(WidgetTester tester, _AccountClient client) async {
+    await signIn(tester, client);
+    await createExperiment(tester);
     await tap(tester, '실험 A');
     await tap(tester, 'A1');
   }
+
+  testWidgets('opens the shared Plate editor in two independent sessions',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final store = _PlateStore();
+    await signIn(tester, _SharedPlateClient(store));
+    await createExperiment(tester);
+    await tap(tester, '실험 A');
+    final editor = find.byType(PlateEditorScreen);
+    expect(editor, findsOneWidget);
+    expect(tester.widget<PlateEditorScreen>(editor).cloudSync, isTrue);
+
+    await tapTarget(tester, key('well-A1'));
+    await tapTarget(tester, key('assign-cell-condition-action'));
+    await tester.enterText(key('cell-name-input'), 'HeLa');
+    await tester.enterText(key('cell-density-input'), '1000');
+    await tapTarget(tester, key('apply-cell-condition'));
+
+    await tapTarget(tester, key('assign-assay-condition-action'));
+    await tester.enterText(key('assay-medium-input'), 'DMEM');
+    await tester.enterText(key('assay-vehicle-input'), 'DMSO');
+    await tester.enterText(key('assay-percent-input'), '0.1');
+    await tapTarget(tester, key('apply-assay-condition'));
+
+    await tapTarget(tester, key('plate-results-view'));
+    await tapTarget(tester, key('sequential-results-action'));
+    await tester.enterText(key('sequential-value'), '0');
+    await tester.enterText(key('sequential-unit'), 'OD');
+    await tapTarget(tester, key('sequential-save-close'));
+    final a1 = WellPosition.fromLabel('A1');
+    final a2 = WellPosition.fromLabel('A2');
+    final originalWell = Plate.fromJson(store.plate!).wellAt(a1);
+    expect(originalWell.cellCondition?.name, 'HeLa');
+    expect(originalWell.assayCondition?.medium, 'DMEM');
+    expect(originalWell.resultValue, 0);
+    expect(originalWell.resultUnit, 'OD');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await signIn(tester, _SharedPlateClient(store));
+    await tap(tester, '실험 A');
+    expect(editor, findsOneWidget);
+    expect(
+        find.descendant(
+            of: key('well-A1'), matching: find.textContaining('C1')),
+        findsOneWidget);
+    await tapTarget(tester, key('plate-medium-view'));
+    expect(
+        find.descendant(
+            of: key('well-A1'), matching: find.textContaining('M1')),
+        findsOneWidget);
+    await tapTarget(tester, key('plate-results-view'));
+    expect(find.descendant(of: key('well-A1'), matching: find.text('0')),
+        findsOneWidget);
+    await tapTarget(tester, key('well-A2'));
+    await tapTarget(tester, key('sequential-results-action'));
+    await tester.enterText(key('sequential-value'), '2');
+    await tester.enterText(key('sequential-unit'), 'OD');
+    await tapTarget(tester, key('sequential-save-close'));
+    final updated = Plate.fromJson(store.plate!);
+    expect(updated.wellAt(a1).toJson(), originalWell.toJson());
+    expect(updated.wellAt(a2).resultValue, 2);
+  });
+
+  testWidgets('failed loading does not silently use the legacy Plate',
+      (tester) async {
+    final client = _AccountClient()
+      ..loadPlateError = const CloudFailure('서버 요청을 완료하지 못했습니다.');
+    await signIn(tester, client);
+    await createExperiment(tester);
+    await tap(tester, '실험 A');
+    expect(find.text('서버 요청을 완료하지 못했습니다.'), findsOneWidget);
+    expect(find.text('A1'), findsNothing);
+    expect(find.byType(PlateEditorScreen), findsNothing);
+  });
 
   testWidgets(
       'conflicting writes preserve the draft and require review before retry',

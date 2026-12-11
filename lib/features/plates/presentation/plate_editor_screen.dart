@@ -40,7 +40,7 @@ import '../domain/plate_validation_service.dart';
 import '../domain/well.dart';
 import '../domain/well_group.dart';
 import '../domain/well_role.dart';
-import '../templates/data/file_plate_template_repository.dart';
+import '../templates/data/platform_plate_template_repository.dart';
 import '../templates/data/plate_template_repository.dart';
 import '../templates/domain/default_plate_templates.dart';
 import '../templates/domain/plate_template.dart';
@@ -54,6 +54,7 @@ enum _PlateMoreAction {
   saveTemplate,
   applyTemplate,
   manageTemplates,
+  reloadCloud,
 }
 
 class PlateEditorScreen extends StatefulWidget {
@@ -61,6 +62,7 @@ class PlateEditorScreen extends StatefulWidget {
     required this.experimentId,
     this.experimentTitle = 'CCK-8 2배 희석 실험 초안',
     this.readOnly = false,
+    this.cloudSync = false,
     this.initialPosition,
     this.initialResultsView = false,
     this.openAnalysisOnLoad = false,
@@ -70,13 +72,14 @@ class PlateEditorScreen extends StatefulWidget {
     super.key,
   })  : repository = repository ?? const FilePlateRepository(),
         templateRepository =
-            templateRepository ?? const FilePlateTemplateRepository(),
+            templateRepository ?? defaultPlateTemplateRepository,
         documentExchangeService =
             documentExchangeService ?? const PlatformDocumentExchangeService();
 
   final String experimentId;
   final String experimentTitle;
   final bool readOnly;
+  final bool cloudSync;
   final WellPosition? initialPosition;
   final bool initialResultsView;
   final bool openAnalysisOnLoad;
@@ -109,6 +112,15 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   bool _isLoading = true;
   Object? _loadError;
   bool _isSaving = false;
+  bool get _hasConflict => _saveError is PlateWriteConflict;
+
+  String? get _saveFailureMessage => switch (_saveError) {
+        PlateWriteConflict() => _conflictMessage,
+        PlateRepositoryFailure(:final message) => message,
+        _ => null,
+      };
+  static const _conflictMessage =
+      '다른 기기에서 이 Plate가 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정해 주세요.';
   DateTime? _lastSavedAt;
   Object? _saveError;
   Plate? _failedPlate;
@@ -166,10 +178,11 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              if (plate != null)
+              if (plate != null && !_isLoading)
                 _PlateSaveStatus(
                   status: _plateSaveStatus,
                   lastSavedAt: _lastSavedAt,
+                  serverBacked: widget.cloudSync,
                 ),
             ],
           ),
@@ -177,7 +190,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             IconButton(
               key: const ValueKey('show-analysis-action'),
               tooltip: 'Plate 분석 보기',
-              onPressed: plate == null || _isSaving || _failedPlate != null
+              onPressed: plate == null ||
+                      _isLoading ||
+                      _isSaving ||
+                      _failedPlate != null
                   ? null
                   : _showPlateAnalysis,
               icon: const Icon(Icons.analytics_outlined),
@@ -186,6 +202,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               tooltip: '마지막 Plate 변경 실행 취소',
               onPressed: widget.readOnly ||
                       _undoHistory.isEmpty ||
+                      _isLoading ||
+                      _hasConflict ||
                       _isSaving ||
                       _failedPlate != null
                   ? null
@@ -195,7 +213,11 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             PopupMenuButton<_PlateMoreAction>(
               key: const ValueKey('plate-more-menu'),
               tooltip: 'Plate 더보기',
-              enabled: plate != null && !_isSaving && _failedPlate == null,
+              enabled: plate != null &&
+                  !_isLoading &&
+                  !_isSaving &&
+                  _failedPlate == null &&
+                  !_hasConflict,
               onSelected: (action) {
                 switch (action) {
                   case _PlateMoreAction.sequentialResults:
@@ -222,9 +244,22 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                   case _PlateMoreAction.manageTemplates:
                     _managePlateTemplates();
                     return;
+                  case _PlateMoreAction.reloadCloud:
+                    _reloadCloudPlate();
+                    return;
                 }
               },
               itemBuilder: (context) => [
+                if (widget.cloudSync)
+                  const PopupMenuItem(
+                    key: ValueKey('reload-cloud-plate-menu'),
+                    value: _PlateMoreAction.reloadCloud,
+                    child: ListTile(
+                      leading: Icon(Icons.refresh),
+                      title: Text('서버에서 다시 읽기'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
                 if (!widget.readOnly)
                   const PopupMenuItem(
                     key: ValueKey('sequential-results-menu'),
@@ -302,7 +337,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             ),
           ],
         ),
-        bottomNavigationBar: plate == null || widget.readOnly
+        bottomNavigationBar: plate == null || widget.readOnly || _isLoading
             ? null
             : _PlateContextActionBar(
                 view: _editorController.view,
@@ -313,7 +348,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                     : () => _editorController.selectMatchingCondition(plate),
                 selectedPositions: _selectedPositions,
                 hasSingleSelection: _selectedPositions.length == 1,
-                isSaving: _isSaving || _failedPlate != null,
+                isSaving: _isSaving || _failedPlate != null || _hasConflict,
                 onEdit: _editSelectedWell,
                 onAssignGroup: _assignGroupToSelection,
                 onAssignCells: _assignCellConditions,
@@ -332,25 +367,45 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           child: _isLoading
               ? const Center(child: CircularProgressIndicator())
               : plate == null && _loadError != null
-                  ? _PlateLoadError(onRetry: _loadPlate)
+                  ? _PlateLoadError(onRetry: _loadPlate, error: _loadError)
                   : plate == null
                       ? const Center(child: CircularProgressIndicator())
                       : ListView(
                           padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
                           children: [
+                            if (_loadError != null && widget.cloudSync)
+                              InlineErrorPanel(
+                                  message: _loadError is PlateRepositoryFailure
+                                      ? (_loadError as PlateRepositoryFailure)
+                                          .message
+                                      : '서버에서 Plate를 불러오지 못했습니다. 다시 시도해 주세요.'),
                             if (_saveError != null) ...[
                               SaveStatusIndicator(
                                 status: SaveStatus.failed,
                                 savedAt: _lastSavedAt,
-                                onRetry: _retryPlateSave,
+                                onRetry: _hasConflict ? null : _retryPlateSave,
+                                serverBacked: widget.cloudSync,
                               ),
-                              TextButton(
-                                onPressed: _isSaving
-                                    ? null
-                                    : () => _confirmFailedSaveExit(
-                                        exitAfter: false),
-                                child: const Text('실패한 변경 처리'),
-                              ),
+                              if (_saveFailureMessage case final message?)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Text(message),
+                                ),
+                              if (_hasConflict)
+                                TextButton(
+                                  key: const ValueKey('resolve-plate-conflict'),
+                                  onPressed:
+                                      _isSaving ? null : _reloadCloudPlate,
+                                  child: const Text('최신 Plate 불러오기'),
+                                )
+                              else
+                                TextButton(
+                                  onPressed: _isSaving
+                                      ? null
+                                      : () => _confirmFailedSaveExit(
+                                          exitAfter: false),
+                                  child: const Text('실패한 변경 처리'),
+                                ),
                               const SizedBox(height: 12),
                             ],
                             if (widget.readOnly) ...[
@@ -391,6 +446,34 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     );
   }
 
+  Future<void> _reloadCloudPlate() async {
+    if (_isLoading || _isSaving || _confirmingExit) return;
+    if (_failedPlate != null) {
+      _confirmingExit = true;
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('최신 Plate를 불러올까요?'),
+          content: const Text('서버 기록을 불러오면 이번 미저장 변경을 폐기합니다.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('계속 확인'),
+            ),
+            FilledButton(
+              key: const ValueKey('confirm-reload-cloud-plate'),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('폐기하고 불러오기'),
+            ),
+          ],
+        ),
+      );
+      _confirmingExit = false;
+      if (!mounted || discard != true) return;
+    }
+    await _loadPlate(refresh: true);
+  }
+
   Future<void> _confirmFailedSaveExit({bool exitAfter = true}) async {
     if (_confirmingExit || _failedPlate == null) return;
     _confirmingExit = true;
@@ -398,7 +481,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('저장되지 않은 Plate 변경이 있습니다'),
-        content: const Text('변경을 다시 저장하거나 명시적으로 폐기해야 합니다.'),
+        content: Text(_hasConflict
+            ? '다른 기기에서 이 Plate가 변경됐습니다. 이 화면을 닫으려면 이번 미저장 변경을 폐기해 주세요.'
+            : '변경을 다시 저장하거나 명시적으로 폐기해야 합니다.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context),
@@ -406,9 +491,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           TextButton(
               onPressed: () => Navigator.pop(context, 'discard'),
               child: const Text('변경 폐기')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, 'retry'),
-              child: const Text('다시 저장')),
+          if (!_hasConflict)
+            FilledButton(
+                onPressed: () => Navigator.pop(context, 'retry'),
+                child: const Text('다시 저장')),
         ],
       ),
     );
@@ -459,7 +545,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         );
   }
 
-  Future<void> _loadPlate() async {
+  Future<void> _loadPlate({bool refresh = false}) async {
     setState(() {
       _isLoading = true;
       _loadError = null;
@@ -467,7 +553,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     try {
       final stored = await widget.repository.loadPlate(widget.experimentId);
       final plate = stored ?? _buildDefaultPlate();
-      if (stored == null && !widget.readOnly) {
+      if (stored == null && !widget.readOnly && !widget.cloudSync) {
         await widget.repository.savePlate(plate);
       }
 
@@ -478,8 +564,17 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         _plate = plate;
         _isLoading = false;
         _loadError = null;
-        _lastSavedAt = DateTime.now();
+        _lastSavedAt = widget.cloudSync ? null : DateTime.now();
+        if (refresh) {
+          _undoHistory.clear();
+          _failedPlate = null;
+          _saveError = null;
+          _failedSuccessMessage = null;
+          _failedChangeSummary = null;
+          _reviewedConditionDraft = null;
+        }
       });
+      if (refresh) return;
       if (widget.openAnalysisOnLoad) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _showPlateAnalysis();
@@ -832,7 +927,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             Text('분석', style: Theme.of(context).textTheme.titleLarge),
             const Text(
                 '세포·배지·용매 조건과 결과 단위가 같은 well끼리 분석합니다. 배지·용매 미지정은 조건 일치를 보장하지 않습니다.'),
-            if (!widget.readOnly && _failedPlate == null)
+            if (!widget.readOnly && _failedPlate == null && !_hasConflict)
               for (final target in targets.values)
                 OutlinedButton.icon(
                   key: ValueKey(
@@ -875,6 +970,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                             showSuccessMessage: false),
                       ),
                     );
+                    _clearSheetSaveError();
                     if (sheetContext.mounted) refresh(() {});
                   },
                 ),
@@ -1153,6 +1249,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               showCloseIcon: true,
             ));
         },
+        failureMessage: () => _saveFailureMessage,
         onUnitSaved: (unit) {
           _recentResultUnits.remove(unit);
           _recentResultUnits.insert(0, unit);
@@ -1181,6 +1278,16 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     // Leaving continuous entry discards any failed, unsaved correction approval.
     // A later edit must be reviewed again, even if its values happen to match.
     _reviewedConditionDraft = null;
+    _clearSheetSaveError();
+  }
+
+  void _clearSheetSaveError() {
+    if (mounted &&
+        _failedPlate == null &&
+        !_hasConflict &&
+        _saveError != null) {
+      setState(() => _saveError = null);
+    }
   }
 
   Future<void> _assignCellConditions() async {
@@ -1388,6 +1495,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     bool showSuccessMessage = true,
   }) async {
     if (widget.readOnly ||
+        _isLoading ||
+        _hasConflict ||
         _isSaving ||
         (_failedPlate != null && !identical(plate, _failedPlate))) {
       return false;
@@ -1470,8 +1579,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       }
       setState(() {
         _isSaving = false;
-        // The continuous-entry sheet owns its visible draft and retry action.
-        if (!retainFailedDraft) return;
+        // Continuous entry retains its own draft. Mark cloud conflicts until
+        // the user closes the sheet and refreshes the Plate.
+        if (!retainFailedDraft) {
+          if (widget.cloudSync) _saveError = error;
+          return;
+        }
         _saveError = error;
         _failedPlate = withEvents;
         _failedSuccessMessage = successMessage;
@@ -1520,7 +1633,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   Future<void> _retryPlateSave() async {
     final plate = _failedPlate;
-    if (plate == null || _isSaving) return;
+    if (plate == null || _isSaving || _hasConflict) return;
     await _savePlate(
       plate,
       successMessage: _failedSuccessMessage ?? 'plate layout을 저장했습니다.',
@@ -1658,9 +1771,10 @@ String _plateRevisionDate(DateTime value) {
 }
 
 class _PlateLoadError extends StatelessWidget {
-  const _PlateLoadError({required this.onRetry});
+  const _PlateLoadError({required this.onRetry, this.error});
 
   final VoidCallback onRetry;
+  final Object? error;
 
   @override
   Widget build(BuildContext context) {
@@ -1670,8 +1784,10 @@ class _PlateLoadError extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const InlineErrorPanel(
-              message: 'Plate를 불러오지 못했습니다. 저장된 데이터는 변경되지 않았습니다.',
+            InlineErrorPanel(
+              message: error is PlateRepositoryFailure
+                  ? (error as PlateRepositoryFailure).message
+                  : 'Plate를 불러오지 못했습니다. 저장된 데이터는 변경되지 않았습니다.',
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
@@ -1705,10 +1821,15 @@ class _ReadOnlyPlateBanner extends StatelessWidget {
 }
 
 class _PlateSaveStatus extends StatelessWidget {
-  const _PlateSaveStatus({required this.status, required this.lastSavedAt});
+  const _PlateSaveStatus({
+    required this.status,
+    required this.lastSavedAt,
+    required this.serverBacked,
+  });
 
   final SaveStatus status;
   final DateTime? lastSavedAt;
+  final bool serverBacked;
 
   @override
   Widget build(BuildContext context) {
@@ -1718,6 +1839,7 @@ class _PlateSaveStatus extends StatelessWidget {
         status: status,
         savedAt: lastSavedAt,
         compact: true,
+        serverBacked: serverBacked,
       ),
     );
   }

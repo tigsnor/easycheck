@@ -15,6 +15,7 @@ class SequentialResultSheet extends StatefulWidget {
     this.recentUnits = const [],
     this.onUnitSaved,
     this.onFinished,
+    this.failureMessage,
     super.key,
   });
 
@@ -22,6 +23,7 @@ class SequentialResultSheet extends StatefulWidget {
   final List<String> recentUnits;
   final ValueChanged<String>? onUnitSaved;
   final void Function(int saved, int skipped)? onFinished;
+  final String? Function()? failureMessage;
   final Plate plate;
   final WellPosition start;
   final Future<bool> Function(Well) onSave;
@@ -506,10 +508,12 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
                         ]),
                       ],
                       if (_failed)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 12),
-                          child: Text('저장되지 않았습니다. 입력을 유지했습니다. 다시 확인하고 저장해주세요.',
-                              key: ValueKey('sequential-save-error')),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                              widget.failureMessage?.call() ??
+                                  '저장되지 않았습니다. 입력을 유지했습니다. 다시 확인하고 저장해주세요.',
+                              key: const ValueKey('sequential-save-error')),
                         ),
                       const SizedBox(height: 16),
                       TextButton(
