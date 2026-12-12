@@ -18,7 +18,8 @@ class CloudPlateRepository implements PlateRepository {
   final String _experimentId;
   final String _experimentTitle;
   final int _sessionGeneration;
-  bool _busy = false;
+  bool _saving = false;
+  Future<Plate>? _loading;
   int? _revision;
   Plate? _prepared;
 
@@ -27,7 +28,7 @@ class CloudPlateRepository implements PlateRepository {
   Future<bool> prepare() async {
     try {
       _check(_experimentId);
-      _prepared = await _fetch();
+      _prepared = await _read();
       return true;
     } on CloudPlateUnavailable {
       return false;
@@ -43,14 +44,17 @@ class CloudPlateRepository implements PlateRepository {
         _prepared = null;
         return prepared;
       }
-      return await _fetch();
+      return await _read();
     } on CloudFailure catch (error) {
       throw PlateRepositoryFailure(error.message);
     }
   }
 
+  // The results summary can still be loading when the editor opens. Both
+  // views must see the same Plate and revision while the request is in flight.
+  Future<Plate> _read() => _loading ??= _fetch();
+
   Future<Plate> _fetch() async {
-    _busy = true;
     try {
       final snapshot = await _client.loadPlate(_experimentId);
       _checkSession();
@@ -58,7 +62,7 @@ class CloudPlateRepository implements PlateRepository {
       _revision = snapshot.revision;
       return plate;
     } finally {
-      _busy = false;
+      _loading = null;
     }
   }
 
@@ -105,6 +109,9 @@ class CloudPlateRepository implements PlateRepository {
   Future<void> savePlate(Plate plate) async {
     try {
       _check(plate.experimentId);
+      if (_loading != null) {
+        throw const CloudFailure('Plate를 불러온 뒤 다시 시도해 주세요.');
+      }
       final expected = _revision;
       if (expected == null) {
         throw const CloudFailure('저장하기 전에 서버 Plate를 불러와 주세요.');
@@ -123,7 +130,7 @@ class CloudPlateRepository implements PlateRepository {
   }
 
   Future<void> _save(Plate plate, int expected) async {
-    _busy = true;
+    _saving = true;
     try {
       final saved =
           await _client.savePlate(_experimentId, expected, plate.toJson());
@@ -131,7 +138,7 @@ class CloudPlateRepository implements PlateRepository {
       _prepared = null;
       _revision = saved;
     } finally {
-      _busy = false;
+      _saving = false;
     }
   }
 
@@ -140,7 +147,7 @@ class CloudPlateRepository implements PlateRepository {
       throw ArgumentError('The repository belongs to a different experiment.');
     }
     _checkSession();
-    if (_busy) throw const CloudFailure('Plate 작업이 끝난 뒤 다시 시도해 주세요.');
+    if (_saving) throw const CloudFailure('Plate 작업이 끝난 뒤 다시 시도해 주세요.');
   }
 
   void _checkSession() {

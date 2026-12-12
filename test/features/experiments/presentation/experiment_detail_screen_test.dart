@@ -1,10 +1,122 @@
 import 'dart:async';
+import 'package:easycheck/features/experiments/data/experiment_repository.dart';
 import 'package:easycheck/features/experiments/domain/experiment.dart';
 import 'package:easycheck/features/experiments/presentation/experiment_detail_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('retrying after reverting a failed account edit clears the error',
+      (tester) async {
+    final original = Experiment(
+        id: 'account',
+        title: 'Original',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026));
+    final attempts = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: ExperimentDetailScreen(
+        experiment: original,
+        reloadFromServer: () async => original,
+        onChanged: (note) async {
+          attempts.add(note.title);
+          if (attempts.length == 1) {
+            throw const ExperimentRepositoryFailure('저장 오류');
+          }
+        },
+      ),
+    ));
+    final title = find.byWidgetPredicate((widget) =>
+        widget is TextField && widget.decoration?.hintText == '실험 제목');
+    final save = find.widgetWithText(TextButton, '저장');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(attempts, isEmpty);
+    await tester.enterText(title, 'Changed');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('저장 오류'), findsOneWidget);
+    await tester.enterText(title, original.title);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(attempts, ['Changed', 'Original']);
+    expect(find.text('서버 저장 실패'), findsNothing);
+  });
+
+  testWidgets('account note conflict keeps edits through a failed refresh',
+      (tester) async {
+    final original = Experiment(
+      id: 'account',
+      title: 'Original',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    final latest =
+        original.copyWith(title: 'Saved elsewhere', notes: '세포수: 서버 메모');
+    var rejectSave = true;
+    var rejectReload = true;
+    var writes = 0;
+    Experiment? saved;
+    await tester.pumpWidget(MaterialApp(
+      home: ExperimentDetailScreen(
+        experiment: original,
+        reloadFromServer: () async {
+          if (rejectReload) {
+            throw const ExperimentRepositoryFailure('테스트 연결 오류');
+          }
+          return latest;
+        },
+        onChanged: (note) async {
+          writes++;
+          if (rejectSave) throw const ExperimentWriteConflict();
+          saved = note;
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final title = find.byWidgetPredicate((widget) =>
+        widget is TextField && widget.decoration?.hintText == '실험 제목');
+    final save = find.widgetWithText(TextButton, '저장');
+    final refresh = find.byKey(const ValueKey('resolve-note-conflict'));
+    final confirm = find.byKey(const ValueKey('confirm-reload-cloud-note'));
+    await tester.enterText(title, 'Unsaved title');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(writes, 1);
+    expect(find.text('서버 저장 실패'), findsWidgets);
+    expect(tester.widget<TextButton>(save).onPressed, isNull);
+
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('계속 편집'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(title).controller!.text, 'Unsaved title');
+
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('테스트 연결 오류'), findsOneWidget);
+    expect(tester.widget<TextField>(title).controller!.text, 'Unsaved title');
+    expect(refresh, findsOneWidget);
+
+    rejectReload = false;
+    rejectSave = false;
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(title).controller!.text, 'Saved elsewhere');
+    expect(find.text('서버 기록 확인됨'), findsOneWidget);
+    expect(writes, 1);
+    await tester.enterText(title, 'New title');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saved!.title, 'New title');
+    expect(saved!.notes, '세포수: 서버 메모');
+    expect(writes, 2);
+  });
+
   testWidgets(
       'legacy completed tasks show missing timestamps without inventing them',
       (tester) async {

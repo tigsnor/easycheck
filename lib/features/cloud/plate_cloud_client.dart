@@ -10,6 +10,12 @@ typedef CloudPlateSnapshot = ({
   Map<String, Object?>? plate,
   Map<String, CloudResult> results,
 });
+typedef CloudNoteSnapshot = ({
+  int revision,
+  String title,
+  DateTime createdAt,
+  Map<String, Object?>? note,
+});
 
 class CloudFailure implements Exception {
   const CloudFailure(this.message, {this.conflict = false});
@@ -19,6 +25,10 @@ class CloudFailure implements Exception {
 
 class CloudPlateUnavailable extends CloudFailure {
   const CloudPlateUnavailable() : super('서버에 Plate 동기화 설정이 필요합니다.');
+}
+
+class CloudNoteUnavailable extends CloudFailure {
+  const CloudNoteUnavailable() : super('서버에 실험 노트 동기화 설정이 필요합니다.');
 }
 
 /// An explicitly signed-in, in-memory session. Credentials are never written
@@ -204,17 +214,27 @@ class PlateCloudClient {
       } on TypeError {
         // A proxy can return a non-object response.
       }
-      if (path == 'rpc/load_lab_plate' &&
-          response.statusCode == 404 &&
-          code == 'PGRST202') {
-        throw const CloudPlateUnavailable();
+      if (response.statusCode == 404 && code == 'PGRST202') {
+        if (path == 'rpc/load_lab_plate') throw const CloudPlateUnavailable();
+        if (path == 'rpc/load_lab_note') throw const CloudNoteUnavailable();
       }
       if (code == 'PT409') {
         throw CloudFailure(
-            path == 'rpc/save_lab_plate'
-                ? '다른 기기에서 이 Plate를 수정했습니다.'
-                : '다른 기기에서 이 well을 수정했습니다.',
+            switch (path) {
+              'rpc/save_lab_plate' => '다른 기기에서 이 Plate를 수정했습니다.',
+              'rpc/save_lab_note' => '다른 기기에서 이 실험 노트를 수정했습니다.',
+              _ => '다른 기기에서 이 well을 수정했습니다.',
+            },
             conflict: true);
+      }
+      if (path == 'rpc/save_lab_note') {
+        if (response.statusCode == 413) {
+          throw const CloudFailure('실험 노트 기록이 너무 커서 저장할 수 없습니다.');
+        }
+        if (code == '22023') {
+          throw const CloudFailure(
+              '실험 노트의 제목과 기록 형식을 확인해 주세요. 노트는 4MB까지 저장할 수 있습니다.');
+        }
       }
       if (path == 'rpc/save_lab_plate') {
         if (response.statusCode == 413) {
@@ -335,6 +355,56 @@ class PlateCloudClient {
       return revision;
     } on FormatException {
       throw const CloudFailure('서버에서 Plate 저장 결과를 확인하지 못했습니다. 새로고침해 주세요.');
+    }
+  }
+
+  Future<CloudNoteSnapshot> loadNote(String experimentId) async {
+    final response = await _api('POST', 'rpc/load_lab_note',
+        body: {'p_experiment_id': experimentId});
+    try {
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      if (data is! Map || !data.containsKey('note')) {
+        throw const FormatException('Invalid note snapshot.');
+      }
+      final revision = data['revision'];
+      final title = data['title'];
+      final timestamp = data['created_at'];
+      final note = data['note'];
+      if (revision is! int ||
+          revision < 0 ||
+          title is! String ||
+          title.trim().isEmpty ||
+          timestamp is! String ||
+          (note != null && note is! Map) ||
+          (note == null) != (revision == 0)) {
+        throw const FormatException('Invalid note snapshot.');
+      }
+      return (
+        revision: revision,
+        title: title,
+        createdAt: DateTime.parse(timestamp).toUtc(),
+        note: note == null ? null : Map<String, Object?>.from(note),
+      );
+    } on FormatException {
+      throw const CloudFailure('서버 실험 노트 기록을 읽을 수 없습니다.');
+    }
+  }
+
+  Future<int> saveNote(String experimentId, int expectedRevision,
+      Map<String, Object?> note) async {
+    final response = await _api('POST', 'rpc/save_lab_note', body: {
+      'p_experiment_id': experimentId,
+      'p_expected_revision': expectedRevision,
+      'p_note': note,
+    });
+    try {
+      final revision = jsonDecode(response.body);
+      if (revision is! int || revision <= expectedRevision) {
+        throw const FormatException('Invalid note revision.');
+      }
+      return revision;
+    } on FormatException {
+      throw const CloudFailure('서버에서 실험 노트 저장 결과를 확인하지 못했습니다. 새로고침해 주세요.');
     }
   }
 
