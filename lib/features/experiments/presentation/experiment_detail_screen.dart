@@ -1920,10 +1920,11 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
                             : '완료하고 저장')),
                   ],
                 ])),
-      const Padding(
-          padding: EdgeInsets.all(8),
-          child: Text(
-              '시작·완료는 이 단계의 시간·알림 설정과 함께 바로 저장합니다. 다른 단계 설정·추가한 단계·메모는 상단 저장이 필요합니다. 완료 체크를 해제할 때도 확인 후 저장합니다.')),
+      Padding(
+          padding: const EdgeInsets.all(8),
+          child: Text(widget.canScheduleReminders
+              ? '시작·완료는 이 단계의 시간·알림 설정과 함께 바로 저장합니다. 다른 단계 설정·추가한 단계·메모는 상단 저장이 필요합니다. 완료 체크를 해제할 때도 확인 후 저장합니다.'
+              : '시작·완료 시각과 이 단계의 예정 시간은 서버에 바로 저장됩니다. 다른 단계 설정과 메모는 상단 저장을 눌러 주세요. 계정 실험에서는 종료 알림이 울리지 않습니다.')),
     ];
   }
 
@@ -1997,7 +1998,9 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
     final updated = await showDialog<ExperimentTask>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => TaskActualTimesDialog(task: widget.tasks[index]));
+        builder: (_) => TaskActualTimesDialog(
+            task: widget.tasks[index],
+            canScheduleReminder: widget.canScheduleReminders));
     if (!mounted || !_executionEnabled || updated == null) return;
     await widget.onRecord(updated);
   }
@@ -2008,7 +2011,10 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
     final reason = await showDialog<String>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => TaskExecutionDialog(task: task, action: action));
+        builder: (_) => TaskExecutionDialog(
+            task: task,
+            action: action,
+            canScheduleReminder: widget.canScheduleReminders));
     if (!mounted || !_executionEnabled || reason == null) return;
     await widget.onRecord(task.resetExecution(action, reason, DateTime.now()));
   }
@@ -2034,7 +2040,10 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
     final text = due == null || task.isCompleted
         ? '예정 $minutes분'
         : '${_dateTimeLabel(due.toLocal())} 예정 · ${remaining!.isNegative ? '${_durationLabel(-remaining)} 초과' : '${_durationLabel(remaining)} 남음'}';
-    return Text('$text · ${task.reminderEnabled ? '알림 설정' : '알림 꺼짐'}',
+    return Text(
+        widget.canScheduleReminders
+            ? '$text · ${task.reminderEnabled ? '알림 설정' : '알림 꺼짐'}'
+            : text,
         style: TextStyle(
             color: !task.isFinished && (remaining?.isNegative ?? false)
                 ? Theme.of(context).colorScheme.error
@@ -2108,8 +2117,9 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
           context: context,
           builder: (context) => AlertDialog(
                   title: const Text('완료를 해제하고 저장할까요?'),
-                  content: const Text(
-                      '기존 완료 기록은 이력에 남기고 시작 시각은 유지합니다. 새로 실험하려면 다시 시작을 사용하세요. 미래 예정 시각과 알림 설정이 있으면 다시 예약될 수 있습니다.'),
+                  content: Text(
+                      '기존 완료 기록은 이력에 남기고 시작 시각은 유지합니다. 새로 실험하려면 다시 시작을 사용하세요.'
+                      '${widget.canScheduleReminders ? ' 미래 예정 시각과 알림 설정이 있으면 다시 예약될 수 있습니다.' : ''}'),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(context),

@@ -72,8 +72,9 @@ class _TaskTimerSettingsState extends State<TaskTimerSettings> {
           ] else
             const Text('예정 시간은 실험 노트에 저장합니다. 기기 알림은 로컬 실험에서 설정할 수 있습니다.'),
           if (widget.task.startedAt != null)
-            const Text(
-                '진행 중인 단계는 기존 시작 시각을 기준으로 예정 시각이 바뀝니다. 이미 지난 시각은 다시 알리지 않습니다.'),
+            Text(widget.canScheduleReminder
+                ? '진행 중인 단계는 기존 시작 시각을 기준으로 예정 시각이 바뀝니다. 이미 지난 시각은 다시 알리지 않습니다.'
+                : '진행 중인 단계는 기존 시작 시각을 기준으로 예정 시각이 바뀝니다.'),
         ])),
         actions: [
           TextButton(

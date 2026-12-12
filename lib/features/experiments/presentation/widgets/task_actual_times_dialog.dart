@@ -32,8 +32,10 @@ DateTime? parseActualTime(String text, DateTime? original) {
 }
 
 class TaskActualTimesDialog extends StatefulWidget {
-  const TaskActualTimesDialog({super.key, required this.task});
+  const TaskActualTimesDialog(
+      {super.key, required this.task, this.canScheduleReminder = true});
   final ExperimentTask task;
+  final bool canScheduleReminder;
   @override
   State<TaskActualTimesDialog> createState() => _TaskActualTimesDialogState();
 }
@@ -194,8 +196,9 @@ class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error))),
           const SizedBox(height: 12),
-          const Text(
-              '기존 시각 삭제는 시작 취소·완료 해제를 사용하세요. 저장 후 알림을 새 예정 시각에 맞추며, 이미 지난 예정 시각은 다시 알리지 않습니다.'),
+          Text(widget.canScheduleReminder
+              ? '기존 시각 삭제는 시작 취소·완료 해제를 사용하세요. 저장 후 알림을 새 예정 시각에 맞추며, 이미 지난 예정 시각은 다시 알리지 않습니다.'
+              : '기존 시각 삭제는 시작 취소·완료 해제를 사용하세요.'),
         ]),
         actions: [
           TextButton(onPressed: _cancel, child: const Text('취소')),

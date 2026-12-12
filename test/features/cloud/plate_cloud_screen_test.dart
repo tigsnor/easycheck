@@ -297,7 +297,15 @@ void main() {
     expect(find.byType(ExperimentDetailScreen), findsOneWidget);
     expect(notebook.noteRevision, 0);
     await tapTarget(tester, key('experiment-section-execution'));
+    expect(find.textContaining('계정 실험에서는 종료 알림이 울리지 않습니다.'), findsOneWidget);
+    await tapTarget(tester, key('focused-task-time-default-0'));
+    expect(key('task-reminder-enabled'), findsNothing);
+    await tap(tester, '취소');
+    await tapTarget(tester, key('focused-skip-default-0'));
+    expect(find.textContaining('알림 예약'), findsNothing);
+    await tap(tester, '취소');
     await tapTarget(tester, key('focused-actual-times-default-0'));
+    expect(find.textContaining('저장 후 알림'), findsNothing);
     await tester.enterText(key('task-actual-start'), '2025-01-02 10:01');
     await tester.enterText(key('task-actual-completion'), '2025-01-02 10:05');
     await tester.enterText(key('task-actual-reason'), '실험 기록에서 시간 확인');
