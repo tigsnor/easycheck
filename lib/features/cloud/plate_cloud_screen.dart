@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../experiments/presentation/experiment_detail_screen.dart';
 import '../plates/presentation/plate_editor_screen.dart';
+import 'cloud_note_repository.dart';
 import 'cloud_plate_repository.dart';
 import 'plate_cloud_client.dart';
 
@@ -115,25 +117,43 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
       });
 
   Future<void> _open(CloudExperiment experiment) => _run((client) async {
-        final repository = CloudPlateRepository(
+        final noteRepository =
+            CloudNoteRepository(client: client, experimentId: experiment.id);
+        final note = await noteRepository.loadExperiment();
+        if (!mounted) return;
+        final plateRepository = CloudPlateRepository(
           client: client,
           experimentId: experiment.id,
-          experimentTitle: experiment.title,
+          experimentTitle: note?.title ?? experiment.title,
         );
-        final hasSharedPlate = await repository.prepare();
+        final hasSharedPlate = note != null || await plateRepository.prepare();
         if (!mounted) return;
         await Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => hasSharedPlate
-              ? PlateEditorScreen(
-                  experimentId: experiment.id,
-                  experimentTitle: experiment.title,
-                  repository: repository,
-                  cloudSync: true,
-                )
-              : _CloudPlate(client: client, experiment: experiment),
+          builder: (_) {
+            if (note != null) {
+              return ExperimentDetailScreen(
+                experiment: note,
+                onChanged: noteRepository.saveExperiment,
+                reloadFromServer: noteRepository.reloadExperiment,
+                plateRepository: plateRepository,
+              );
+            }
+            if (hasSharedPlate) {
+              return PlateEditorScreen(
+                experimentId: experiment.id,
+                experimentTitle: experiment.title,
+                repository: plateRepository,
+                cloudSync: true,
+              );
+            }
+            return _CloudPlate(client: client, experiment: experiment);
+          },
         ));
-        if (mounted && !client.signedIn) {
+        if (!mounted) return;
+        if (!client.signedIn) {
           _error = '세션이 만료되었습니다. 다시 로그인해 주세요.';
+        } else if (note != null) {
+          await _load(client);
         }
       });
 
@@ -167,7 +187,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
                       Text('이메일로 로그인',
                           style: Theme.of(context).textTheme.headlineSmall),
                       const SizedBox(height: 8),
-                      const Text('같은 계정으로 휴대폰과 PC에서 실험 Plate를 이어서 기록합니다.'),
+                      const Text('같은 계정으로 휴대폰과 PC에서 실험 노트와 Plate를 이어서 기록합니다.'),
                       const SizedBox(height: 16),
                       AutofillGroup(
                           child: Column(children: [

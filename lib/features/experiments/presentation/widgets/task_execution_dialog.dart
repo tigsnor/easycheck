@@ -3,9 +3,13 @@ import '../../domain/experiment.dart';
 
 class TaskExecutionDialog extends StatefulWidget {
   const TaskExecutionDialog(
-      {super.key, required this.task, required this.action});
+      {super.key,
+      required this.task,
+      required this.action,
+      this.canScheduleReminder = true});
   final ExperimentTask task;
   final TaskExecutionAction action;
+  final bool canScheduleReminder;
   @override
   State<TaskExecutionDialog> createState() => _TaskExecutionDialogState();
 }
@@ -82,17 +86,22 @@ class _TaskExecutionDialogState extends State<TaskExecutionDialog> {
             const SizedBox(height: 12),
             Text(switch (widget.action) {
               TaskExecutionAction.cancelStart =>
-                '시작 전 상태로 돌아갑니다. 이전 시작 기록과 사유는 이력에 남고, 저장 후 이 단계의 알림 예약을 취소합니다.',
+                '시작 전 상태로 돌아갑니다. 이전 시작 기록과 사유는 이력에 남습니다.',
               TaskExecutionAction.skip =>
-                '이 단계를 완료와 구분해 생략합니다. 이전 실행 기록과 생략 사유를 보존하고, 저장 후 이 단계의 알림 예약을 취소합니다.',
+                '이 단계를 완료와 구분해 생략합니다. 이전 실행 기록과 생략 사유를 보존합니다.',
               TaskExecutionAction.unskip =>
-                '생략 사유는 이력에 보존하고 시작 전 상태로 돌아갑니다. 과거 시작 시각이나 알림을 복원하지 않습니다.',
-              _ =>
-                '지금 시각으로 새로 시작합니다. 이전 시작·완료 기록과 사유는 이력에 남고, 저장 후 새 시작 시각을 기준으로 알림 예약을 갱신합니다.',
+                '생략 사유는 이력에 보존하고 시작 전 상태로 돌아갑니다. 과거 시작 시각은 복원하지 않습니다.',
+              _ => '지금 시각으로 새로 시작합니다. 이전 시작·완료 기록과 사유는 이력에 남습니다.',
             }),
             const SizedBox(height: 12),
-            const Text(
-                '다른 단계·메모는 유지하고 실험 전체 상태를 시작 전으로 되돌리지 않습니다. 알림 예약·취소 결과는 저장 후 단계에서 확인하세요.'),
+            const Text('다른 단계·메모는 유지하고 실험 전체 상태를 시작 전으로 되돌리지 않습니다.'),
+            if (widget.canScheduleReminder)
+              Text(switch (widget.action) {
+                TaskExecutionAction.unskip => '과거 알림은 복원하지 않습니다.',
+                TaskExecutionAction.restart =>
+                  '새 시작 시각을 기준으로 알림 예약을 갱신합니다. 저장 후 예약 결과를 확인하세요.',
+                _ => '이 단계의 알림 예약을 취소합니다. 저장 후 취소 결과를 확인하세요.',
+              }),
             const SizedBox(height: 12),
             TextField(
                 key: _field,

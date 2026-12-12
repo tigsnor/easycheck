@@ -14,12 +14,14 @@ class TaskRecordStatus extends StatelessWidget {
       required this.experiment,
       this.coordinator,
       this.saving = false,
-      this.failed = false});
+      this.failed = false,
+      this.serverBacked = false});
   final ExperimentTask task;
   final Experiment experiment;
   final TaskReminderCoordinator? coordinator;
   final bool saving;
   final bool failed;
+  final bool serverBacked;
 
   @override
   Widget build(BuildContext context) {
@@ -42,8 +44,10 @@ class TaskRecordStatus extends StatelessWidget {
             : dirty
                 ? '단계 변경 미저장'
                 : '단계 기록 저장됨';
-    return Text(
-        '$record · ${_reminderLabel(stored)}${dirty && !saving ? '\n알림은 저장된 단계 기록을 기준으로 표시합니다.' : ''}',
+    final label = serverBacked
+        ? '$record · 계정 실험'
+        : '$record · ${_reminderLabel(stored)}${dirty && !saving ? '\n알림은 저장된 단계 기록을 기준으로 표시합니다.' : ''}';
+    return Text(label,
         key: ValueKey('task-record-status-${task.id}'),
         style: TextStyle(
             color: failed ? Theme.of(context).colorScheme.error : null));

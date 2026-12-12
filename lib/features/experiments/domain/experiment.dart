@@ -365,8 +365,10 @@ class Experiment {
       updatedAt: DateTime.parse(json['updatedAt'] as String),
       notes: notes,
       attachments: ExperimentAttachment.parseList(json['attachments']),
-      cellCountLabel:
-          json['cellCountLabel'] as String? ?? _cellCountLabelFromNotes(notes),
+      // Only legacy records without this field stored the label in the memo.
+      cellCountLabel: json.containsKey('cellCountLabel')
+          ? json['cellCountLabel'] as String?
+          : _cellCountLabelFromNotes(notes),
       tags: (json['tags'] as List<dynamic>? ?? const [])
           .whereType<String>()
           .toList(),
@@ -428,6 +430,7 @@ class Experiment {
   }
 
   String get notesWithoutCellCountLine {
+    if (cellCountLabel == null) return notes.trim();
     return notes
         .split('\n')
         .where((line) => !line.trim().startsWith('세포수:'))

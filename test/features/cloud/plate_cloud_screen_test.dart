@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:easycheck/features/cloud/plate_cloud_client.dart';
 import 'package:easycheck/features/cloud/plate_cloud_screen.dart';
+import 'package:easycheck/features/experiments/domain/experiment.dart';
+import 'package:easycheck/features/experiments/presentation/experiment_detail_screen.dart';
 import 'package:easycheck/features/plates/domain/plate.dart';
 import 'package:easycheck/features/plates/presentation/plate_editor_screen.dart';
 import 'package:easycheck/shared/models/well_position.dart';
@@ -18,6 +20,7 @@ class _AccountClient extends Fake implements PlateCloudClient {
   int get sessionGeneration => 0;
   bool expireOnSave = false;
   CloudFailure loadPlateError = const CloudPlateUnavailable();
+  CloudFailure loadNoteError = const CloudNoteUnavailable();
   final Map<String, String> experimentsById;
   final wells = <String, CloudResult>{};
   final attemptedRevisions = <int>[];
@@ -48,6 +51,10 @@ class _AccountClient extends Fake implements PlateCloudClient {
   @override
   Future<CloudPlateSnapshot> loadPlate(String experimentId) async =>
       throw loadPlateError;
+
+  @override
+  Future<CloudNoteSnapshot> loadNote(String experimentId) async =>
+      throw loadNoteError;
 
   @override
   Future<Map<String, CloudResult>> results(String experimentId) async {
@@ -115,6 +122,39 @@ class _SharedPlateClient extends _AccountClient {
             ),
       });
     return store.revision;
+  }
+}
+
+class _NotebookStore extends _PlateStore {
+  final createdAt = DateTime.utc(2025, 1);
+  Experiment? note;
+  int noteRevision = 0;
+}
+
+class _SharedNotebookClient extends _SharedPlateClient {
+  _SharedNotebookClient(this.notebook) : super(notebook);
+
+  final _NotebookStore notebook;
+
+  @override
+  Future<CloudNoteSnapshot> loadNote(String experimentId) async => (
+        revision: notebook.noteRevision,
+        title: notebook.experiments[experimentId]!,
+        createdAt: notebook.createdAt,
+        note: notebook.note?.toJson(),
+      );
+
+  @override
+  Future<int> saveNote(String experimentId, int expectedRevision,
+      Map<String, Object?> note) async {
+    if (notebook.noteRevision != expectedRevision) {
+      throw const CloudFailure('실험 노트 버전 충돌', conflict: true);
+    }
+    final saved = Experiment.fromJson(note);
+    expect(saved.id, experimentId);
+    notebook.note = saved;
+    notebook.experiments[experimentId] = saved.title;
+    return ++notebook.noteRevision;
   }
 }
 
@@ -224,6 +264,173 @@ void main() {
     expect(find.text('서버 요청을 완료하지 못했습니다.'), findsOneWidget);
     expect(find.text('A1'), findsNothing);
     expect(find.byType(PlateEditorScreen), findsNothing);
+  });
+
+  testWidgets(
+      'a cloud note keeps execution times, history and notes across phone and desktop sessions',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(395, 850));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final notebook = _NotebookStore();
+    final phone = _SharedNotebookClient(notebook);
+    final desktop = _SharedNotebookClient(notebook);
+
+    Future<void> reveal(Finder target) async {
+      if (target.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(target, 240,
+            scrollable: find.byType(Scrollable).first);
+      }
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> writeNotes(String text) async {
+      final input = field('실행·관찰 메모');
+      await reveal(input);
+      await tester.enterText(input, text);
+      await tapTarget(tester, find.widgetWithText(TextButton, '저장'));
+    }
+
+    await signIn(tester, phone);
+    await createExperiment(tester);
+    await tap(tester, '실험 A');
+    expect(find.byType(ExperimentDetailScreen), findsOneWidget);
+    expect(notebook.noteRevision, 0);
+    await tapTarget(tester, key('experiment-section-execution'));
+    expect(find.textContaining('계정 실험에서는 종료 알림이 울리지 않습니다.'), findsOneWidget);
+    await tapTarget(tester, key('focused-task-time-default-0'));
+    expect(key('task-reminder-enabled'), findsNothing);
+    await tap(tester, '취소');
+    await tapTarget(tester, key('focused-skip-default-0'));
+    expect(find.textContaining('알림 예약'), findsNothing);
+    await tap(tester, '취소');
+    await tapTarget(tester, key('focused-actual-times-default-0'));
+    expect(find.textContaining('저장 후 알림'), findsNothing);
+    await tester.enterText(key('task-actual-start'), '2025-01-02 10:01');
+    await tester.enterText(key('task-actual-completion'), '2025-01-02 10:05');
+    await tester.enterText(key('task-actual-reason'), '실험 기록에서 시간 확인');
+    await tapTarget(tester, key('save-task-actual-times'));
+    await writeNotes('휴대폰에서 기록한 관찰');
+    final firstTask = notebook.note!.tasks.first;
+    expect(firstTask.isCompleted, isTrue);
+    expect(firstTask.startedAt, DateTime(2025, 1, 2, 10, 1).toUtc());
+    expect(firstTask.completedAt, DateTime(2025, 1, 2, 10, 5).toUtc());
+    expect(firstTask.executionHistory.single.reason, '실험 기록에서 시간 확인');
+    expect(notebook.note!.notes, '휴대폰에서 기록한 관찰');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.binding.setSurfaceSize(const Size(1200, 1000));
+    await signIn(tester, desktop);
+    await tap(tester, '실험 A');
+    final loaded = tester
+        .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen))
+        .experiment;
+    expect(loaded.tasks.first.toJson(), firstTask.toJson());
+    await tapTarget(tester, key('experiment-section-execution'));
+    final input = field('실행·관찰 메모');
+    await reveal(input);
+    expect(tester.widget<TextField>(input).controller!.text, '휴대폰에서 기록한 관찰');
+    await writeNotes('휴대폰에서 기록한 관찰\nPC에서 추가한 기록');
+    expect(notebook.note!.tasks.first.toJson(), firstTask.toJson());
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.binding.setSurfaceSize(const Size(395, 850));
+    await signIn(tester, _SharedNotebookClient(notebook));
+    await tap(tester, '실험 A');
+    await tapTarget(tester, key('experiment-section-execution'));
+    await reveal(input);
+    expect(tester.widget<TextField>(input).controller!.text,
+        '휴대폰에서 기록한 관찰\nPC에서 추가한 기록');
+  });
+
+  testWidgets('renaming a note keeps its existing Plate and refreshes the list',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final notebook = _NotebookStore()
+      ..results['A1'] = (value: 0, unit: 'OD', revision: 1);
+    await signIn(tester, _SharedNotebookClient(notebook));
+    await createExperiment(tester);
+    await tap(tester, '실험 A');
+    final title = find.byWidgetPredicate((widget) =>
+        widget is TextField && widget.decoration?.hintText == '실험 제목');
+    await tester.enterText(title, '새 제목');
+    await tapTarget(tester, key('experiment-section-results'));
+    expect(key('complete-experiment'), findsNothing);
+    expect(key('open-experiment-attachments'), findsNothing);
+    await tapTarget(tester, key('open-result-plate'));
+    final editor =
+        tester.widget<PlateEditorScreen>(find.byType(PlateEditorScreen));
+    expect(editor.cloudSync, isTrue);
+    expect(editor.experimentTitle, '새 제목');
+    expect(find.descendant(of: key('well-A1'), matching: find.text('0')),
+        findsOneWidget);
+    expect(notebook.noteRevision, 1);
+    expect(notebook.revision, 0);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('새 제목'), findsOneWidget);
+    expect(find.text('실험 A'), findsNothing);
+  });
+
+  testWidgets('a note load error leaves the experiment on the account list',
+      (tester) async {
+    final client = _SharedPlateClient(_PlateStore())
+      ..loadNoteError = const CloudFailure('실험 노트를 불러오지 못했습니다.');
+    await signIn(tester, client);
+    await createExperiment(tester);
+    await tap(tester, '실험 A');
+    expect(find.text('실험 노트를 불러오지 못했습니다.'), findsOneWidget);
+    expect(find.byType(ExperimentDetailScreen), findsNothing);
+    expect(find.byType(PlateEditorScreen), findsNothing);
+  });
+
+  testWidgets('a stale editor keeps its input until the user reloads the note',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final notebook = _NotebookStore();
+    await signIn(tester, _SharedNotebookClient(notebook));
+    await createExperiment(tester);
+    await tap(tester, '실험 A');
+    final displayed = tester
+        .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen))
+        .experiment;
+
+    final other = _SharedNotebookClient(notebook);
+    await other.signIn('member@example.org', 'password');
+    final latest = await other.loadNote(displayed.id);
+    await other.saveNote(displayed.id, latest.revision,
+        displayed.copyWith(notes: '다른 기기에서 기록').toJson());
+
+    await tapTarget(tester, key('experiment-section-execution'));
+    final input = field('실행·관찰 메모');
+    await tester.scrollUntilVisible(input, 240,
+        scrollable: find.byType(Scrollable).first);
+    await tester.enterText(input, '이 기기의 미저장 기록');
+    final save = find.widgetWithText(TextButton, '저장');
+    await tapTarget(tester, save);
+    expect(notebook.note!.notes, '다른 기기에서 기록');
+    expect(notebook.noteRevision, 1);
+    expect(tester.widget<TextField>(input).controller!.text, '이 기기의 미저장 기록');
+    expect(tester.widget<TextButton>(save).onPressed, isNull);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('저장하지 않고 나가기'), findsOneWidget);
+    expect(find.text('저장 후 나가기'), findsNothing);
+    await tap(tester, '계속 편집');
+    await tapTarget(tester, key('reload-cloud-note'));
+    await tapTarget(tester, key('confirm-reload-cloud-note'));
+    if (input.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(input, 240,
+          scrollable: find.byType(Scrollable).first);
+    }
+    expect(tester.widget<TextField>(input).controller!.text, '다른 기기에서 기록');
+    expect(tester.widget<TextButton>(save).onPressed, isNotNull);
+    expect(notebook.noteRevision, 1);
   });
 
   testWidgets(

@@ -69,6 +69,29 @@ void main() {
     expect(loads, 2);
   });
 
+  test('opening the editor while results load shares only the in-flight read',
+      () async {
+    final pending = Completer<void>();
+    var loads = 0;
+    final api = await client((request) async {
+      loads++;
+      await pending.future;
+      return response({'revision': loads, 'plate': null, 'results': []});
+    });
+    final repo = repository(api);
+    final summary = repo.loadPlate(_experimentId);
+    final editor = repo.loadPlate(_experimentId);
+    await expectLater(
+        repo.savePlate(
+            Plate(id: 'p', experimentId: _experimentId, name: _title)),
+        throwsA(isA<PlateRepositoryFailure>()));
+    pending.complete();
+    expect(await summary, same(await editor));
+    expect(loads, 1);
+    await repo.loadPlate(_experimentId);
+    expect(loads, 2);
+  });
+
   test('only a missing load RPC permits the compatibility fallback', () async {
     for (final (status, code, expected) in [
       (404, 'PGRST202', false),
