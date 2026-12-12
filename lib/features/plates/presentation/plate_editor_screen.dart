@@ -138,6 +138,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   bool _panelDirty = false;
   int _formEpoch = 0;
   final _resultFocus = FocusNode();
+  // Only carry a unit into the immediate next field of continuous entry.
+  ({WellPosition position, String unit})? _nextUnit;
   bool _confirmingExit = false;
   ({String fingerprint, String record})? _reviewedConditionDraft;
   final List<Plate> _undoHistory = [];
@@ -164,6 +166,11 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   }
 
   void _onEditorChanged() {
+    if (_editorController.view != PlateView.results ||
+        _selectedPositions.length != 1 ||
+        _selectedPosition != _nextUnit?.position) {
+      _nextUnit = null;
+    }
     if (mounted) setState(() {});
   }
 
@@ -383,6 +390,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       if (_recentResultUnits.length > 8) _recentResultUnits.removeLast();
     }
     if (next != null) {
+      _nextUnit = (position: next, unit: unit ?? '');
       _editorController.selectWell(next);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _selectedPosition == next) _resultFocus.requestFocus();
@@ -654,6 +662,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         _lastSavedAt = widget.cloudSync ? null : DateTime.now();
         if (refresh) {
           _undoHistory.clear();
+          _nextUnit = null;
           _panelDirty = false;
           _failedPlate = null;
           _saveError = null;
@@ -1732,6 +1741,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         }
       }
       _plate = plateToSave;
+      _nextUnit = null;
       _panelDirty = false;
       _isSaving = false;
       _lastSavedAt = DateTime.now();

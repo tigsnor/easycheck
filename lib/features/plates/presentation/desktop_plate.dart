@@ -267,11 +267,13 @@ extension _DesktopPlate on _PlateEditorScreenState {
       field('배지 조건', well.assayCondition?.label ?? '미지정'),
       field(
           '입력 상태',
-          well.excluded
-              ? '분석 제외'
-              : well.resultValue == null
-                  ? '미입력'
-                  : '입력 완료'),
+          !well.isUsed
+              ? '미사용'
+              : well.excluded
+                  ? '분석 제외'
+                  : well.resultValue == null
+                      ? '미입력'
+                      : '입력 완료'),
       if (widget.readOnly && well.resultValue != null)
         field('측정값', '${well.resultValue} ${well.resultUnit ?? ''}'),
       const Divider(height: 22),
@@ -305,7 +307,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
       DesktopResultForm(
         well: well,
         hasNext: next != null,
-        defaultUnit: _recentResultUnits.firstOrNull ?? 'OD450',
+        defaultUnit: _nextUnit?.unit ?? '',
         valueFocus: _resultFocus,
         onDirtyChanged: _dirtyChanged,
         onSave: (updated) => _saveDesktopResult(updated, next),

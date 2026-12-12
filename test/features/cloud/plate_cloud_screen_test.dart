@@ -296,14 +296,35 @@ void main() {
     final a1 = stored.wellAt(WellPosition.fromLabel('A1'));
     expect((a1.cellCondition?.name, a1.assayCondition?.medium, a1.resultValue),
         ('C', 'M', 0));
+    expect(a1.resultUnit, isNull);
     expect(stored.revisions, hasLength(3));
     expect(find.text('A2'), findsOneWidget);
+    expect(find.text('미사용'), findsNWidgets(2)); // legend and selection
     await tester.enterText(key('desktop-result-value'), '2');
     await tapTarget(tester, key('workspace-open-b'));
     await tap(tester, '입력 버리고 이동');
     expect(notebook.revision, 3);
     expect(tester.widget<TextField>(key('desktop-note-title')).controller!.text,
         'Beta');
+  }, variant: desktop);
+
+  testWidgets('desktop carries a unit only to the next result in sequence',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    await tapTarget(tester, key('experiment-section-plate'));
+    await tapTarget(tester, key('plate-results-view'));
+    await tapTarget(tester, key('well-A1'));
+    final unit = key('desktop-result-unit');
+    String unitText() => tester.widget<TextField>(unit).controller!.text;
+    expect(unitText(), isEmpty);
+    await tester.enterText(key('desktop-result-value'), '1');
+    await tester.enterText(unit, 'RFU');
+    await tapTarget(tester, key('desktop-result-save'));
+    expect(unitText(), 'RFU');
+    await tapTarget(tester, key('well-B1'));
+    expect(unitText(), isEmpty);
+    expect(notebook.revision, 1);
   }, variant: desktop);
 
   testWidgets(
