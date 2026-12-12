@@ -43,18 +43,29 @@ class PlateEditorController extends ChangeNotifier {
   // Open with every well visible across the screen; zoom is an explicit choice.
   double? _requestedCellSize;
 
-  bool get canZoomOut => _requestedCellSize != null && _requestedCellSize! > 48;
-  bool get canZoomIn => _requestedCellSize == null || _requestedCellSize! < 80;
+  static const firstZoomSize = 48.0;
+  static const _step = 8.0;
+  static const _maxSize = 80.0;
+
+  // Desktop fits to the available area. The five zoom steps must enlarge
+  // that size even when it already exceeds the first mobile touch target.
+  static double desktopZoomFactor(double? requestedSize) =>
+      requestedSize == null ? 1 : requestedSize / (firstZoomSize - _step);
+
+  bool get canZoomOut =>
+      _requestedCellSize != null && _requestedCellSize! > firstZoomSize;
+  bool get canZoomIn =>
+      _requestedCellSize == null || _requestedCellSize! < _maxSize;
 
   void zoomOut() {
-    final current = _requestedCellSize ?? 56;
-    _requestedCellSize = (current - 8).clamp(48, 80).toDouble();
+    final current = _requestedCellSize ?? firstZoomSize + _step;
+    _requestedCellSize = (current - _step).clamp(firstZoomSize, _maxSize);
     notifyListeners();
   }
 
   void zoomIn() {
-    final current = _requestedCellSize ?? 40;
-    _requestedCellSize = (current + 8).clamp(48, 80).toDouble();
+    final current = _requestedCellSize ?? firstZoomSize - _step;
+    _requestedCellSize = (current + _step).clamp(firstZoomSize, _maxSize);
     notifyListeners();
   }
 

@@ -60,7 +60,11 @@ void main() {
         case '/rest/v1/lab_experiments':
           if (request.method == 'GET') {
             return json([
-              {'id': '1', 'title': '실험 1'}
+              {
+                'id': '1',
+                'title': '실험 1',
+                'created_at': '2026-01-01T09:00:00+09:00'
+              }
             ]);
           }
           expect(jsonDecode(request.body), {'id': '1', 'title': '실험 1'});
@@ -90,7 +94,9 @@ void main() {
     addTearDown(api.dispose);
     await api.signIn('a@example.com', 'value');
     await api.create('1', '실험 1');
-    expect(await api.experiments(), [(id: '1', title: '실험 1')]);
+    expect(await api.experiments(), [
+      (id: '1', title: '실험 1', createdAt: DateTime.utc(2026), updatedAt: null)
+    ]);
     expect(
         (await api.results('1'))['H12'], (value: 0.0, unit: '단위', revision: 2));
     expect(await api.save('1', 'H12', 2.5, '단위', 2),
@@ -99,6 +105,104 @@ void main() {
     expect(api.signedIn, false);
     await expectLater(api.experiments(), throwsA(isA<CloudFailure>()));
     expect(requests.length, 6);
+  });
+
+  test('recent saves sort across pages without fetching individual notes',
+      () async {
+    final offsets = <String>[];
+    final api = client((request) async {
+      if (request.url.path == '/auth/v1/token') {
+        return session('access', 'refresh');
+      }
+      expect(request.url.path, '/rest/v1/lab_experiments');
+      final query = request.url.queryParameters;
+      expect(query['select'], 'id,title,created_at,updated_at');
+      expect(query['order'], 'created_at.desc,id.desc');
+      expect(query['limit'], '100');
+      offsets.add(query['offset']!);
+      if (query['offset'] == '0') {
+        return json([
+          for (var i = 100; i > 0; i--)
+            {
+              'id': 'exp-${i.toString().padLeft(3, '0')}',
+              'title': '실험 $i',
+              'created_at': '2026-12-01T03:00:00Z',
+              'updated_at': null,
+            }
+        ]);
+      }
+      return json([
+        {
+          'id': 'older',
+          'title': '같은 시각',
+          'created_at': '2026-11-10T01:00:00Z',
+          'updated_at': '2026-12-01T12:00:00+09:00'
+        },
+        {
+          'id': 'recent',
+          'title': '최근 저장',
+          'created_at': '2026-11-09T01:00:00Z',
+          'updated_at': '2026-12-01T12:01:00+09:00'
+        },
+      ]);
+    });
+    addTearDown(api.dispose);
+    await api.signIn('a', 'b');
+    final experiments = await api.experiments();
+    expect(offsets, ['0', '100']);
+    expect(experiments.length, 102);
+    expect(experiments.first.id, 'recent');
+    expect(experiments.first.updatedAt, DateTime.utc(2026, 12, 1, 3, 1));
+    expect(experiments[1].id, 'exp-100');
+    expect(experiments.last.id, 'older');
+  });
+
+  test('servers before the activity migration retain creation dates and order',
+      () async {
+    for (final code in ['42703', 'PGRST204']) {
+      final fields = <String>[];
+      final api = client((request) async {
+        if (request.url.path == '/auth/v1/token') {
+          return session('access', 'refresh');
+        }
+        fields.add(request.url.queryParameters['select']!);
+        if (fields.length == 1) return json({'code': code}, 400);
+        return json([
+          {
+            'id': '1',
+            'title': '새 실험',
+            'created_at': '2026-02-01T09:00:00+09:00'
+          },
+          {
+            'id': '2',
+            'title': '이전 실험',
+            'created_at': '2026-01-01T09:00:00+09:00'
+          },
+        ]);
+      });
+      addTearDown(api.dispose);
+      await api.signIn('a', 'b');
+      final experiments = await api.experiments();
+      expect(fields, ['id,title,created_at,updated_at', 'id,title,created_at']);
+      expect(experiments.map((item) => item.id), ['1', '2']);
+      expect(experiments.first.createdAt, DateTime.utc(2026, 2));
+      expect(experiments.first.updatedAt, isNull);
+    }
+  });
+
+  test('permission errors do not trigger a fallback list request', () async {
+    var reads = 0;
+    final api = client((request) async {
+      if (request.url.path == '/auth/v1/token') {
+        return session('access', 'refresh');
+      }
+      reads++;
+      return json({'code': '42501'}, 403);
+    });
+    addTearDown(api.dispose);
+    await api.signIn('a', 'b');
+    await expectLater(api.experiments(), throwsA(isA<CloudFailure>()));
+    expect(reads, 1);
   });
 
   test(

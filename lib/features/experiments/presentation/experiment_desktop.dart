@@ -1,0 +1,604 @@
+part of 'experiment_detail_screen.dart';
+
+const _noteHeading = TextStyle(fontSize: 17, fontWeight: FontWeight.w700);
+const _noteDivider = Divider(height: 1, color: Color(0xffdce5ef));
+
+extension _DesktopNote on _ExperimentDetailScreenState {
+  bool get _canSaveNote =>
+      !_isSaving && !_isReloading && !_isLocked && !_hasServerConflict;
+
+  Widget _desktopEditor() {
+    // Never bind the note's save shortcut over the active Plate editor.
+    final plate = _desktopPlate;
+    final layout = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _noteHeader(),
+        if (plate != null)
+          Expanded(child: plate)
+        else if (_isReloading)
+          const Expanded(child: Center(child: CircularProgressIndicator()))
+        else ...[
+          if (_saveError != null || _isCorrecting || _isLocked)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 200),
+              child: SingleChildScrollView(
+                primary: false,
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _notices(desktop: true)),
+              ),
+            ),
+          Expanded(
+            child: FutureBuilder<Plate?>(
+              // Reuse the read while typing and changing note tabs. Leaving
+              // the Plate, a manual refresh or a note reload invalidates it.
+              future: _desktopSummary ??=
+                  (widget.plateRepository ?? const FilePlateRepository())
+                      .loadPlate(widget.experiment.id),
+              builder: (context, snapshot) => _noteBody(snapshot),
+            ),
+          ),
+        ],
+      ],
+    );
+    if (plate != null) return layout;
+    void save() {
+      if (_canSaveNote) _save();
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): save,
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): save,
+      },
+      child: Focus(autofocus: true, skipTraversal: true, child: layout),
+    );
+  }
+
+  Widget _noteHeader() {
+    final colors = Theme.of(context).colorScheme;
+    final title = _titleController.text.trim();
+    final plateOpen = _desktopPlate != null;
+    final current = plateOpen ? 3 : _section;
+    final status = switch (_status) {
+      ExperimentStatus.draft => '초안',
+      ExperimentStatus.planned => '계획됨',
+      ExperimentStatus.inProgress => '진행 중',
+      ExperimentStatus.completed => '완료',
+      ExperimentStatus.archived => '보관됨',
+      ExperimentStatus.correcting => '정정 중',
+    };
+    Widget tab(String key, String label, IconData icon, int index) {
+      final selected = current == index;
+      final color = selected ? colors.primary : colors.onSurfaceVariant;
+      return Semantics(
+        selected: selected,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+                bottom: BorderSide(
+              width: 3,
+              color: selected ? colors.primary : Colors.transparent,
+            )),
+          ),
+          child: TextButton.icon(
+            key: ValueKey('experiment-section-$key'),
+            style: TextButton.styleFrom(
+                foregroundColor: color,
+                minimumSize: const Size(0, 42),
+                padding: const EdgeInsets.symmetric(horizontal: 12)),
+            onPressed: _isSaving || _isReloading
+                ? null
+                : () {
+                    if (selected) return;
+                    if (index == 3) {
+                      _saveAndOpenPlate();
+                    } else {
+                      _selectSection(index);
+                    }
+                  },
+            icon: Icon(icon, size: 18),
+            label: Text(label,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: Colors.white,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 12, 20, 4),
+            child: Row(children: [
+              Expanded(
+                  child: Row(children: [
+                Flexible(
+                    child: Text(title.isEmpty ? '제목 없음' : title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 22, fontWeight: FontWeight.w700))),
+                const SizedBox(width: 10),
+                _NoteBadge(status),
+              ])),
+              if (!plateOpen) ...[
+                if (_isReloading)
+                  const Text('서버에서 불러오는 중…')
+                else
+                  SaveStatusIndicator(
+                    status: _saveStatus,
+                    savedAt: _lastSavedAt,
+                    compact: true,
+                    serverBacked: _cloudSync,
+                  ),
+                const SizedBox(width: 8),
+                if (_cloudSync)
+                  IconButton(
+                    key: const ValueKey('reload-cloud-note'),
+                    tooltip: '서버에서 실험 노트 다시 읽기',
+                    onPressed:
+                        _isSaving || _isReloading ? null : _reloadCloudNote,
+                    icon: const Icon(Icons.refresh, size: 20),
+                  ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: _canSaveNote ? _save : null,
+                  style: TextButton.styleFrom(
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.onPrimary,
+                    disabledBackgroundColor: colors.secondaryContainer,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                  ),
+                  child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        Icon(Icons.save_outlined, size: 18),
+                        Text('저장'),
+                      ]),
+                ),
+              ],
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 10),
+            child: Row(children: [
+              tab('design', '설계', Icons.edit_note, 0),
+              tab('execution', '실행', Icons.checklist_outlined, 1),
+              tab('plate', '96-well Plate', Icons.grid_on_outlined, 3),
+              tab('results', '결과', Icons.bar_chart, 2),
+            ]),
+          ),
+          _noteDivider,
+        ],
+      ),
+    );
+  }
+
+  Widget _noteBody(AsyncSnapshot<Plate?> snapshot) {
+    final loaded = snapshot.connectionState == ConnectionState.done;
+    final plate = loaded ? snapshot.data : null;
+    final progress = _progressCard(plate, loaded, snapshot.hasError);
+    final (left, right) = switch (_section) {
+      0 => ([_basicInfo()], [_resourceCard(), progress]),
+      1 => ([_checklist(), progress], [_memoCard()]),
+      _ => (
+          [
+            _resultActions(),
+            if (plate != null) _rowResults(plate),
+            if (_persistedExperiment.revisions.isNotEmpty)
+              _ExperimentHistoryCard(experiment: _persistedExperiment),
+          ],
+          [progress, if (plate != null) _missingResults(plate)]
+        ),
+    };
+    // Independently scroll long lists so the observation memo stays in reach
+    // while recording later steps, including on a short laptop display.
+    Widget column(int flex, List<Widget> children) => Expanded(
+          flex: flex,
+          child: SingleChildScrollView(
+            key: PageStorageKey('${widget.experiment.id}-$_section-$flex'),
+            primary: false,
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 16,
+                children: children),
+          ),
+        );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        column(58, left),
+        const SizedBox(width: 16),
+        column(42, right),
+      ]),
+    );
+  }
+
+  Widget _basicInfo() => _NoteCard(children: [
+        const Text('기본 정보', style: _noteHeading),
+        _noteDivider,
+        TextField(
+          key: const ValueKey('desktop-note-title'),
+          controller: _titleController,
+          enabled: _editingEnabled,
+          textInputAction: TextInputAction.next,
+          decoration:
+              InputDecoration(labelText: '실험 제목', errorText: _titleError),
+        ),
+        Row(spacing: 14, children: [
+          Expanded(child: _projectField()),
+          Expanded(child: _researcherField()),
+        ]),
+        Row(spacing: 14, children: [
+          Expanded(child: _typeField()),
+          Expanded(child: _statusField()),
+        ]),
+        _cellCountField(),
+        _noteDivider,
+        Row(children: [
+          const Expanded(child: Text('단계 구성', style: _noteHeading)),
+          _comparePresetsButton(),
+        ]),
+        Text(_tasks.isEmpty
+            ? '등록된 단계가 없습니다.'
+            : _tasks.map((task) => task.title).join(' → ')),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          OutlinedButton.icon(
+              onPressed: _canManageProtocol ? _manageProtocol : null,
+              icon: const Icon(Icons.edit_note),
+              label: const Text('단계 구성 편집')),
+          FilledButton.icon(
+              onPressed: _isSaving ? null : () => _selectSection(1),
+              icon: const Icon(Icons.arrow_forward, size: 18),
+              iconAlignment: IconAlignment.end,
+              label: const Text('실행 열기')),
+        ]),
+      ]);
+
+  Widget _memoCard() => _NoteCard(children: [
+        const Text('관찰 메모', style: _noteHeading),
+        TextField(
+          controller: _notesController,
+          enabled: _editingEnabled,
+          minLines: 10,
+          maxLines: 18,
+          decoration: const InputDecoration(
+            labelText: '실행·관찰 메모',
+            hintText: '관찰 내용과 확인할 사항을 기록하세요.',
+            alignLabelWithHint: true,
+            filled: true,
+            fillColor: Color(0xfff8fafc),
+          ),
+        ),
+        Row(children: [
+          const Expanded(child: Text('Ctrl / Cmd + S')),
+          FilledButton(
+              onPressed: _canSaveNote ? _save : null,
+              child: const Text('노트 저장')),
+        ]),
+      ]);
+
+  Widget _resultActions() => _NoteCard(children: [
+        Wrap(spacing: 10, runSpacing: 8, children: [
+          FilledButton.icon(
+            key: const ValueKey('open-result-plate'),
+            onPressed:
+                _isSaving ? null : () => _saveAndOpenPlate(results: true),
+            icon: const Icon(Icons.grid_on),
+            label: const Text('결과 입력·가져오기'),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('open-result-analysis'),
+            onPressed: _isSaving
+                ? null
+                : () => _saveAndOpenPlate(analysis: true, results: true),
+            icon: const Icon(Icons.analytics_outlined),
+            label: const Text('분석·내보내기'),
+          ),
+        ]),
+      ]);
+
+  Widget _progressCard(Plate? plate, bool loaded, bool failed) {
+    final p = plate?.resultProgress;
+    final ratio = p == null || p.target == 0 ? 0.0 : p.entered / p.target;
+    return _NoteCard(children: [
+      Row(children: [
+        const Expanded(child: Text('결과 입력 현황', style: _noteHeading)),
+        if (p != null && p.target > 0) _NoteBadge('${(ratio * 100).floor()}%'),
+        IconButton(
+          tooltip: '결과 현황 새로고침',
+          onPressed: loaded ? _refreshSummary : null,
+          icon: const Icon(Icons.refresh, size: 18),
+        ),
+      ]),
+      if (!loaded)
+        const LinearProgressIndicator()
+      else if (failed)
+        const Text('결과 현황을 읽지 못했습니다. 새로고침해 주세요.')
+      else if (p == null || p.target == 0)
+        const Text('입력 대상이 없습니다. Plate에서 사용할 위치를 선택하세요.')
+      else ...[
+        Text('${p.entered} / ${p.target}칸 입력 완료',
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+        LinearProgressIndicator(
+            value: ratio, minHeight: 7, borderRadius: BorderRadius.circular(6)),
+      ],
+      if (p != null)
+        Text(
+            '미입력 ${p.target - p.entered}칸   ·   분석 제외 ${p.excluded}칸   ·   미사용 ${p.unused}칸'),
+      if (_section != 2)
+        Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed:
+                  _isSaving ? null : () => _saveAndOpenPlate(results: true),
+              icon: const Icon(Icons.arrow_forward, size: 16),
+              iconAlignment: IconAlignment.end,
+              label: const Text('Plate 열기'),
+            )),
+    ]);
+  }
+
+  Widget _rowResults(Plate plate) {
+    Widget row(List<String> cells, {bool heading = false}) => ColoredBox(
+          color: heading ? const Color(0xfff1f5f9) : Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 18),
+            child: Row(children: [
+              for (final label in cells)
+                Expanded(
+                    child: Text(label,
+                        style: TextStyle(
+                            fontWeight:
+                                heading ? FontWeight.w700 : FontWeight.w500))),
+            ]),
+          ),
+        );
+    Widget dataRow(int index) {
+      final wells = plate.wells.where((w) => w.position.rowIndex == index);
+      final targets = wells.where((w) => w.isUsed && !w.excluded);
+      return row([
+        String.fromCharCode(65 + index),
+        '${targets.where((w) => w.resultValue != null).length}',
+        '${targets.where((w) => w.resultValue == null).length}',
+        '${wells.where((w) => w.excluded).length}',
+        '${wells.where((w) => !w.isUsed).length}',
+      ]);
+    }
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Padding(
+            padding: EdgeInsets.all(18),
+            child: Text('행별 입력 현황', style: _noteHeading)),
+        row(['행', '입력 완료', '미입력', '분석 제외', '미사용'], heading: true),
+        for (var index = 0; index < plate.rowCount; index++) ...[
+          _noteDivider,
+          dataRow(index),
+        ],
+      ]),
+    );
+  }
+
+  Widget _missingResults(Plate plate) {
+    final missing = plate.wells
+        .where((w) => w.isUsed && !w.excluded && w.resultValue == null);
+    return _NoteCard(children: [
+      const Text('미입력 위치', style: _noteHeading),
+      if (missing.isEmpty)
+        const Text('미입력 위치가 없습니다.')
+      else ...[
+        const Text('좌표를 누르면 해당 칸으로 이동합니다.'),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final w in missing)
+            OutlinedButton(
+              key: ValueKey('missing-result-${w.label}'),
+              onPressed: _isSaving
+                  ? null
+                  : () => _saveAndOpenPlate(
+                      results: true, initialPosition: w.position),
+              child: Text(w.label),
+            ),
+        ]),
+      ],
+    ]);
+  }
+}
+
+class _NoteCard extends StatelessWidget {
+  const _NoteCard({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: children),
+        ),
+      );
+}
+
+class _NoteBadge extends StatelessWidget {
+  const _NoteBadge(this.label,
+      {this.color = const Color(0xff0f766e),
+      this.background = const Color(0xffe1f5f1)});
+  final String label;
+  final Color color;
+  final Color background;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+            color: background, borderRadius: BorderRadius.circular(6)),
+        child: Text(label,
+            style: TextStyle(
+                color: color, fontSize: 12, fontWeight: FontWeight.w700)),
+      );
+}
+
+extension _DesktopChecklist on _ExperimentChecklistCardState {
+  Widget _desktopTasks(int completed, int skipped) {
+    final tasks = widget.tasks;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(children: [
+            const Expanded(child: Text('실행 단계', style: _noteHeading)),
+            _NoteBadge(
+                '$completed / ${tasks.length} 완료${skipped == 0 ? '' : ' · $skipped 생략'}'),
+            const SizedBox(width: 8),
+            IconButton(
+                key: const ValueKey('edit-protocol-steps'),
+                tooltip: '단계 구성 편집',
+                onPressed: widget.onManage,
+                icon: const Icon(Icons.edit_note_outlined)),
+            IconButton(
+                tooltip: '단계 추가',
+                onPressed: widget.enabled ? () => _addTask(context) : null,
+                icon: const Icon(Icons.add)),
+          ]),
+        ),
+        if (widget.protocolDraftPending)
+          const Padding(
+              padding: EdgeInsets.all(14),
+              child: Text('단계 구성을 먼저 저장한 뒤 실행하세요.')),
+        const ColoredBox(
+          color: Color(0xfff1f5f9),
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+            child: DefaultTextStyle(
+              style: TextStyle(
+                  fontSize: 13,
+                  color: Color(0xff475569),
+                  fontWeight: FontWeight.w700),
+              child: Row(children: [
+                Expanded(child: Text('단계')),
+                SizedBox(width: 76, child: Text('상태')),
+                SizedBox(width: 58, child: Text('시작')),
+                SizedBox(width: 58, child: Text('완료')),
+                SizedBox(width: 100),
+              ]),
+            ),
+          ),
+        ),
+        if (tasks.isEmpty)
+          const Padding(
+              padding: EdgeInsets.all(16), child: Text('등록된 단계가 없습니다.')),
+        for (var index = 0; index < tasks.length; index++) ...[
+          _noteDivider,
+          _taskRow(index),
+        ],
+        _noteDivider,
+        if (widget.lastFinishedTaskMessage case final message?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+            child: Semantics(liveRegion: true, child: Text(message)),
+          ),
+        Padding(
+            padding: const EdgeInsets.all(14),
+            child: Text(
+                '시작·완료 시각은 바로 저장됩니다. 메모와 다른 단계 설정은 노트 저장을 눌러 주세요. 계정 실험에서는 종료 알림이 울리지 않습니다.',
+                style: Theme.of(context).textTheme.bodySmall)),
+      ]),
+    );
+  }
+
+  Widget _taskRow(int index) {
+    final task = widget.tasks[index];
+    final running = task.startedAt != null && !task.isFinished;
+    Widget time(DateTime? date) => SizedBox(
+        width: 58,
+        child: date == null
+            ? const Text('—')
+            : Tooltip(
+                message: _dateTimeLabel(date),
+                child: Text(_dateTimeLabel(date).split(' ').last)));
+    final status = task.isCompleted
+        ? const _NoteBadge('완료')
+        : running
+            ? const _NoteBadge('진행 중',
+                color: Color(0xff92400e), background: Color(0xffffefd5))
+            : _NoteBadge(task.isSkipped ? '생략' : '대기',
+                color: const Color(0xff475569),
+                background: const Color(0xfff1f5f9));
+    final toggle = _executionEnabled ? () => _toggleTimer(index) : null;
+    final key = ValueKey('focused-task-${task.id}');
+    return ExpansionTile(
+      key: PageStorageKey('experiment-task-${task.id}'),
+      shape: const Border(),
+      collapsedShape: const Border(),
+      collapsedBackgroundColor:
+          running ? const Color(0xfff1faf8) : Colors.white,
+      tilePadding: const EdgeInsets.only(left: 14, right: 8),
+      childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      title: DefaultTextStyle.merge(
+        style: const TextStyle(fontSize: 14),
+        child: Row(children: [
+          Expanded(
+              child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text(task.title,
+                      style: const TextStyle(fontWeight: FontWeight.w700)))),
+          SizedBox(
+              width: 76,
+              child: Align(alignment: Alignment.centerLeft, child: status)),
+          time(task.startedAt),
+          time(task.completedAt),
+          SizedBox(
+              width: 60,
+              child: task.isFinished
+                  ? Icon(task.isSkipped ? Icons.skip_next : Icons.check,
+                      size: 18, color: Theme.of(context).colorScheme.primary)
+                  : running
+                      ? FilledButton(
+                          key: key,
+                          onPressed: toggle,
+                          style:
+                              FilledButton.styleFrom(padding: EdgeInsets.zero),
+                          child: const Text('완료'))
+                      : OutlinedButton(
+                          key: key,
+                          onPressed: toggle,
+                          style: OutlinedButton.styleFrom(
+                              padding: EdgeInsets.zero),
+                          child: const Text('시작'))),
+        ]),
+      ),
+      children: [
+        if (task.isCompleted) Text(_completedLabel(task)),
+        if (running) _runningLabel(task)!,
+        _deadlineLabel(task),
+        _executionMetadataLabel(task),
+        widget.recordStatus(task),
+        _executionActions(index, 'task'),
+        Wrap(spacing: 8, children: [
+          TextButton(
+              key: ValueKey('task-time-${task.id}'),
+              onPressed: widget.enabled ? () => _configureTimer(index) : null,
+              child: const Text('예정 시간 설정')),
+          if (!task.isSkipped)
+            TextButton(
+                onPressed: _executionEnabled
+                    ? () => _setCompleted(index, !task.isCompleted)
+                    : null,
+                child: Text(task.isCompleted ? '완료 해제' : '완료로 기록')),
+        ]),
+      ],
+    );
+  }
+}

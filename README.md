@@ -7,6 +7,8 @@ PlateNote는 생명과학 연구원이 96-well plate 실험 설계, 농도 계�
 ## 문서
 
 - [계정 연동 설정과 두 기기 검증](docs/web-sync.md)
+- [PC 웹에서 노트와 Plate 편집하기](docs/web-sync.md#pc-웹에서-노트와-plate-편집하기)
+- [실험 목록을 최근 저장순으로 보기](docs/experiment-activity.md)
 
 - [Flutter 개발 플랜](docs/flutter-development-plan.md)
 - [단일 사용자 우선 출시 계획](docs/single-user-release-plan.md)

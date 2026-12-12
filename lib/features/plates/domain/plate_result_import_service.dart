@@ -55,15 +55,30 @@ class PlateResultImportPreview {
     required this.issues,
     required this.detectedRowCount,
     required this.detectedColumnCount,
+    this.hasCoordinates = false,
   });
 
   final Map<WellPosition, double> values;
   final List<PlateResultImportIssue> issues;
   final int detectedRowCount;
   final int detectedColumnCount;
+  final bool hasCoordinates;
 
   bool get canApply => values.isNotEmpty && issues.isEmpty;
   int get valueCount => values.length;
+
+  /// The bounds of the actual input values, excluding untouched blank cells.
+  String get rangeLabel {
+    if (values.isEmpty) return '';
+    final rows = values.keys.map((position) => position.rowIndex).toList()
+      ..sort();
+    final columns = values.keys.map((position) => position.columnIndex).toList()
+      ..sort();
+    final first =
+        WellPosition(rowIndex: rows.first, columnIndex: columns.first);
+    final last = WellPosition(rowIndex: rows.last, columnIndex: columns.last);
+    return first == last ? first.label : '${first.label}:${last.label}';
+  }
 }
 
 class PlateResultImportService {
@@ -104,6 +119,7 @@ class PlateResultImportService {
     int rowCount = 8,
     int columnCount = 12,
     MatrixHeaderMode headerMode = MatrixHeaderMode.automatic,
+    WellPosition? startPosition,
   }) {
     final rawLines = text
         .replaceFirst(RegExp(r'^\uFEFF'), '')
@@ -137,8 +153,9 @@ class PlateResultImportService {
     final explicitHeader =
         isHeader && (firstCell.isEmpty || firstCell == 'well');
 
-    if (headerMode == MatrixHeaderMode.present ||
-        (headerMode == MatrixHeaderMode.automatic && explicitHeader)) {
+    final hasColumnHeader = headerMode == MatrixHeaderMode.present ||
+        (headerMode == MatrixHeaderMode.automatic && explicitHeader);
+    if (hasColumnHeader) {
       if (!isHeader) {
         issues.add(const PlateResultImportIssue(
           rowNumber: 1,
@@ -163,6 +180,10 @@ class PlateResultImportService {
         rows.where((row) => row.any((cell) => cell.trim().isNotEmpty));
     final labeledCount =
         nonemptyRows.where((row) => _rowIndex(row.first) != null).length;
+    // Reader files with any coordinate labels are absolute. Only unlabelled
+    // matrices may be moved to a selected well, never just one of their axes.
+    final hasCoordinates = hasColumnHeader || labeledCount > 0;
+    final origin = hasCoordinates ? null : startPosition;
     if (labeledCount > 0 && labeledCount != nonemptyRows.length) {
       issues.add(const PlateResultImportIssue(
         rowNumber: 1,
@@ -181,8 +202,9 @@ class PlateResultImportService {
       }
       final hasRowLabel =
           originalCells.isNotEmpty && _rowIndex(originalCells.first) != null;
-      final targetRow =
-          hasRowLabel ? _rowIndex(originalCells.first)! : sourceRow;
+      final targetRow = hasRowLabel
+          ? _rowIndex(originalCells.first)!
+          : sourceRow + (origin?.rowIndex ?? 0);
       if (!seenRows.add(targetRow)) {
         issues.add(PlateResultImportIssue(
           rowNumber: sourceRow + 1,
@@ -215,7 +237,8 @@ class PlateResultImportService {
         if (raw.isEmpty) {
           continue;
         }
-        if (column >= columnCount) {
+        final targetColumn = column + (origin?.columnIndex ?? 0);
+        if (targetColumn >= columnCount) {
           issues.add(
             PlateResultImportIssue(
               rowNumber: sourceRow + 1,
@@ -238,7 +261,8 @@ class PlateResultImportService {
           );
           continue;
         }
-        values[WellPosition(rowIndex: targetRow, columnIndex: column)] = value;
+        values[WellPosition(rowIndex: targetRow, columnIndex: targetColumn)] =
+            value;
       }
     }
 
@@ -247,6 +271,7 @@ class PlateResultImportService {
       issues: issues,
       detectedRowCount: rows.length,
       detectedColumnCount: detectedColumnCount,
+      hasCoordinates: hasCoordinates,
     );
   }
 

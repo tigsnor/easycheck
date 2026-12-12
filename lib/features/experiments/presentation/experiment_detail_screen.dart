@@ -22,14 +22,19 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../../shared/presentation/workspace_exit_guard.dart';
 import '../../../shared/presentation/save_status_indicator.dart';
 import '../../../shared/services/document_exchange_service.dart';
 import '../../plates/data/plate_repository.dart';
+import '../../plates/domain/plate.dart';
 import '../../plates/templates/data/plate_template_repository.dart';
 import '../../plates/presentation/plate_editor_screen.dart';
 import '../data/experiment_repository.dart';
 import '../domain/experiment.dart';
+
+part 'experiment_desktop.dart';
 
 class ExperimentDetailScreen extends StatefulWidget {
   const ExperimentDetailScreen({
@@ -37,6 +42,7 @@ class ExperimentDetailScreen extends StatefulWidget {
     required this.onChanged,
     this.plateRepository,
     this.reloadFromServer,
+    this.exitGuard,
     this.reminders,
     this.reminderTarget,
     this.initialTaskId,
@@ -51,6 +57,10 @@ class ExperimentDetailScreen extends StatefulWidget {
   final Future<void> Function(Experiment experiment) onChanged;
   final PlateRepository? plateRepository;
   final Future<Experiment> Function()? reloadFromServer;
+
+  /// Set by the desktop workspace, where navigation can replace this editor
+  /// without popping a route.
+  final WorkspaceExitGuard? exitGuard;
   final TaskReminderCoordinator? reminders;
   final TaskReminderTarget? reminderTarget;
   final String? initialTaskId;
@@ -106,6 +116,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   })? _pendingTask;
   String? _lastFinishedTaskMessage;
 
+  final _plateGuard = WorkspaceExitGuard();
+  PlateEditorScreen? _desktopPlate;
+  Future<Plate?>? _desktopSummary;
+  bool _confirmingExit = false;
   bool _allowPop = false;
   DateTime? _lastSavedAt;
   Object? _saveError;
@@ -117,6 +131,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   @override
   void initState() {
     super.initState();
+    widget.exitGuard?.onExit = _requestExit;
     _section = widget.reminderTarget != null || widget.initialTaskId != null
         ? 1
         : switch (widget.experiment.status) {
@@ -164,7 +179,17 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant ExperimentDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.exitGuard != widget.exitGuard) {
+      oldWidget.exitGuard?.onExit = null;
+      widget.exitGuard?.onExit = _requestExit;
+    }
+  }
+
+  @override
   void dispose() {
+    widget.exitGuard?.onExit = null;
     for (final controller in [
       _titleController,
       _projectController,
@@ -184,6 +209,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.exitGuard != null) return _desktopEditor();
     return PopScope(
       canPop: _allowPop || (!_hasUnsavedChanges && !_isSaving && !_isReloading),
       onPopInvokedWithResult: (didPop, result) {
@@ -271,77 +297,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.all(20),
                   children: [
-                    if (_pendingTask != null && _saveError != null) ...[
-                      Card(
-                          child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                        '${_pendingTask!.task.title}: 단계 기록을 저장하지 못했습니다.'),
-                                    if (_pendingTask!.task.isCompleted)
-                                      Text(
-                                          '미저장 기록 · ${_completedLabel(_pendingTask!.task)}'),
-                                    if (!_hasServerConflict)
-                                      Text(_cloudSync
-                                          ? '처음 누른 시각으로 다시 저장합니다.'
-                                          : '처음 누른 시각으로 다시 저장합니다. 알림은 저장된 기록을 따릅니다.'),
-                                    Wrap(spacing: 8, children: [
-                                      if (!_hasServerConflict)
-                                        TextButton(
-                                            key: const ValueKey(
-                                                'retry-task-record'),
-                                            onPressed:
-                                                _isSaving ? null : _commitTask,
-                                            child: const Text('단계 저장 재시도')),
-                                      if (!_hasServerConflict)
-                                        TextButton(
-                                            key: const ValueKey(
-                                                'discard-task-record'),
-                                            onPressed:
-                                                _isSaving ? null : _discardTask,
-                                            child: const Text('실패한 단계 변경 취소')),
-                                    ]),
-                                  ]))),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_hasUnsavedChanges || _saveError != null) ...[
-                      SaveStatusIndicator(
-                        status: _saveStatus,
-                        savedAt: _lastSavedAt,
-                        onRetry: _saveError == null || _hasServerConflict
-                            ? null
-                            : () => _save(),
-                        serverBacked: _cloudSync,
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_hasServerConflict) ...[
-                      const Text(_conflictMessage),
-                      TextButton(
-                          key: const ValueKey('resolve-note-conflict'),
-                          onPressed: _reloadCloudNote,
-                          child: const Text('최신 실험 노트 불러오기')),
-                      const SizedBox(height: 12),
-                    ] else if (_saveError
-                        case ExperimentRepositoryFailure(:final message))
-                      Text(message),
-                    if (_isLocked) ...[
-                      _CompletionLockBanner(
-                          archived: _persistedExperiment.status ==
-                              ExperimentStatus.archived),
-                      const SizedBox(height: 12),
-                    ],
-                    if (_isCorrecting) ...[
-                      const Card(
-                          child: ListTile(
-                              leading: Icon(Icons.edit_note),
-                              title: Text('정정 중 · 재검토 필요'),
-                              subtitle: Text(
-                                  '저장 후에도 정정을 이어갈 수 있습니다. 결과 탭에서 재검토 후 완료하세요. 정정 중에는 단계 종료 알림을 예약하지 않습니다. 새 실험은 복사본에서 시작하세요.'))),
-                      const SizedBox(height: 12),
-                    ],
+                    ..._notices(),
                     if (_section != 0) ...[
                       Text(_titleController.text,
                           style: Theme.of(context).textTheme.titleLarge),
@@ -359,14 +315,223 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     );
   }
 
-  void _selectSection(int index) {
-    if (_isSaving) return;
+  List<Widget> _notices({bool desktop = false}) => [
+        if (_pendingTask != null && _saveError != null) ...[
+          Card(
+              child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${_pendingTask!.task.title}: 단계 기록을 저장하지 못했습니다.'),
+                        if (_pendingTask!.task.isCompleted)
+                          Text(
+                              '미저장 기록 · ${_completedLabel(_pendingTask!.task)}'),
+                        if (!_hasServerConflict)
+                          Text(_cloudSync
+                              ? '처음 누른 시각으로 다시 저장합니다.'
+                              : '처음 누른 시각으로 다시 저장합니다. 알림은 저장된 기록을 따릅니다.'),
+                        Wrap(spacing: 8, children: [
+                          if (!_hasServerConflict)
+                            TextButton(
+                                key: const ValueKey('retry-task-record'),
+                                onPressed: _isSaving ? null : _commitTask,
+                                child: const Text('단계 저장 재시도')),
+                          if (!_hasServerConflict)
+                            TextButton(
+                                key: const ValueKey('discard-task-record'),
+                                onPressed: _isSaving ? null : _discardTask,
+                                child: const Text('실패한 단계 변경 취소')),
+                        ]),
+                      ]))),
+          const SizedBox(height: 12),
+        ],
+        if ((!desktop && _hasUnsavedChanges) || _saveError != null) ...[
+          SaveStatusIndicator(
+            status: _saveStatus,
+            savedAt: _lastSavedAt,
+            onRetry:
+                _saveError == null || _hasServerConflict ? null : () => _save(),
+            serverBacked: _cloudSync,
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (_hasServerConflict) ...[
+          const Text(_conflictMessage),
+          TextButton(
+              key: const ValueKey('resolve-note-conflict'),
+              onPressed: _reloadCloudNote,
+              child: const Text('최신 실험 노트 불러오기')),
+          const SizedBox(height: 12),
+        ] else if (_saveError case ExperimentRepositoryFailure(:final message))
+          Text(message),
+        if (_isLocked) ...[
+          _CompletionLockBanner(
+              archived:
+                  _persistedExperiment.status == ExperimentStatus.archived),
+          const SizedBox(height: 12),
+        ],
+        if (_isCorrecting) ...[
+          const Card(
+              child: ListTile(
+                  leading: Icon(Icons.edit_note),
+                  title: Text('정정 중 · 재검토 필요'),
+                  subtitle: Text(
+                      '저장 후에도 정정을 이어갈 수 있습니다. 결과 탭에서 재검토 후 완료하세요. 정정 중에는 단계 종료 알림을 예약하지 않습니다. 새 실험은 복사본에서 시작하세요.'))),
+          const SizedBox(height: 12),
+        ],
+      ];
+
+  Future<void> _selectSection(int index) async {
+    if (_isSaving || _isReloading) return;
+    if (_desktopPlate != null &&
+        (!await _plateGuard.requestExit() || !mounted)) {
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
+      if (_desktopPlate != null) _desktopSummary = null;
+      _desktopPlate = null;
       _section = index;
       _lastFinishedTaskMessage = null;
     });
   }
+
+  void _refreshSummary() => setState(() => _desktopSummary = null);
+
+  Widget _typeField() => DropdownButtonFormField<String>(
+        key: ValueKey('experiment-type-$_typeFieldEpoch-$_experimentType'),
+        isExpanded: true,
+        initialValue: _experimentType,
+        decoration: const InputDecoration(labelText: '실험 유형'),
+        items: const [
+          DropdownMenuItem(
+            value: 'CCK-8',
+            child: Text('CCK-8'),
+          ),
+          DropdownMenuItem(value: 'MTT', child: Text('MTT')),
+          DropdownMenuItem(
+            value: 'ELISA',
+            child: Text('ELISA'),
+          ),
+          DropdownMenuItem(
+            value: 'Dose-response',
+            child: Text('Dose-response'),
+          ),
+          DropdownMenuItem(
+            value: 'Custom',
+            child: Text('Custom'),
+          ),
+        ],
+        onChanged: _canManageProtocol ? _compareProtocolPreset : null,
+      );
+
+  Widget _comparePresetsButton() => TextButton.icon(
+      key: const ValueKey('compare-protocol-preset'),
+      onPressed: _canManageProtocol
+          ? () => _compareProtocolPreset(_experimentType)
+          : null,
+      icon: const Icon(Icons.compare_arrows),
+      label: const Text('추천 단계 비교'));
+
+  Widget _statusField() => DropdownButtonFormField<ExperimentStatus>(
+        key: ValueKey('experiment-status-${_status.name}'),
+        isExpanded: true,
+        initialValue: _status,
+        decoration: const InputDecoration(labelText: '상태'),
+        items: [
+          if (_isCorrecting)
+            const DropdownMenuItem(
+                value: ExperimentStatus.correcting,
+                child: Text('정정 중 · 재검토 필요')),
+          const DropdownMenuItem(
+            value: ExperimentStatus.draft,
+            child: Text('초안'),
+          ),
+          const DropdownMenuItem(
+            value: ExperimentStatus.planned,
+            child: Text('계획됨'),
+          ),
+          const DropdownMenuItem(
+            value: ExperimentStatus.inProgress,
+            child: Text('진행 중'),
+          ),
+          if (!_cloudSync) ...[
+            const DropdownMenuItem(
+              value: ExperimentStatus.completed,
+              child: Text('완료'),
+            ),
+            const DropdownMenuItem(
+              value: ExperimentStatus.archived,
+              child: Text('보관됨'),
+            ),
+          ],
+        ],
+        onChanged: (_isLocked || _isSaving || _isCorrecting)
+            ? null
+            : (value) => setState(
+                  () => _status = value ?? ExperimentStatus.draft,
+                ),
+      );
+
+  Widget _projectField() => TextField(
+        controller: _projectController,
+        enabled: _editingEnabled,
+        decoration: const InputDecoration(labelText: '프로젝트'),
+      );
+
+  Widget _researcherField() => TextField(
+        controller: _researcherController,
+        enabled: _editingEnabled,
+        textInputAction: TextInputAction.next,
+        decoration: const InputDecoration(
+          labelText: '담당자',
+          hintText: '예: 홍길동',
+        ),
+      );
+
+  Widget _cellCountField() => TextField(
+        controller: _cellCountController,
+        enabled: _editingEnabled,
+        decoration: const InputDecoration(
+          labelText: '세포수',
+          hintText: '예: hek293: 1×10^6/ml',
+          helperText: '노트 전체 참고용입니다. well별 세포 종류·농도는 Plate의 세포 조건에서 지정하세요.',
+          helperMaxLines: 3,
+        ),
+      );
+
+  Widget _resourceCard() => _ExperimentResourcesCard(
+        resources: _resources,
+        enabled: _editingEnabled,
+        onChanged: (resources) => setState(() => _resources = resources),
+      );
+
+  Widget _checklist() => _ExperimentChecklistCard(
+        desktop: widget.exitGuard != null,
+        lastFinishedTaskMessage: _lastFinishedTaskMessage,
+        onManage: _canManageProtocol ? _manageProtocol : null,
+        canRecord: !_hasEditedSavedProtocol,
+        protocolDraftPending: _hasEditedSavedProtocol,
+        focusTaskId: widget.reminderTarget?.taskId ?? widget.initialTaskId,
+        focusLabel: widget.reminderTarget != null ? '알림에서 연 단계' : '홈에서 선택한 단계',
+        historyEnabled: !_isSaving,
+        canScheduleReminders: !_cloudSync,
+        tasks: _tasks,
+        enabled: _editingEnabled &&
+            !_isSaving &&
+            _saveError == null &&
+            _pendingTask == null,
+        onChanged: (tasks) => setState(() => _tasks = tasks),
+        onRecord: _recordTask,
+        recordStatus: (task) => TaskRecordStatus(
+            task: task,
+            experiment: _persistedExperiment,
+            coordinator: widget.reminders,
+            serverBacked: _cloudSync,
+            saving: _pendingTask?.task.id == task.id && _isSaving,
+            failed: _pendingTask?.task.id == task.id && _saveError != null),
+      );
 
   List<Widget> _designContent() => [
         TextField(
@@ -387,118 +552,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             padding: const EdgeInsets.all(18),
             child: Column(
               children: [
-                DropdownButtonFormField<String>(
-                  key: ValueKey(
-                      'experiment-type-$_typeFieldEpoch-$_experimentType'),
-                  isExpanded: true,
-                  initialValue: _experimentType,
-                  decoration: const InputDecoration(labelText: '실험 유형'),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'CCK-8',
-                      child: Text('CCK-8'),
-                    ),
-                    DropdownMenuItem(value: 'MTT', child: Text('MTT')),
-                    DropdownMenuItem(
-                      value: 'ELISA',
-                      child: Text('ELISA'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'Dose-response',
-                      child: Text('Dose-response'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'Custom',
-                      child: Text('Custom'),
-                    ),
-                  ],
-                  onChanged: _canManageProtocol ? _compareProtocolPreset : null,
-                ),
-                TextButton.icon(
-                    key: const ValueKey('compare-protocol-preset'),
-                    onPressed: _canManageProtocol
-                        ? () => _compareProtocolPreset(_experimentType)
-                        : null,
-                    icon: const Icon(Icons.compare_arrows),
-                    label: const Text('추천 단계 비교')),
+                _typeField(),
+                _comparePresetsButton(),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<ExperimentStatus>(
-                  key: ValueKey('experiment-status-${_status.name}'),
-                  isExpanded: true,
-                  initialValue: _status,
-                  decoration: const InputDecoration(labelText: '상태'),
-                  items: [
-                    if (_isCorrecting)
-                      const DropdownMenuItem(
-                          value: ExperimentStatus.correcting,
-                          child: Text('정정 중 · 재검토 필요')),
-                    const DropdownMenuItem(
-                      value: ExperimentStatus.draft,
-                      child: Text('초안'),
-                    ),
-                    const DropdownMenuItem(
-                      value: ExperimentStatus.planned,
-                      child: Text('계획됨'),
-                    ),
-                    const DropdownMenuItem(
-                      value: ExperimentStatus.inProgress,
-                      child: Text('진행 중'),
-                    ),
-                    if (!_cloudSync) ...[
-                      const DropdownMenuItem(
-                        value: ExperimentStatus.completed,
-                        child: Text('완료'),
-                      ),
-                      const DropdownMenuItem(
-                        value: ExperimentStatus.archived,
-                        child: Text('보관됨'),
-                      ),
-                    ],
-                  ],
-                  onChanged: (_isLocked || _isSaving || _isCorrecting)
-                      ? null
-                      : (value) => setState(
-                            () => _status = value ?? ExperimentStatus.draft,
-                          ),
-                ),
+                _statusField(),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _projectController,
-                  enabled: _editingEnabled,
-                  decoration: const InputDecoration(labelText: '프로젝트'),
-                ),
+                _projectField(),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _researcherController,
-                  enabled: _editingEnabled,
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: '담당자',
-                    hintText: '예: 홍길동',
-                  ),
-                ),
+                _researcherField(),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _cellCountController,
-                  enabled: _editingEnabled,
-                  decoration: const InputDecoration(
-                    labelText: '세포수',
-                    hintText: '예: hek293: 1×10^6/ml',
-                    helperText:
-                        '노트 전체 참고용입니다. well별 세포 종류·농도는 Plate의 세포 조건에서 지정하세요.',
-                    helperMaxLines: 3,
-                  ),
-                ),
+                _cellCountField(),
               ],
             ),
           ),
         ),
         const SizedBox(height: 16),
-        _ExperimentResourcesCard(
-          resources: _resources,
-          enabled: _editingEnabled,
-          onChanged: (resources) => setState(() => _resources = resources),
-        ),
+        _resourceCard(),
         const SizedBox(height: 16),
         FilledButton.icon(
           onPressed:
@@ -523,31 +592,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                   padding: const EdgeInsets.all(16),
                   child: Text(
                       widget.reminderTarget!.message(_persistedExperiment)))),
-        _ExperimentChecklistCard(
-          lastFinishedTaskMessage: _lastFinishedTaskMessage,
-          onManage: _canManageProtocol ? _manageProtocol : null,
-          canRecord: !_hasEditedSavedProtocol,
-          protocolDraftPending: _hasEditedSavedProtocol,
-          focusTaskId: widget.reminderTarget?.taskId ?? widget.initialTaskId,
-          focusLabel:
-              widget.reminderTarget != null ? '알림에서 연 단계' : '홈에서 선택한 단계',
-          historyEnabled: !_isSaving,
-          canScheduleReminders: !_cloudSync,
-          tasks: _tasks,
-          enabled: _editingEnabled &&
-              !_isSaving &&
-              _saveError == null &&
-              _pendingTask == null,
-          onChanged: (tasks) => setState(() => _tasks = tasks),
-          onRecord: _recordTask,
-          recordStatus: (task) => TaskRecordStatus(
-              task: task,
-              experiment: _persistedExperiment,
-              coordinator: widget.reminders,
-              serverBacked: _cloudSync,
-              saving: _pendingTask?.task.id == task.id && _isSaving,
-              failed: _pendingTask?.task.id == task.id && _saveError != null),
-        ),
+        _checklist(),
         const SizedBox(height: 16),
         if (widget.reminders != null) ...[
           ReminderStatusCard(coordinator: widget.reminders!),
@@ -708,6 +753,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         _pendingProtocolType = null;
         _savingProtocol = false;
         _lastFinishedTaskMessage = null;
+        _desktopSummary = null;
         _resultSummaryVersion++;
       });
     } on Object catch (error) {
@@ -723,6 +769,19 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   }
 
   Future<void> _confirmExit() async {
+    if (await _requestExit() && mounted) {
+      setState(() => _allowPop = true);
+      Navigator.of(context).pop();
+    }
+  }
+
+  Future<bool> _requestExit() async {
+    if (_isSaving || _isReloading || _confirmingReload || _confirmingExit) {
+      return false;
+    }
+    if (_desktopPlate != null) return _plateGuard.requestExit();
+    if (!_hasUnsavedChanges) return true;
+    _confirmingExit = true;
     FocusManager.instance.primaryFocus?.unfocus();
     final action = await showDialog<_ExperimentExitAction>(
       context: context,
@@ -750,21 +809,17 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         ],
       ),
     );
-    if (!mounted || action == null) return;
-    if (action == _ExperimentExitAction.save &&
-        !await _save(showMessage: false)) {
-      return;
-    }
-    if (action == _ExperimentExitAction.save && _hasUnsavedChanges) return;
-    if (mounted) {
-      setState(() => _allowPop = true);
-      Navigator.of(context).pop();
-    }
+    _confirmingExit = false;
+    if (!mounted || action == null) return false;
+    if (action == _ExperimentExitAction.discard) return true;
+    return await _save(showMessage: false) && mounted && !_hasUnsavedChanges;
   }
 
   Future<void> _saveAndOpenPlate(
-      {bool results = false, bool analysis = false}) async {
-    if (_isSaving || _isReloading) return;
+      {bool results = false,
+      bool analysis = false,
+      WellPosition? initialPosition}) async {
+    if (_isSaving || _isReloading || _desktopPlate != null) return;
     if (!_isLocked && !await _save(showMessage: false)) {
       return;
     }
@@ -775,6 +830,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     }
 
     await _openPlate(
+        initialPosition: initialPosition,
         readOnly: _persistedExperiment.isReadOnly,
         results: results,
         analysis: analysis);
@@ -818,21 +874,27 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       WellPosition? initialPosition,
       bool results = false,
       bool analysis = false}) async {
+    final desktop = widget.exitGuard != null;
+    final plateEditor = PlateEditorScreen(
+      exitGuard: desktop ? _plateGuard : null,
+      experimentId: widget.experiment.id,
+      experimentTitle: _titleController.text.trim(),
+      readOnly: readOnly,
+      cloudSync: _cloudSync,
+      initialPosition: initialPosition,
+      initialResultsView: results,
+      openAnalysisOnLoad: analysis,
+      repository: widget.plateRepository,
+      templateRepository: widget.plateTemplateRepository,
+      documentExchangeService: widget.documentExchangeService,
+    );
+    if (desktop) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() => _desktopPlate = plateEditor);
+      return;
+    }
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PlateEditorScreen(
-          experimentId: widget.experiment.id,
-          experimentTitle: _titleController.text.trim(),
-          readOnly: readOnly,
-          cloudSync: _cloudSync,
-          initialPosition: initialPosition,
-          initialResultsView: results,
-          openAnalysisOnLoad: analysis,
-          repository: widget.plateRepository,
-          templateRepository: widget.plateTemplateRepository,
-          documentExchangeService: widget.documentExchangeService,
-        ),
-      ),
+      MaterialPageRoute<void>(builder: (_) => plateEditor),
     );
     if (mounted) setState(() => _resultSummaryVersion++);
   }
@@ -1462,6 +1524,7 @@ class _ExperimentChecklistCard extends StatefulWidget {
     required this.recordStatus,
     required this.historyEnabled,
     required this.canScheduleReminders,
+    required this.desktop,
     this.lastFinishedTaskMessage,
     this.focusTaskId,
     this.focusLabel = '선택한 단계',
@@ -1471,6 +1534,7 @@ class _ExperimentChecklistCard extends StatefulWidget {
   final bool canRecord, protocolDraftPending;
   final bool historyEnabled;
   final bool canScheduleReminders;
+  final bool desktop;
   final String? lastFinishedTaskMessage;
   final String? focusTaskId;
   final String focusLabel;
@@ -1737,6 +1801,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
     final tasks = widget.tasks;
     final completedCount = tasks.where((task) => task.isCompleted).length;
     final skippedCount = tasks.where((task) => task.isSkipped).length;
+    if (widget.desktop) return _desktopTasks(completedCount, skippedCount);
     return Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),

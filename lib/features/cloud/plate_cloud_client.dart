@@ -3,7 +3,12 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-typedef CloudExperiment = ({String id, String title});
+typedef CloudExperiment = ({
+  String id,
+  String title,
+  DateTime? createdAt,
+  DateTime? updatedAt,
+});
 typedef CloudResult = ({double value, String unit, int revision});
 typedef CloudPlateSnapshot = ({
   int revision,
@@ -31,9 +36,13 @@ class CloudNoteUnavailable extends CloudFailure {
   const CloudNoteUnavailable() : super('서버에 실험 노트 동기화 설정이 필요합니다.');
 }
 
+class _ActivityColumnUnavailable implements Exception {}
+
 /// An explicitly signed-in, in-memory session. Credentials are never written
 /// to browser storage or included in error messages.
 class PlateCloudClient {
+  static const _listFields = 'id,title,created_at';
+  static const _activityFields = '$_listFields,updated_at';
   static final _wellLabel = RegExp(r'^[A-H]([1-9]|1[0-2])$');
 
   PlateCloudClient(String url, this._key, {http.Client? transport})
@@ -218,6 +227,13 @@ class PlateCloudClient {
         if (path == 'rpc/load_lab_plate') throw const CloudPlateUnavailable();
         if (path == 'rpc/load_lab_note') throw const CloudNoteUnavailable();
       }
+      if (path == 'lab_experiments' &&
+          method == 'GET' &&
+          response.statusCode == 400 &&
+          (code == '42703' || code == 'PGRST204') &&
+          query?['select'] == _activityFields) {
+        throw _ActivityColumnUnavailable();
+      }
       if (code == 'PT409') {
         throw CloudFailure(
             switch (path) {
@@ -257,23 +273,60 @@ class PlateCloudClient {
   }
 
   Future<List<CloudExperiment>> experiments() async {
+    final session = _sessionId;
+    try {
+      return await _listExperiments(session, includeActivity: true);
+    } on _ActivityColumnUnavailable {
+      // Projects without the optional activity migration still have created_at.
+      return _listExperiments(session, includeActivity: false);
+    }
+  }
+
+  Future<List<CloudExperiment>> _listExperiments(int session,
+      {required bool includeActivity}) async {
     final collected = <CloudExperiment>[];
-    // PostgREST caps response sizes. Stable ordering lets large notebooks
-    // retrieve additional pages without silently limiting the visible list.
+    // Page by immutable fields so an edit on another device cannot move a row
+    // across the page boundary while we are reading the list.
     const pageSize = 100;
     for (var offset = 0;; offset += pageSize) {
+      _checkSession(session);
       final response = await _api('GET', 'lab_experiments', query: {
-        'select': 'id,title',
+        'select': includeActivity ? _activityFields : _listFields,
         'order': 'created_at.desc,id.desc',
         'limit': '$pageSize',
         'offset': '$offset',
       });
       final rows = jsonDecode(utf8.decode(response.bodyBytes)) as List;
       for (final row in rows) {
-        collected.add((id: row['id'] as String, title: row['title'] as String));
+        collected.add((
+          id: row['id'] as String,
+          title: row['title'] as String,
+          createdAt:
+              DateTime.tryParse(row['created_at'] as String? ?? '')?.toUtc(),
+          updatedAt:
+              DateTime.tryParse(row['updated_at'] as String? ?? '')?.toUtc(),
+        ));
       }
-      if (rows.length < pageSize) return collected;
+      if (rows.length < pageSize) break;
     }
+    if (collected.any((experiment) => experiment.updatedAt != null)) {
+      collected.sort(_newestFirst);
+    }
+    return collected;
+  }
+
+  static int _newestFirst(CloudExperiment a, CloudExperiment b) {
+    int descending(DateTime? left, DateTime? right) {
+      if (left == null) return right == null ? 0 : 1;
+      if (right == null) return -1;
+      return right.compareTo(left);
+    }
+
+    final activity =
+        descending(a.updatedAt ?? a.createdAt, b.updatedAt ?? b.createdAt);
+    if (activity != 0) return activity;
+    final creation = descending(a.createdAt, b.createdAt);
+    return creation != 0 ? creation : b.id.compareTo(a.id);
   }
 
   Future<void> create(String id, String title) async {

@@ -40,7 +40,7 @@ class _AccountClient extends Fake implements PlateCloudClient {
   @override
   Future<List<CloudExperiment>> experiments() async => [
         for (final item in experimentsById.entries)
-          (id: item.key, title: item.value),
+          (id: item.key, title: item.value, createdAt: null, updatedAt: null),
       ];
 
   @override
@@ -190,6 +190,148 @@ void main() {
     await tap(tester, '실험 A');
     await tap(tester, 'A1');
   }
+
+  const desktop = TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux});
+  Future<void> openWorkspace(
+      WidgetTester tester, _NotebookStore notebook) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    notebook.experiments.addAll({'a': 'Alpha', 'b': 'Beta'});
+    await signIn(tester, _SharedNotebookClient(notebook));
+    await tapTarget(tester, key('workspace-open-a'));
+  }
+
+  testWidgets(
+      'desktop search, resize and experiment switch preserve dirty notes',
+      (tester) async {
+    await openWorkspace(tester, _NotebookStore());
+    await tester.enterText(key('desktop-note-title'), '작성 중인 제목');
+    await tester.enterText(key('workspace-search'), 'BET');
+    await tester.pumpAndSettle();
+    expect(key('workspace-open-a'), findsNothing);
+    await tapTarget(tester, key('workspace-open-b'));
+    await tap(tester, '계속 편집');
+    tester.view.physicalSize = const Size(800, 510);
+    await tester.pumpAndSettle();
+    tester.view.physicalSize = const Size(1024, 650);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(key('desktop-note-title')).controller!.text,
+        '작성 중인 제목');
+    await tap(tester, '로그아웃');
+    await tap(tester, '계속 편집');
+    await tapTarget(tester, key('workspace-open-b'));
+    await tap(tester, '저장하지 않고 나가기');
+    expect(tester.widget<TextField>(key('desktop-note-title')).controller!.text,
+        'Beta');
+    await tap(tester, '로그아웃');
+    expect(field('비밀번호'), findsOneWidget);
+    expect(key('workspace-search'), findsNothing);
+  }, variant: desktop);
+
+  testWidgets('desktop create opens note and uses one list for all tabs',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    await tapTarget(tester, key('workspace-create'));
+    await tester.enterText(field('새 실험 제목'), '새 노트');
+    await tap(tester, '실험 만들기');
+    expect(tester.widget<TextField>(key('desktop-note-title')).controller!.text,
+        '새 노트');
+    expect(notebook.experiments.length, 3);
+    for (final section in ['execution', 'results', 'plate', 'design']) {
+      await tapTarget(tester, key('experiment-section-$section'));
+      expect(key('workspace-open-a'), findsOneWidget);
+    }
+    expect(notebook.revision, 0);
+    expect(notebook.noteRevision, 0);
+  }, variant: desktop);
+
+  testWidgets(
+      'desktop condition edits and results share the cloud Plate, draft guards and revision history',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    await tapTarget(tester, key('experiment-section-plate'));
+    for (final size in [
+      const Size(1024, 600),
+      const Size(1280, 720),
+      const Size(1920, 1080)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      final bounds = tester.getRect(key('well-H12'));
+      expect(bounds.bottom, lessThan(size.height));
+      expect(bounds.right, lessThan(size.width));
+      expect(key('well-H12').hitTestable(), findsOneWidget);
+    }
+    await tapTarget(tester, key('well-A1'));
+    await tester.enterText(key('cell-name-input'), 'C');
+    await tester.pumpAndSettle();
+    await tapTarget(tester, find.byTooltip('well 상세 정보'));
+    final edit = find.widgetWithText(TextButton, '농도 · 결과 편집');
+    expect(tester.widget<TextButton>(edit).onPressed, isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<TextField>(key('cell-name-input')).controller!.text, 'C');
+    await tapTarget(tester, key('workspace-open-b'));
+    await tap(tester, '계속 편집');
+    await tapTarget(tester, key('apply-cell-condition'));
+    expect(notebook.revision, 1);
+    await tapTarget(tester, key('plate-medium-view'));
+    await tester.enterText(key('assay-medium-input'), 'M');
+    await tester.enterText(key('assay-percent-input'), '0');
+    await tapTarget(tester, key('apply-assay-condition'));
+    expect(notebook.revision, 2);
+    await tapTarget(tester, key('plate-results-view'));
+    await tester.enterText(key('desktop-result-value'), '0');
+    await tapTarget(tester, key('experiment-section-execution'));
+    await tap(tester, '계속 편집');
+    expect(notebook.revision, 2);
+    await tapTarget(tester, key('desktop-result-save'));
+    expect(notebook.revision, 3);
+    final stored = Plate.fromJson(notebook.plate!);
+    final a1 = stored.wellAt(WellPosition.fromLabel('A1'));
+    expect((a1.cellCondition?.name, a1.assayCondition?.medium, a1.resultValue),
+        ('C', 'M', 0));
+    expect(stored.revisions, hasLength(3));
+    expect(find.text('A2'), findsOneWidget);
+    await tester.enterText(key('desktop-result-value'), '2');
+    await tapTarget(tester, key('workspace-open-b'));
+    await tap(tester, '입력 버리고 이동');
+    expect(notebook.revision, 3);
+    expect(tester.widget<TextField>(key('desktop-note-title')).controller!.text,
+        'Beta');
+  }, variant: desktop);
+
+  testWidgets(
+      'desktop discards a failed edit only after confirmation, never saves over a conflict',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    await tapTarget(tester, key('experiment-section-plate'));
+    await tapTarget(tester, key('plate-results-view'));
+    await tapTarget(tester, key('well-H12'));
+    await tester.enterText(key('desktop-result-value'), '2');
+    notebook.revision++;
+    await tapTarget(tester, key('desktop-result-save'));
+    expect(key('resolve-plate-conflict'), findsOneWidget);
+    await tapTarget(tester, key('workspace-open-b'));
+    await tap(tester, '계속 확인');
+    expect(
+        tester.widget<TextField>(key('desktop-result-value')).controller!.text,
+        '2');
+    await tapTarget(tester, key('resolve-plate-conflict'));
+    await tapTarget(tester, key('confirm-reload-cloud-plate'));
+    expect(notebook.revision, 1);
+    expect(
+        tester.widget<TextField>(key('desktop-result-value')).controller!.text,
+        isEmpty);
+    await tapTarget(tester, key('workspace-open-b'));
+    expect(find.byType(PlateEditorScreen), findsNothing);
+  }, variant: desktop);
 
   testWidgets('opens the shared Plate editor in two independent sessions',
       (tester) async {

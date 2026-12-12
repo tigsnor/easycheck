@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -26,6 +27,10 @@ class PlateGrid extends StatefulWidget {
     required this.onRangeSelected,
     required this.onRectangleSelected,
     this.initialResultsView = false,
+    this.desktop = false,
+    this.selectionLocked = false,
+    this.onEnter,
+    this.onPaste,
     this.view,
     this.onViewChanged,
     required this.onRowSelected,
@@ -43,6 +48,12 @@ class PlateGrid extends StatefulWidget {
   final ValueChanged<WellPosition> onRangeSelected;
   final void Function(WellPosition start, WellPosition end) onRectangleSelected;
   final bool initialResultsView;
+
+  /// Uses a bounded workspace and keeps the grid and header controls visible.
+  final bool desktop;
+  final bool selectionLocked;
+  final VoidCallback? onEnter;
+  final VoidCallback? onPaste;
   final PlateView? view;
   final ValueChanged<PlateView>? onViewChanged;
   final ValueChanged<int> onRowSelected;
@@ -81,7 +92,11 @@ class _PlateGridState extends State<PlateGrid> {
   WellPosition? _dragStart;
   WellPosition? _dragEnd;
   Offset? _pointer;
-  double _cellSize = 48;
+  int? _mousePointer;
+  Size _cellSize = const Size.square(48);
+  final _gridFocus = FocusNode(debugLabel: 'Plate wells');
+  WellPosition? _anchor;
+  WellPosition? _cursor;
 
   @override
   void initState() {
@@ -92,6 +107,7 @@ class _PlateGridState extends State<PlateGrid> {
   @override
   void dispose() {
     _stopDrag();
+    _gridFocus.dispose();
     _horizontalScroll.dispose();
     _verticalScroll.dispose();
     _scrollMetrics.dispose();
@@ -103,20 +119,131 @@ class _PlateGridState extends State<PlateGrid> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.plate.id != widget.plate.id ||
         oldWidget.requestedCellSize != widget.requestedCellSize ||
-        oldWidget.view != widget.view) {
+        oldWidget.view != widget.view ||
+        widget.selectionLocked) {
       _stopDrag();
+    }
+    if (oldWidget.plate.id != widget.plate.id ||
+        !widget.selectedPositions.contains(_cursor)) {
+      _anchor = _cursor = widget.selectedPositions.firstOrNull;
+    }
+    if (widget.desktop &&
+        _dragStart == null &&
+        widget.requestedCellSize != null &&
+        (widget.requestedCellSize != oldWidget.requestedCellSize ||
+            _cursor != null &&
+                !oldWidget.selectedPositions.contains(_cursor))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _cursor != null) _reveal(_cursor!);
+      });
     }
   }
 
-  void _beginDrag(WellPosition start, Offset pointer) {
+  WellPosition? get _active => _cursor ?? widget.selectedPositions.firstOrNull;
+
+  void _select(WellPosition position, {bool extend = false}) {
+    if (widget.selectionLocked) return;
+    final start = _anchor ?? _active;
+    if (widget.desktop) _gridFocus.requestFocus();
+    _cursor = position;
+    if (extend && start != null) {
+      _anchor = start;
+      widget.onRectangleSelected(start, position);
+    } else {
+      _anchor = position;
+      widget.onSelected(position);
+    }
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (!_gridFocus.hasPrimaryFocus ||
+        widget.selectionLocked ||
+        event is KeyUpEvent ||
+        _dragStart != null) {
+      return KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    final key = event.logicalKey;
+    if (keys.isAltPressed) return KeyEventResult.ignored;
+    if (keys.isControlPressed || keys.isMetaPressed) {
+      if (key != LogicalKeyboardKey.keyV || widget.onPaste == null) {
+        return KeyEventResult.ignored;
+      }
+      if (event is KeyDownEvent) widget.onPaste!();
+      return KeyEventResult.handled;
+    }
+    if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        widget.onEnter != null &&
+        _active != null) {
+      if (event is KeyDownEvent) widget.onEnter!();
+      return KeyEventResult.handled;
+    }
+    final delta = switch (key) {
+      LogicalKeyboardKey.arrowLeft => (0, -1),
+      LogicalKeyboardKey.arrowRight => (0, 1),
+      LogicalKeyboardKey.arrowUp => (-1, 0),
+      LogicalKeyboardKey.arrowDown => (1, 0),
+      _ => null,
+    };
+    if (delta == null) return KeyEventResult.ignored;
+    final from = _active;
+    final position = from == null
+        ? const WellPosition(rowIndex: 0, columnIndex: 0)
+        : WellPosition(
+            rowIndex:
+                (from.rowIndex + delta.$1).clamp(0, widget.plate.rowCount - 1),
+            columnIndex: (from.columnIndex + delta.$2)
+                .clamp(0, widget.plate.columnCount - 1));
+    _select(position, extend: keys.isShiftPressed);
+    _reveal(position);
+    return KeyEventResult.handled;
+  }
+
+  // Move the viewport only if the new selection would otherwise be clipped.
+  void _reveal(WellPosition position) {
+    void scroll(ScrollController controller, int index, double size) {
+      if (!controller.hasClients || !controller.position.hasContentDimensions) {
+        return;
+      }
+      final axis = controller.position;
+      final start = index * (size + _spacing);
+      final end = start + size;
+      final offset = start < axis.pixels
+          ? start
+          : end > axis.pixels + axis.viewportDimension
+              ? end - axis.viewportDimension
+              : axis.pixels;
+      final target = offset.clamp(axis.minScrollExtent, axis.maxScrollExtent);
+      if (target != axis.pixels) controller.jumpTo(target);
+    }
+
+    scroll(_horizontalScroll, position.columnIndex, _cellSize.width);
+    scroll(_verticalScroll, position.rowIndex, _cellSize.height);
+  }
+
+  void _beginDrag(WellPosition start, Offset pointer, {int? mousePointer}) {
+    if (widget.selectionLocked) return;
     _stopDrag();
-    unawaited(HapticFeedback.selectionClick());
-    _dragStart = start;
-    _dragEnd = start;
+    if (widget.desktop) _gridFocus.requestFocus();
+    _mousePointer = mousePointer;
+    final mouse = mousePointer != null;
+    if (!mouse) unawaited(HapticFeedback.selectionClick());
+    _anchor = _dragStart = mouse && HardwareKeyboard.instance.isShiftPressed
+        ? _anchor ?? _active ?? start
+        : start;
+    _cursor = _dragEnd = start;
     _pointer = pointer;
-    widget.onRectangleSelected(start, start);
-    _moveDrag(pointer);
-    _autoScroll = Timer.periodic(
+    if (mouse && _dragStart == start) {
+      widget.onSelected(start);
+    } else {
+      widget.onRectangleSelected(_dragStart!, start);
+    }
+    if (!mouse) _moveDrag(pointer);
+  }
+
+  void _watchEdges() {
+    _autoScroll ??= Timer.periodic(
         const Duration(milliseconds: 40), (_) => _scrollAtEdge());
   }
 
@@ -125,14 +252,16 @@ class _PlateGridState extends State<PlateGrid> {
     final box = _gridKey.currentContext?.findRenderObject();
     if (start == null || box is! RenderBox || !box.hasSize) return;
     _pointer = pointer;
+    _watchEdges();
     final local = box.globalToLocal(pointer);
-    final stride = _cellSize + _spacing;
     final end = WellPosition(
-      rowIndex: (local.dy ~/ stride).clamp(0, widget.plate.rowCount - 1),
-      columnIndex: (local.dx ~/ stride).clamp(0, widget.plate.columnCount - 1),
+      rowIndex: (local.dy ~/ (_cellSize.height + _spacing))
+          .clamp(0, widget.plate.rowCount - 1),
+      columnIndex: (local.dx ~/ (_cellSize.width + _spacing))
+          .clamp(0, widget.plate.columnCount - 1),
     );
     if (end == _dragEnd) return;
-    _dragEnd = end;
+    _cursor = _dragEnd = end;
     widget.onRectangleSelected(start, end);
   }
 
@@ -142,6 +271,7 @@ class _PlateGridState extends State<PlateGrid> {
     _dragStart = null;
     _dragEnd = null;
     _pointer = null;
+    _mousePointer = null;
   }
 
   Rect? _bounds(BuildContext? context) {
@@ -188,6 +318,7 @@ class _PlateGridState extends State<PlateGrid> {
   @override
   Widget build(BuildContext context) {
     final plate = widget.plate;
+    if (widget.desktop) return _desktopGrid(context);
     final progress = plate.resultProgress;
     final units = plate.wells
         .where((w) => w.resultValue != null)
@@ -246,21 +377,7 @@ class _PlateGridState extends State<PlateGrid> {
               key: const ValueKey('plate-zoom-label'),
               style: Theme.of(context).textTheme.labelLarge,
             )),
-            IconButton(
-                key: const ValueKey('plate-zoom-out-button'),
-                tooltip: 'Plate 축소',
-                onPressed: widget.onZoomOut,
-                icon: const Icon(Icons.remove_circle_outline)),
-            IconButton(
-                key: const ValueKey('plate-fit-button'),
-                tooltip: 'Plate 전체 보기',
-                onPressed: widget.onFit,
-                icon: const Icon(Icons.fit_screen_outlined)),
-            IconButton(
-                key: const ValueKey('plate-zoom-in-button'),
-                tooltip: 'Plate 확대',
-                onPressed: widget.onZoomIn,
-                icon: const Icon(Icons.add_circle_outline)),
+            ..._zoomButtons(),
           ]),
           Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -275,62 +392,7 @@ class _PlateGridState extends State<PlateGrid> {
                     onPressed: _goToCoordinate,
                     icon: const Icon(Icons.my_location_outlined)),
               ])),
-          LayoutBuilder(builder: (context, constraints) {
-            final columns = plate.columnCount + 1;
-            final fitSize =
-                (constraints.maxWidth - _spacing * (columns - 1)) / columns;
-            final scale = (MediaQuery.textScalerOf(context).scale(12) / 12)
-                .clamp(1.0, 2.0);
-            final size = fit
-                ? fitSize.clamp(8.0, double.infinity)
-                : widget.requestedCellSize! * scale;
-            _cellSize = size;
-            final width =
-                size * plate.columnCount + _spacing * (plate.columnCount - 1);
-            final height =
-                size * plate.rowCount + _spacing * (plate.rowCount - 1);
-            final mediaHeight = MediaQuery.sizeOf(context).height;
-            final screenHeight = mediaHeight > 0
-                ? mediaHeight
-                : View.of(context).physicalSize.height /
-                    View.of(context).devicePixelRatio;
-            final viewportHeight =
-                fit ? height : height.clamp(0.0, screenHeight * .45);
-            return Column(key: _tableKey, children: [
-              Row(children: [
-                SizedBox(width: size + _spacing, height: size),
-                Expanded(
-                    child: _headerStrip(
-                        axis: Axis.horizontal,
-                        controller: _horizontalScroll,
-                        size: size,
-                        extent: width,
-                        count: plate.columnCount,
-                        item: (column) => _cell(column + 1, columns, size))),
-              ]),
-              const SizedBox(height: _spacing),
-              SizedBox(
-                  height: viewportHeight,
-                  child: Row(children: [
-                    _headerStrip(
-                        axis: Axis.vertical,
-                        controller: _verticalScroll,
-                        size: size,
-                        extent: height,
-                        count: plate.rowCount,
-                        item: (row) =>
-                            _cell((row + 1) * columns, columns, size)),
-                    const SizedBox(width: _spacing),
-                    Expanded(
-                        child: _scrollableWells(
-                            size: size,
-                            width: width,
-                            height: height,
-                            viewportHeight: viewportHeight,
-                            fit: fit)),
-                  ])),
-            ]);
-          }),
+          LayoutBuilder(builder: _table),
           if (fit)
             Text('전체 배치를 확인하는 보기입니다. 정확한 선택은 확대 후 진행하세요.',
                 style: Theme.of(context).textTheme.bodySmall),
@@ -340,18 +402,278 @@ class _PlateGridState extends State<PlateGrid> {
     );
   }
 
+  List<Widget> _zoomButtons() => [
+        IconButton(
+            key: const ValueKey('plate-zoom-out-button'),
+            tooltip: 'Plate 축소',
+            onPressed: widget.desktop &&
+                    widget.requestedCellSize ==
+                        PlateEditorController.firstZoomSize
+                ? widget.onFit
+                : widget.onZoomOut,
+            icon: const Icon(Icons.remove_circle_outline)),
+        IconButton(
+            key: const ValueKey('plate-fit-button'),
+            tooltip: 'Plate 전체 보기',
+            onPressed: widget.onFit,
+            icon: const Icon(Icons.fit_screen_outlined)),
+        IconButton(
+            key: const ValueKey('plate-zoom-in-button'),
+            tooltip: 'Plate 확대',
+            onPressed: widget.onZoomIn,
+            icon: const Icon(Icons.add_circle_outline)),
+      ];
+
+  Widget _desktopGrid(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final fit = widget.requestedCellSize == null;
+    final units = widget.plate.wells
+        .where((w) => w.resultValue != null)
+        .map((w) =>
+            w.resultUnit?.trim().isNotEmpty == true ? w.resultUnit! : '단위 미지정')
+        .toSet()
+        .join(' · ');
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Column(children: [
+          Row(children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceContainer,
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(3),
+                child: Row(children: [
+                  for (final view in PlateView.values)
+                    Semantics(
+                      selected: view == _currentView,
+                      child: TextButton(
+                        key: ValueKey('plate-${view.name}-view'),
+                        onPressed: widget.selectionLocked
+                            ? null
+                            : () => _changeView(view),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 32),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(7)),
+                          backgroundColor:
+                              view == _currentView ? Colors.white : null,
+                          foregroundColor: view == _currentView
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                        ),
+                        child: Text(switch (view) {
+                          PlateView.cells => '세포',
+                          PlateView.medium => '배지',
+                          PlateView.results => '결과',
+                        }),
+                      ),
+                    ),
+                ]),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text(
+              fit
+                  ? '전체 보기'
+                  : '${(PlateEditorController.desktopZoomFactor(widget.requestedCellSize) * 100).round()}%',
+              key: const ValueKey('plate-zoom-label'),
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium,
+            )),
+            IconButton(
+                key: const ValueKey('plate-coordinate-action'),
+                tooltip: '좌표로 이동',
+                onPressed: widget.selectionLocked ? null : _goToCoordinate,
+                icon: const Icon(Icons.my_location_outlined)),
+            ..._zoomButtons(),
+          ]),
+          const Divider(height: 16),
+          Expanded(
+            child: Focus(
+              focusNode: _gridFocus,
+              onKeyEvent: _handleKey,
+              child: LayoutBuilder(builder: _table),
+            ),
+          ),
+          const Divider(height: 14),
+          Row(children: [
+            if (_showResults) ...[
+              Expanded(
+                flex: 3,
+                child: SizedBox(
+                  height: 36,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(children: [
+                      for (final (label, color) in [
+                        ('입력 완료', _WellCell.resultColor),
+                        ('미입력', Colors.white),
+                        ('미사용', colors.surfaceContainer),
+                        ('제외', _WellCell.excludedColor),
+                        ('선택', colors.primary),
+                      ]) ...[
+                        Container(
+                          height: 12,
+                          width: 12,
+                          decoration: BoxDecoration(
+                            color: color,
+                            border: Border.all(
+                                color: color == Colors.white
+                                    ? colors.outline
+                                    : colors.outlineVariant),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(label, style: theme.textTheme.bodySmall),
+                        const SizedBox(width: 14),
+                      ],
+                    ]),
+                  ),
+                ),
+              ),
+              Expanded(
+                  child: Tooltip(
+                message: '표시값은 반올림됩니다. 정확한 값은 well 상세에서 확인하세요.\n$units',
+                child: Text(
+                    units.isEmpty
+                        ? '${widget.plate.rowCount} × ${widget.plate.columnCount}'
+                        : units,
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                    textAlign: TextAlign.end,
+                    style: theme.textTheme.bodySmall),
+              )),
+            ] else ...[
+              Expanded(
+                child: Text(
+                  '드래그로 범위 선택   ·   Shift + 클릭   ·   방향키 이동',
+                  key: const ValueKey('plate-interaction-hint'),
+                  style: theme.textTheme.bodySmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.palette_outlined, size: 16),
+                label: const Text('조건 범례'),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    scrollable: true,
+                    content: SizedBox(width: 400, child: _conditionLegend()),
+                    actions: [
+                      TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('닫기'))
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _table(BuildContext context, BoxConstraints constraints) {
+    final plate = widget.plate;
+    final columns = plate.columnCount + 1;
+    final fit = widget.requestedCellSize == null;
+    final double header;
+    final double viewportHeight;
+    if (widget.desktop) {
+      // A wide browser window is not necessarily tall. Keep the headers fixed
+      // and fit the two axes independently, including the gaps before each cell.
+      header = 26;
+      final zoom =
+          PlateEditorController.desktopZoomFactor(widget.requestedCellSize);
+      final width =
+          (constraints.maxWidth - header) / plate.columnCount - _spacing;
+      final height =
+          (constraints.maxHeight - header) / plate.rowCount - _spacing;
+      _cellSize = Size(width.clamp(1, double.infinity) * zoom,
+          height.clamp(1, double.infinity) * zoom);
+      viewportHeight = (constraints.maxHeight - header - _spacing)
+          .clamp(0.0, double.infinity);
+    } else {
+      final fitSize =
+          (constraints.maxWidth - _spacing * (columns - 1)) / columns;
+      final scale =
+          (MediaQuery.textScalerOf(context).scale(12) / 12).clamp(1.0, 2.0);
+      header = fit
+          ? fitSize.clamp(8.0, double.infinity)
+          : widget.requestedCellSize! * scale;
+      _cellSize = Size.square(header);
+      final mediaHeight = MediaQuery.sizeOf(context).height;
+      final screenHeight = mediaHeight > 0
+          ? mediaHeight
+          : View.of(context).physicalSize.height /
+              View.of(context).devicePixelRatio;
+      final height = header * plate.rowCount + _spacing * (plate.rowCount - 1);
+      viewportHeight = fit ? height : height.clamp(0.0, screenHeight * .45);
+    }
+    final width = _cellSize.width * plate.columnCount +
+        _spacing * (plate.columnCount - 1);
+    final height =
+        _cellSize.height * plate.rowCount + _spacing * (plate.rowCount - 1);
+    return Column(key: _tableKey, children: [
+      Row(children: [
+        SizedBox(width: header + _spacing, height: header),
+        Expanded(
+            child: _headerStrip(
+                axis: Axis.horizontal,
+                controller: _horizontalScroll,
+                header: header,
+                extent: width,
+                count: plate.columnCount,
+                item: (column) => _cell(column + 1, columns, header))),
+      ]),
+      const SizedBox(height: _spacing),
+      SizedBox(
+          height: viewportHeight,
+          child: Row(children: [
+            _headerStrip(
+                axis: Axis.vertical,
+                controller: _verticalScroll,
+                header: header,
+                extent: height,
+                count: plate.rowCount,
+                item: (row) => _cell((row + 1) * columns, columns, header)),
+            const SizedBox(width: _spacing),
+            Expanded(
+                child: _scrollableWells(
+                    width: width,
+                    height: height,
+                    viewportHeight: viewportHeight,
+                    fit: fit)),
+          ])),
+    ]);
+  }
+
   Widget _headerStrip({
     required Axis axis,
     required ScrollController controller,
-    required double size,
+    required double header,
     required double extent,
     required int count,
     required Widget Function(int) item,
   }) {
     final horizontal = axis == Axis.horizontal;
     return SizedBox(
-        width: horizontal ? null : size,
-        height: horizontal ? size : null,
+        width: horizontal ? null : header,
+        height: horizontal ? header : null,
         child: AnimatedBuilder(
             animation: Listenable.merge([controller, _scrollMetrics]),
             child: Flex(direction: axis, children: [
@@ -360,7 +682,10 @@ class _PlateGridState extends State<PlateGrid> {
                   SizedBox(
                       width: horizontal ? _spacing : 0,
                       height: horizontal ? 0 : _spacing),
-                SizedBox(width: size, height: size, child: item(i)),
+                SizedBox(
+                    width: horizontal ? _cellSize.width : header,
+                    height: horizontal ? header : _cellSize.height,
+                    child: item(i)),
               ]
             ]),
             builder: (context, child) {
@@ -370,16 +695,15 @@ class _PlateGridState extends State<PlateGrid> {
                 Positioned(
                     left: horizontal ? -offset : 0,
                     top: horizontal ? 0 : -offset,
-                    width: horizontal ? extent : size,
-                    height: horizontal ? size : extent,
+                    width: horizontal ? extent : header,
+                    height: horizontal ? header : extent,
                     child: child!),
               ]));
             }));
   }
 
   Widget _scrollableWells(
-      {required double size,
-      required double width,
+      {required double width,
       required double height,
       required double viewportHeight,
       required bool fit}) {
@@ -396,12 +720,13 @@ class _PlateGridState extends State<PlateGrid> {
             itemCount: widget.plate.rowCount * columns,
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: columns,
+                mainAxisExtent: _cellSize.height,
                 mainAxisSpacing: _spacing,
                 crossAxisSpacing: _spacing),
             itemBuilder: (context, index) => _cell(
                 (index ~/ columns + 1) * (columns + 1) + index % columns + 1,
                 columns + 1,
-                size)));
+                _cellSize.width)));
     final vertical = SizedBox(
         width: width,
         height: viewportHeight,
@@ -418,6 +743,9 @@ class _PlateGridState extends State<PlateGrid> {
           return false;
         },
         child: Listener(
+            onPointerMove: (event) {
+              if (event.pointer == _mousePointer) _moveDrag(event.position);
+            },
             onPointerCancel: (_) => _stopDrag(),
             onPointerUp: (_) => _stopDrag(),
             child: SizedBox(
@@ -441,7 +769,7 @@ class _PlateGridState extends State<PlateGrid> {
             rows: widget.plate.rowCount, columns: widget.plate.columnCount));
     if (position == null || !mounted) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    widget.onSelected(position);
+    _select(position);
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
     final target = _wellKeys[position]?.currentContext;
@@ -461,6 +789,8 @@ class _PlateGridState extends State<PlateGrid> {
 
   void _changeView(PlateView view) {
     _stopDrag();
+    // Keep the selected rectangle ready for keyboard entry after switching tabs.
+    if (widget.desktop) _gridFocus.requestFocus();
     setState(() => _view = view);
     widget.onViewChanged?.call(view);
   }
@@ -490,6 +820,7 @@ class _PlateGridState extends State<PlateGrid> {
           ];
     final prefix = _showCells ? 'C' : 'M';
     return ExpansionTile(
+      initiallyExpanded: widget.desktop,
       key: ValueKey('plate-${_showCells ? 'cells' : 'medium'}-legend'),
       tilePadding: EdgeInsets.zero,
       title:
@@ -533,23 +864,53 @@ class _PlateGridState extends State<PlateGrid> {
     if (row == 0 && column == 0) return const SizedBox.shrink();
     if (row == 0 || column == 0) {
       final label = row == 0 ? '$column' : String.fromCharCode(64 + row);
+      final selected = widget.desktop &&
+          widget.selectedPositions.any((p) =>
+              row == 0 ? p.columnNumber == column : p.rowIndex == row - 1);
+      final colors = Theme.of(context).colorScheme;
       return Semantics(
         label: '$label${row == 0 ? '열' : '행'} 전체 선택',
         button: true,
         child: InkWell(
           key: ValueKey(
               row == 0 ? 'column-header-$column' : 'row-header-$label'),
-          onTap: () => row == 0
-              ? widget.onColumnSelected(column - 1)
-              : widget.onRowSelected(row - 1),
+          onTap: widget.selectionLocked
+              ? null
+              : () {
+                  if (widget.desktop) {
+                    _gridFocus.requestFocus();
+                    _anchor = _cursor = null;
+                  }
+                  if (row == 0) {
+                    widget.onColumnSelected(column - 1);
+                  } else {
+                    widget.onRowSelected(row - 1);
+                  }
+                },
           borderRadius: BorderRadius.circular(8),
-          child: ColoredBox(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: widget.desktop
+                    ? (selected ? colors.primaryContainer : null)
+                    : colors.surfaceContainerHighest,
+                borderRadius: widget.desktop ? BorderRadius.circular(7) : null,
+              ),
               child: Center(
-                  child: Text(label,
-                      style: TextStyle(
-                          fontSize: size < 40 ? 10 : 14,
-                          fontWeight: FontWeight.w800)))),
+                  child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(label,
+                          style: TextStyle(
+                              color: widget.desktop
+                                  ? (selected
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant)
+                                  : null,
+                              fontSize: widget.desktop
+                                  ? 13
+                                  : size < 40
+                                      ? 10
+                                      : 14,
+                              fontWeight: FontWeight.w800))))),
         ),
       );
     }
@@ -557,40 +918,75 @@ class _PlateGridState extends State<PlateGrid> {
     final well = widget.plate.wellAt(position);
     final group =
         widget.plate.groups.where((g) => g.id == well.groupId).firstOrNull;
-    return GestureDetector(
+    final cell = _WellCell(
+      desktop: widget.desktop,
+      key: ValueKey('well-${well.label}'),
+      well: well,
+      group: group,
+      size: size,
+      results: _showResults,
+      cells: _showCells,
+      conditionCode: _showCells
+          ? well.cellCondition == null
+              ? '—'
+              : 'C${widget.plate.cellOrder.indexOf(well.cellCondition!) + 1}'
+          : well.assayCondition == null
+              ? '—'
+              : 'M${widget.plate.mediumOrder.indexOf(well.assayCondition!) + 1}',
+      conditionColor: _showCells
+          ? well.cellCondition == null
+              ? null
+              : ConditionColors.cell(well.cellCondition!)
+          : well.assayCondition == null
+              ? null
+              : ConditionColors.medium(well.assayCondition!),
+      assigned: well.isUsed,
+      selected: widget.selectedPositions.contains(position),
+      onTap: () => _select(position),
+      onLongPress: () {
+        if (!widget.selectionLocked) widget.onRangeSelected(position);
+      },
+    );
+    final touch = GestureDetector(
         key: _wellKeys.putIfAbsent(position, GlobalKey.new),
         excludeFromSemantics: true,
+        supportedDevices: widget.desktop
+            ? const {
+                PointerDeviceKind.touch,
+                PointerDeviceKind.stylus,
+                PointerDeviceKind.invertedStylus
+              }
+            : null,
+        onTap: widget.desktop ? () => _select(position) : null,
         onLongPressStart: (details) =>
             _beginDrag(position, details.globalPosition),
         onLongPressMoveUpdate: (details) => _moveDrag(details.globalPosition),
         onLongPressEnd: (_) => _stopDrag(),
         onLongPressCancel: _stopDrag,
-        child: _WellCell(
-          key: ValueKey('well-${well.label}'),
-          well: well,
-          group: group,
-          size: size,
-          results: _showResults,
-          cells: _showCells,
-          conditionCode: _showCells
-              ? well.cellCondition == null
-                  ? '—'
-                  : 'C${widget.plate.cellOrder.indexOf(well.cellCondition!) + 1}'
-              : well.assayCondition == null
-                  ? '—'
-                  : 'M${widget.plate.mediumOrder.indexOf(well.assayCondition!) + 1}',
-          conditionColor: _showCells
-              ? well.cellCondition == null
-                  ? null
-                  : ConditionColors.cell(well.cellCondition!)
-              : well.assayCondition == null
-                  ? null
-                  : ConditionColors.medium(well.assayCondition!),
-          assigned: well.isUsed,
-          selected: widget.selectedPositions.contains(position),
-          onTap: () => widget.onSelected(position),
-          onLongPress: () => widget.onRangeSelected(position),
-        ));
+        child: cell);
+    if (!widget.desktop) return touch;
+    // Select on primary button down, even for a drag shorter than the normal
+    // gesture threshold. Touch can still pan before a long press.
+    return MouseRegion(
+      cursor: widget.selectionLocked
+          ? SystemMouseCursors.forbidden
+          : SystemMouseCursors.click,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (event) {
+          if (event.kind == PointerDeviceKind.mouse &&
+              event.buttons == kPrimaryMouseButton) {
+            _beginDrag(position, event.position, mousePointer: event.pointer);
+          }
+        },
+        child: GestureDetector(
+          excludeFromSemantics: true,
+          supportedDevices: const {PointerDeviceKind.mouse},
+          onTap: widget.selectionLocked ? null : _gridFocus.requestFocus,
+          child: touch,
+        ),
+      ),
+    );
   }
 }
 
@@ -662,7 +1058,8 @@ class _CoordinateDialogState extends State<_CoordinateDialog> {
 
 class _WellCell extends StatelessWidget {
   const _WellCell(
-      {required this.well,
+      {required this.desktop,
+      required this.well,
       required this.group,
       required this.size,
       required this.results,
@@ -675,6 +1072,10 @@ class _WellCell extends StatelessWidget {
       required this.onLongPress,
       super.key});
 
+  static const resultColor = Color(0xFFDBEAFE);
+  static const excludedColor = Color(0xFFE5E7EB);
+
+  final bool desktop;
   final Well well;
   final WellGroup? group;
   final double size;
@@ -708,9 +1109,9 @@ class _WellCell extends StatelessWidget {
     final rawBackground = !results
         ? conditionColor ?? Theme.of(context).colorScheme.surfaceContainerLow
         : well.excluded
-            ? const Color(0xFFE5E7EB)
+            ? excludedColor
             : hasResult
-                ? const Color(0xFFDBEAFE)
+                ? resultColor
                 : assigned
                     ? const Color(0xFFFFEDD5)
                     : Theme.of(context).colorScheme.surfaceContainer;
@@ -745,7 +1146,7 @@ class _WellCell extends StatelessWidget {
                     : '·';
     return Semantics(
       label: details,
-      hint: '탭하여 선택, 길게 눌러 범위 선택',
+      hint: desktop ? '클릭하여 선택, 드래그하여 범위 선택' : '탭하여 선택, 길게 눌러 범위 선택',
       button: true,
       selected: selected,
       excludeSemantics: true,
@@ -753,36 +1154,84 @@ class _WellCell extends StatelessWidget {
       onLongPress: onLongPress,
       child: Tooltip(
           triggerMode: TooltipTriggerMode.manual,
+          waitDuration: desktop ? const Duration(milliseconds: 450) : null,
           message: details,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              alignment: Alignment.center,
-              padding: EdgeInsets.all(large ? 3 : 0),
-              decoration: BoxDecoration(
-                  color: background,
+          child: desktop
+              ? _desktopCell(context, background, content, value)
+              : InkWell(
+                  onTap: onTap,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                      color: selected ? foreground : Colors.transparent,
-                      width: selected ? 3 : 1)),
-              child: DefaultTextStyle(
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      fontSize: large ? (size >= 64 ? 14 : 12) : 8,
-                      height: 1.15,
-                      fontWeight: FontWeight.w600,
-                      color: foreground),
-                  child: large
-                      ? Column(mainAxisSize: MainAxisSize.min, children: [
-                          Text(coordinate),
-                          if (value.isNotEmpty) Text(value),
-                        ])
-                      : Text(content)),
-            ),
-          )),
+                  child: Container(
+                    alignment: Alignment.center,
+                    padding: EdgeInsets.all(large ? 3 : 0),
+                    decoration: BoxDecoration(
+                        color: background,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: selected ? foreground : Colors.transparent,
+                            width: selected ? 3 : 1)),
+                    child: DefaultTextStyle(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: large ? (size >= 64 ? 14 : 12) : 8,
+                            height: 1.15,
+                            fontWeight: FontWeight.w600,
+                            color: foreground),
+                        child: large
+                            ? Column(mainAxisSize: MainAxisSize.min, children: [
+                                Text(coordinate),
+                                if (value.isNotEmpty) Text(value),
+                              ])
+                            : Text(content)),
+                  ),
+                )),
+    );
+  }
+
+  Widget _desktopCell(
+      BuildContext context, Color background, String content, String value) {
+    final colors = Theme.of(context).colorScheme;
+    final measured = results && well.resultValue != null && !well.excluded;
+    final pending = results && !well.excluded && assigned && !measured;
+    final color = selected
+        ? colors.primary
+        : pending
+            ? Colors.white
+            : !assigned
+                ? colors.surfaceContainer
+                : background;
+    return Container(
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: color,
+        border: Border.all(
+            color: selected
+                ? colors.primary
+                : pending
+                    ? colors.outline
+                    : colors.outlineVariant.withValues(alpha: .4)),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          measured ? value : content,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: selected
+                ? colors.onPrimary
+                : measured
+                    ? const Color(0xFF254B7C)
+                    : !assigned
+                        ? colors.outline
+                        : readableForeground(color),
+          ),
+        ),
+      ),
     );
   }
 
