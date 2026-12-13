@@ -1,6 +1,5 @@
 import 'dart:async';
 import '../data/deleted_experiment_repository.dart';
-import '../../cloud/plate_cloud_screen.dart';
 import 'dart:convert';
 import '../../../shared/models/cell_number.dart';
 import '../../../shared/presentation/scientific_cell_input.dart';
@@ -46,6 +45,7 @@ class ExperimentsHomeScreen extends StatefulWidget {
     this.attachmentFileStore,
     this.attachmentExchange = const PlatformAttachmentExchangeService(),
     this.now,
+    this.legacyOnly = false,
     super.key,
   })  : repository = repository ?? const FileExperimentRepository(),
         plateRepository = plateRepository ?? const FilePlateRepository(),
@@ -64,6 +64,9 @@ class ExperimentsHomeScreen extends StatefulWidget {
   final DocumentExchangeService documentExchangeService;
   final PlateTemplateRepository plateTemplateRepository;
   final DateTime Function()? now;
+
+  /// Existing on-device records remain accessible after switching to account storage.
+  final bool legacyOnly;
 
   @override
   State<ExperimentsHomeScreen> createState() => _ExperimentsHomeScreenState();
@@ -382,6 +385,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
   Widget build(BuildContext context) {
     _scheduleReminderOpen();
     final experiments = _filteredExperiments;
+    final create = widget.legacyOnly ? null : _showCreateExperimentSheet;
     final now = _now;
     final urgent = ExperimentHomeOverview.urgentTasks(experiments, now);
 
@@ -400,7 +404,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
             absorbing: _isDataBusy,
             child: Scaffold(
               appBar: AppBar(
-                title: const Text('PlateNote'),
+                title: Text(widget.legacyOnly ? '이전 기기 기록' : 'PlateNote'),
                 actions: [
                   IconButton(
                     tooltip: '최근 삭제한 작업',
@@ -412,11 +416,12 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                     onPressed: _showBackupSheet,
                     icon: const Icon(Icons.settings_backup_restore),
                   ),
-                  IconButton(
-                    tooltip: '새 실험',
-                    onPressed: _showCreateExperimentSheet,
-                    icon: const Icon(Icons.add_circle_outline),
-                  ),
+                  if (create != null)
+                    IconButton(
+                      tooltip: '새 실험',
+                      onPressed: create,
+                      icon: const Icon(Icons.add_circle_outline),
+                    ),
                 ],
               ),
               body: SafeArea(
@@ -426,33 +431,24 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 96),
                     children: [
-                      Text(
-                        '실험 노트',
-                        style: Theme.of(
-                          context,
-                        )
-                            .textTheme
-                            .headlineMedium
-                            ?.copyWith(fontWeight: FontWeight.w800),
-                      ),
+                      if (widget.legacyOnly)
+                        const Text('이전 기록과 변경 사항은 이 기기에만 저장되며 계정과 동기화되지 않습니다.')
+                      else
+                        Text(
+                          '실험 노트',
+                          style: Theme.of(
+                            context,
+                          )
+                              .textTheme
+                              .headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
                       const SizedBox(height: 12),
-                      if (kIsWeb)
+                      if (kIsWeb && !widget.legacyOnly)
                         const Padding(
                           padding: EdgeInsets.only(bottom: 12),
                           child: Text(
                               '이 브라우저에 저장됩니다. 다른 기기로 옮기려면 전체 데이터 백업을 사용하세요.'),
-                        ),
-                      if (!kIsWeb && PlateCloudScreen.configured)
-                        ListTile(
-                          leading: const Icon(Icons.cloud_outlined),
-                          title: const Text('계정 실험 열기'),
-                          subtitle:
-                              const Text('같은 계정으로 PC에서도 well 결과를 이어서 기록합니다.'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                                builder: (_) => const PlateCloudScreen()),
-                          ),
                         ),
                       SearchBar(
                         key: const ValueKey('home-search'),
@@ -570,7 +566,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                                   : '나머지 ${urgent.length - 3}개 단계 보기')),
                         const SizedBox(height: 12),
                       ],
-                      _QuickActionsCard(onCreate: _showCreateExperimentSheet),
+                      if (create != null) _QuickActionsCard(onCreate: create),
                       const SizedBox(height: 18),
                       Text(
                         '최근 실험',
@@ -586,16 +582,19 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                         const _LoadingExperimentCard()
                       else if (_loadError != null && _experiments.isEmpty)
                         _ExperimentLoadErrorCard(onRetry: _loadExperiments)
+                      else if (_experiments.isEmpty)
+                        _EmptyExperimentCard(
+                          message: widget.legacyOnly
+                              ? '이 기기에 저장된 이전 기록이 없습니다.'
+                              : '아직 실험 노트가 없습니다.',
+                          actionLabel: create == null ? null : '첫 실험 만들기',
+                          onAction: create,
+                        )
                       else if (experiments.isEmpty)
                         _EmptyExperimentCard(
-                          message: _experiments.isEmpty
-                              ? '아직 실험 노트가 없습니다.'
-                              : '검색·필터에 맞는 실험이 없습니다.',
-                          actionLabel:
-                              _experiments.isEmpty ? '첫 실험 만들기' : '검색·필터 초기화',
-                          onAction: _experiments.isEmpty
-                              ? _showCreateExperimentSheet
-                              : _resetFilters,
+                          message: '검색·필터에 맞는 실험이 없습니다.',
+                          actionLabel: '검색·필터 초기화',
+                          onAction: _resetFilters,
                         )
                       else
                         for (final experiment in experiments)
@@ -605,8 +604,9 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                               experiment: experiment,
                               onOpen: () => _openExperiment(experiment),
                               onOpenPlate: () => _openPlate(experiment),
-                              onDuplicate: () =>
-                                  _duplicateExperiment(experiment),
+                              onDuplicate: widget.legacyOnly
+                                  ? null
+                                  : () => _duplicateExperiment(experiment),
                               onDelete: () => _deleteExperiment(experiment),
                             ),
                           ),
@@ -614,11 +614,13 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                   ),
                 ),
               ),
-              floatingActionButton: FloatingActionButton.extended(
-                onPressed: _showCreateExperimentSheet,
-                icon: const Icon(Icons.note_add_outlined),
-                label: const Text('새 실험'),
-              ),
+              floatingActionButton: create == null
+                  ? null
+                  : FloatingActionButton.extended(
+                      onPressed: create,
+                      icon: const Icon(Icons.note_add_outlined),
+                      label: const Text('새 실험'),
+                    ),
             )),
         if (progressMessage != null) ...[
           const Positioned.fill(
@@ -1589,7 +1591,7 @@ class _ExperimentCard extends StatelessWidget {
   final Experiment experiment;
   final VoidCallback onOpen;
   final VoidCallback onOpenPlate;
-  final VoidCallback onDuplicate;
+  final VoidCallback? onDuplicate;
   final VoidCallback onDelete;
 
   @override
@@ -1635,19 +1637,20 @@ class _ExperimentCard extends StatelessWidget {
                     onSelected: (action) {
                       switch (action) {
                         case _ExperimentAction.duplicate:
-                          onDuplicate();
+                          onDuplicate?.call();
                           break;
                         case _ExperimentAction.delete:
                           onDelete();
                           break;
                       }
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: _ExperimentAction.duplicate,
-                        child: Text('설계 복제'),
-                      ),
-                      PopupMenuItem(
+                    itemBuilder: (context) => [
+                      if (onDuplicate != null)
+                        const PopupMenuItem(
+                          value: _ExperimentAction.duplicate,
+                          child: Text('설계 복제'),
+                        ),
+                      const PopupMenuItem(
                         value: _ExperimentAction.delete,
                         child: Text('삭제'),
                       ),

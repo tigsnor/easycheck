@@ -2,7 +2,7 @@
 
 PlateNote는 생명과학 연구원이 96-well plate 실험 설계, 농도 계산, 실험 노트, 결과 관리를 휴대폰과 PC 브라우저에서 수행하는 Flutter 앱입니다.
 
-모바일과 웹은 같은 저장소에서 개발합니다. 기존 실험 노트는 기기에 저장하고, 웹 로컬 모드는 브라우저의 IndexedDB에 저장합니다. 계정 연동판에서는 이메일과 비밀번호로 로그인해 같은 계정의 실험 단계·메모·변경 이력과 96-well Plate의 세포·배지 조건·측정값을 두 기기에서 이어서 기록할 수 있습니다. 기존 노트와 첨부의 계정 이전, 실험실 공동 편집은 후속 범위입니다.
+모바일 앱은 로그인 후 계정의 실험 목록을 기본으로 엽니다. ‘내 실험’에서 만들고 저장한 실험 단계·메모·변경 이력과 96-well Plate의 세포·배지 조건·측정값은 같은 계정의 PC 웹에서 이어서 기록할 수 있습니다. 이전 기기 기록과 첨부는 로그인 화면에서 다시 열 수 있으며 자동으로 업로드하지 않습니다. 기존 자료의 계정 이전과 실험실 공동 편집은 후속 범위입니다.
 
 ## 문서
 
@@ -118,7 +118,6 @@ Flutter SDK가 설치된 환경에서 아래 명령을 실행합니다.
 
 ```bash
 flutter pub get
-flutter run
 ```
 
 ### PC 브라우저에서 실행
@@ -128,7 +127,7 @@ flutter run -d chrome --web-port 3000
 flutter build web --release --no-web-resources-cdn
 ```
 
-서버 설정을 생략하면 로컬 실험 노트가 열립니다. 같은 브라우저 프로필에서 주소와 포트를 유지해야 이전 기록을 다시 볼 수 있습니다. 백업은 홈의 ‘전체 데이터 백업 및 복원’에서 만듭니다. 계정 연동 빌드에는 모바일과 웹 모두 같은 Supabase 프로젝트의 주소와 공개 키를 지정합니다. [계정 연동 설정](docs/web-sync.md)
+웹에서 서버 설정을 생략하면 로컬 실험 노트가 열립니다. 같은 브라우저 프로필에서 주소와 포트를 유지해야 이전 기록을 다시 볼 수 있습니다. 백업은 홈의 ‘전체 데이터 백업 및 복원’에서 만듭니다. 계정 연동 빌드에는 모바일과 웹 모두 같은 Supabase 프로젝트의 주소와 공개 키를 지정합니다. [계정 연동 설정](docs/web-sync.md)
 
 ### iOS/Android에서 실행 확인
 
@@ -136,8 +135,12 @@ flutter build web --release --no-web-resources-cdn
 
 ```bash
 flutter devices
-flutter run -d <device-id>
+flutter run -d <device-id> \
+  --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
 ```
+
+모바일 앱에서 연결 설정이 누락되면 설정 오류를 표시합니다. 기기 전용 저장소를 개발 목적으로 시험할 때는 두 서버 설정을 생략하고 `flutter run --dart-define=PLATENOTE_LOCAL_ONLY=true`를 실행합니다.
 
 Linux CI 환경에서는 iOS 빌드/실행을 수행할 수 없으므로, macOS에서 iPhone Simulator 또는 실제 iPhone으로 별도 확인합니다.
 
@@ -162,7 +165,7 @@ flutter test
 
 ## CI
 
-GitHub Actions의 [Flutter CI](.github/workflows/flutter.yml)는 고정된 Flutter 버전으로 포맷, 정적 분석, 전체 테스트를 실행한 뒤 Android 알파 APK, iOS Simulator 앱, 웹 정적 파일을 빌드해 14일간 artifact로 제공합니다. 저장소의 Actions 변수에 `SUPABASE_URL`과 `SUPABASE_PUBLISHABLE_KEY`를 함께 등록하면 세 빌드가 같은 계정 서버를 사용합니다. 두 값을 비워 두면 기기별 로컬 빌드로 생성됩니다. 실제 기기 설치 절차는 [알파 테스트 가이드](docs/alpha-testing-guide.md)를 확인합니다.
+GitHub Actions의 [Flutter CI](.github/workflows/flutter.yml)는 고정된 Flutter 버전으로 포맷, 정적 분석, 전체 테스트를 실행한 뒤 Android 알파 APK, iOS Simulator 앱, 웹 정적 파일을 빌드해 14일간 artifact로 제공합니다. 저장소의 Actions 변수에 `SUPABASE_URL`과 `SUPABASE_PUBLISHABLE_KEY`를 함께 등록하면 세 빌드가 같은 계정 서버를 사용합니다. 두 변수가 없으면 모바일 앱의 로그인을 사용할 수 없으므로 배포 전 두 값을 확인합니다. 실제 기기 설치 절차는 [알파 테스트 가이드](docs/alpha-testing-guide.md)를 확인합니다.
 
 ### 실행 취소와 삭제 복구
 

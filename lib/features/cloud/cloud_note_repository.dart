@@ -113,7 +113,7 @@ class CloudNoteRepository {
       }
       if (experiment.id != _experimentId ||
           !experiment.createdAt.isAtSameMomentAs(createdAt)) {
-        throw const CloudFailure('계정 실험의 식별 정보를 확인해 주세요.');
+        throw const CloudFailure('실험의 식별 정보를 확인해 주세요.');
       }
       if (experiment.title.trim().isEmpty ||
           experiment.title.runes.length > 200) {
@@ -121,12 +121,12 @@ class CloudNoteRepository {
       }
       if (!_supportedStatuses.contains(experiment.status) ||
           experiment.completedAt != null) {
-        throw const CloudFailure('계정 실험 노트의 완료·보관은 아직 지원하지 않습니다.');
+        throw const CloudFailure('실험 노트의 완료·보관은 아직 지원하지 않습니다.');
       }
       if (experiment.attachments.isNotEmpty ||
           experiment.revisions.any(
               (revision) => revision.before?.attachments.isNotEmpty == true)) {
-        throw const CloudFailure('계정 실험 노트의 파일 첨부는 아직 지원하지 않습니다.');
+        throw const CloudFailure('실험 노트의 파일 첨부는 아직 지원하지 않습니다.');
       }
       _busy = true;
       try {
@@ -169,7 +169,7 @@ class CloudNoteRepository {
 
   void _checkSession() {
     if (!_client.signedIn || _sessionGeneration != _client.sessionGeneration) {
-      throw const CloudFailure('로그인 세션이 변경되었습니다. 계정 실험을 다시 열어 주세요.');
+      throw const CloudFailure('로그인 세션이 변경되었습니다. 실험을 다시 열어 주세요.');
     }
   }
 }

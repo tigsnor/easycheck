@@ -45,7 +45,7 @@ class TaskRecordStatus extends StatelessWidget {
                 ? '단계 변경 미저장'
                 : '단계 기록 저장됨';
     final label = serverBacked
-        ? '$record · 계정 실험'
+        ? record
         : '$record · ${_reminderLabel(stored)}${dirty && !saving ? '\n알림은 저장된 단계 기록을 기준으로 표시합니다.' : ''}';
     return Text(label,
         key: ValueKey('task-record-status-${task.id}'),

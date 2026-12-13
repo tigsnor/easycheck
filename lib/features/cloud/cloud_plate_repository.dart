@@ -152,7 +152,7 @@ class CloudPlateRepository implements PlateRepository {
 
   void _checkSession() {
     if (!_client.signedIn || _sessionGeneration != _client.sessionGeneration) {
-      throw const CloudFailure('로그인 세션이 변경되었습니다. 계정 실험을 다시 열어 주세요.');
+      throw const CloudFailure('로그인 세션이 변경되었습니다. 실험을 다시 열어 주세요.');
     }
   }
 

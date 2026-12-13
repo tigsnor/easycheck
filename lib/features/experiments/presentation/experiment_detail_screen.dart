@@ -2028,7 +2028,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
           padding: const EdgeInsets.all(8),
           child: Text(widget.canScheduleReminders
               ? '시작·완료는 이 단계의 시간·알림 설정과 함께 바로 저장합니다. 다른 단계 설정·추가한 단계·메모는 상단 저장이 필요합니다. 완료 체크를 해제할 때도 확인 후 저장합니다.'
-              : '시작·완료 시각과 이 단계의 예정 시간은 서버에 바로 저장됩니다. 다른 단계 설정과 메모는 상단 저장을 눌러 주세요. 계정 실험에서는 종료 알림이 울리지 않습니다.')),
+              : '시작·완료 시각과 이 단계의 예정 시간은 서버에 바로 저장됩니다. 다른 단계 설정과 메모는 상단 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.')),
     ];
   }
 

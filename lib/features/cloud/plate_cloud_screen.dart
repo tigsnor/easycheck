@@ -14,12 +14,16 @@ import 'cloud_plate_repository.dart';
 import 'plate_cloud_client.dart';
 
 part 'desktop_workspace.dart';
+part 'mobile_workspace.dart';
 
 String _errorText(Object error) =>
     error is CloudFailure ? error.message : '요청을 처리하지 못했습니다. 다시 시도해 주세요.';
 
 class PlateCloudScreen extends StatefulWidget {
-  const PlateCloudScreen({this.createClient, super.key});
+  const PlateCloudScreen({this.createClient, this.previousRecords, super.key});
+
+  // Unowned device files stay outside the signed-in notebook.
+  final Widget? previousRecords;
 
   final PlateCloudClient Function()? createClient;
   static const _url = String.fromEnvironment('SUPABASE_URL');
@@ -30,7 +34,9 @@ class PlateCloudScreen extends StatefulWidget {
   State<PlateCloudScreen> createState() => _PlateCloudScreenState();
 }
 
-class _PlateCloudScreenState extends State<PlateCloudScreen> {
+class _PlateCloudScreenState extends State<PlateCloudScreen>
+    with WidgetsBindingObserver {
+  bool _backgrounded = false;
   PlateCloudClient? _client;
   final _email = TextEditingController();
   final _password = TextEditingController();
@@ -66,8 +72,9 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.createClient == null && !PlateCloudScreen.configured) {
-      _error = '클라우드 연결에 필요한 서버 주소와 공개 키를 설정해 주세요.';
+      _error = '서버 연결 설정이 빠진 앱입니다. 서버 주소와 공개 키가 설정된 버전을 사용해 주세요.';
       return;
     }
     try {
@@ -79,7 +86,27 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _backgrounded = true;
+    } else if (state == AppLifecycleState.resumed && _backgrounded) {
+      _backgrounded = false;
+      // Only the list can refresh in the background. Never replace an editor
+      // or interfere with a create dialog or an ongoing save.
+      if (mounted &&
+          !_busy &&
+          _client?.signedIn == true &&
+          !_useDesktop &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        _run(_load);
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _client?.dispose();
     _email.dispose();
     _password.dispose();
@@ -116,7 +143,16 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
 
   Future<void> _load(PlateCloudClient client) async {
     final experiments = await client.experiments();
-    if (mounted) _experiments = experiments;
+    if (!mounted) return;
+    _experiments = experiments;
+    // A lost create response can be confirmed by a later list refresh.
+    // The next intentional creation must then get its own id, even if its
+    // title happens to match.
+    final pending = _pendingCreate;
+    if (pending != null && experiments.any((item) => item.id == pending.id)) {
+      _pendingCreate = null;
+      if (_title.text.trim() == pending.title) _title.clear();
+    }
   }
 
   Future<void> _signIn() => _run((client) async {
@@ -130,13 +166,16 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
       });
 
   Future<void> _newExperiment(BuildContext workspaceContext) async {
+    final desktop = _useDesktop;
+    FocusManager.instance.primaryFocus?.unfocus();
     final original = _title.text;
     final confirmed = await showWorkspaceForm<bool>(
       workspaceContext,
-      desktop: true,
+      desktop: desktop,
+      barrierDismissible: false,
       title: '새 실험',
       builder: (context) => WorkspaceForm(
-        desktop: true,
+        desktop: desktop,
         title: '새 실험',
         isDirty: () => _title.text != original,
         content: SizedBox(
@@ -167,13 +206,13 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
     );
     if (!mounted) return;
     if (confirmed == true) {
-      await _create(desktop: true);
+      await _create(desktop: desktop);
     } else {
       _title.text = original;
     }
   }
 
-  Future<void> _create({bool desktop = false}) => _run((client) async {
+  Future<void> _create({required bool desktop}) => _run((client) async {
         final title = _title.text.trim();
         if (title.isEmpty) throw const CloudFailure('실험 제목을 입력해 주세요.');
         if (_pendingCreate?.title != title) {
@@ -184,11 +223,21 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
         if (!mounted) return;
         _title.clear();
         _pendingCreate = null;
-        await _load(client);
-        if (!mounted || !desktop) return;
         _search.clear();
-        final created = _experiments.where((e) => e.id == id).firstOrNull;
-        if (created != null) await _loadEditor(client, created, desktop: true);
+        // The insert succeeded. Keep the new entry available for retry even
+        // if fetching the note fails. Always open by id, never by title.
+        final created =
+            (id: id, title: title, createdAt: null, updatedAt: null);
+        _experiments = [
+          created,
+          for (final item in _experiments)
+            if (item.id != id) item,
+        ];
+        if (desktop) {
+          await _load(client);
+          if (!mounted) return;
+        }
+        await _loadEditor(client, created, desktop: desktop);
       }, leaving: desktop);
 
   Future<void> _signOut() => _run((client) async {
@@ -271,7 +320,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
     if (!mounted) return;
     if (!client.signedIn) {
       _error = '세션이 만료되었습니다. 다시 로그인해 주세요.';
-    } else if (note != null) {
+    } else {
       await _load(client);
     }
   }
@@ -288,8 +337,9 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
               enabled: _client != null && !_busy,
               autofillHints: const [AutofillHints.username],
               keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
               decoration: const InputDecoration(labelText: '이메일')),
-          if (_useDesktop) const SizedBox(height: 16),
+          const SizedBox(height: 16),
           TextField(
               controller: _password,
               enabled: _client != null && !_busy,
@@ -304,35 +354,60 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
             child: const Text('로그인')),
       ];
 
-  Widget _desktopLogin(List<Widget> fields) => Scaffold(
-        body: Center(
+  Widget _login({required bool desktop}) => Scaffold(
+        body: SafeArea(
+            child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(32),
+            padding: EdgeInsets.all(desktop ? 32 : 16),
             child: SizedBox(
                 width: 444,
                 child: Card(
                     child: Padding(
-                  padding: const EdgeInsets.all(36),
+                  padding: EdgeInsets.all(desktop ? 36 : 20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const _ProductName(),
+                      const Align(
+                          alignment: Alignment.centerLeft,
+                          child: FittedBox(
+                              fit: BoxFit.scaleDown, child: _ProductName())),
                       const SizedBox(height: 32),
                       if (_busy) const LinearProgressIndicator(),
                       if (_error != null)
                         Semantics(
                             liveRegion: true,
-                            child: Text(_error!,
-                                style: TextStyle(
-                                    color:
-                                        Theme.of(context).colorScheme.error))),
-                      ...fields,
+                            child: Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Text(_error!,
+                                    style: TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .error)))),
+                      if (_client != null) ..._loginFields(),
+                      if (widget.previousRecords case final records?) ...[
+                        const SizedBox(height: 20),
+                        const Divider(),
+                        TextButton.icon(
+                          key: const ValueKey('open-previous-records'),
+                          onPressed: _busy
+                              ? null
+                              : () {
+                                  FocusScope.of(context).unfocus();
+                                  _password.clear();
+                                  Navigator.of(context).push<void>(
+                                      MaterialPageRoute(
+                                          builder: (_) => records));
+                                },
+                          icon: const Icon(Icons.history),
+                          label: const Text('이전 기기 기록 열기'),
+                        ),
+                      ],
                     ],
                   ),
                 ))),
           ),
-        ),
+        )),
       );
 
   @override
@@ -357,67 +432,23 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
                 onNew: _newExperiment,
                 onOpen: (item) => _open(item, desktop: true),
               )
-            : _desktopLogin(_loginFields()),
+            : _login(desktop: true),
       );
     }
-    return Scaffold(
-      appBar: AppBar(title: const Text('클라우드 실험'), actions: [
-        if (signedIn)
-          TextButton(
-              onPressed: _busy ? null : _signOut, child: const Text('로그아웃')),
-      ]),
-      body: SafeArea(
-          child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: ListView(padding: const EdgeInsets.all(20), children: [
-                    if (_busy) const LinearProgressIndicator(),
-                    if (_error != null)
-                      Semantics(
-                          liveRegion: true,
-                          child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              child: Text(_error!,
-                                  style: TextStyle(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .error)))),
-                    if (!signedIn) ...[
-                      ..._loginFields(),
-                    ] else ...[
-                      Row(children: [
-                        Expanded(
-                            child: Text('내 클라우드 실험',
-                                style:
-                                    Theme.of(context).textTheme.headlineSmall)),
-                        IconButton(
-                            onPressed: _busy ? null : () => _run(_load),
-                            tooltip: '실험 목록 새로고침',
-                            icon: const Icon(Icons.refresh)),
-                      ]),
-                      const Text('이 계정 전용 실험입니다. 기기에 저장된 노트는 별도로 관리합니다.'),
-                      const SizedBox(height: 16),
-                      TextField(
-                          controller: _title,
-                          enabled: !_busy,
-                          maxLength: 200,
-                          decoration:
-                              const InputDecoration(labelText: '새 실험 제목'),
-                          onSubmitted: (_) => _create()),
-                      FilledButton(
-                          onPressed: _busy ? null : _create,
-                          child: const Text('클라우드 실험 만들기')),
-                      const SizedBox(height: 16),
-                      if (!_busy && _error == null && _experiments.isEmpty)
-                        const Text('아직 클라우드 실험이 없습니다.'),
-                      for (final experiment in _experiments)
-                        ListTile(
-                            title: Text(experiment.title),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: _busy ? null : () => _open(experiment)),
-                    ],
-                  ])))),
+    if (!signedIn) return _login(desktop: false);
+    return _MobileWorkspace(
+      email: _email.text.trim(),
+      search: _search,
+      experiments: _experiments,
+      busy: _busy,
+      error: _error,
+      onRefresh: () => _run(_load),
+      onSignOut: _signOut,
+      onNew: () => _newExperiment(context),
+      onOpen: (item) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        _open(item);
+      },
     );
   }
 }

@@ -159,6 +159,34 @@ class _SharedNotebookClient extends _SharedPlateClient {
   }
 }
 
+class _MobileClient extends _SharedNotebookClient {
+  _MobileClient(super.notebook);
+
+  final createIds = <String>[];
+  bool loseCreateResponse = false;
+  int listReads = 0;
+  int noteReads = 0;
+
+  @override
+  Future<void> create(String id, String title) async {
+    createIds.add(id);
+    await super.create(id, title);
+    if (loseCreateResponse) throw const CloudFailure('서버 응답 지연');
+  }
+
+  @override
+  Future<List<CloudExperiment>> experiments() {
+    listReads++;
+    return super.experiments();
+  }
+
+  @override
+  Future<CloudNoteSnapshot> loadNote(String experimentId) {
+    noteReads++;
+    return super.loadNote(experimentId);
+  }
+}
+
 void main() {
   Finder field(String label) => find.widgetWithText(TextField, label);
   Finder key(String value) => find.byKey(ValueKey(value));
@@ -181,16 +209,149 @@ void main() {
   }
 
   Future<void> createExperiment(WidgetTester tester) async {
+    await tapTarget(tester, key('mobile-create'));
     await tester.enterText(field('새 실험 제목'), '실험 A');
-    await tap(tester, '클라우드 실험 만들기');
+    await tap(tester, '실험 만들기');
   }
 
   Future<void> open(WidgetTester tester, _AccountClient client) async {
     await signIn(tester, client);
     await createExperiment(tester);
-    await tap(tester, '실험 A');
     await tap(tester, 'A1');
   }
+
+  testWidgets(
+      'mobile opens a new account note by id even with a duplicate title',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final notebook = _NotebookStore()
+      ..experiments.addAll({'a': '실험 A', 'b': 'Beta'});
+    final client = _MobileClient(notebook);
+    await signIn(tester, client);
+    expect(find.text('내 실험'), findsOneWidget);
+    expect(find.text('member@example.org'), findsOneWidget);
+    expect(find.text('계정 실험 열기'), findsNothing);
+    expect(field('새 실험 제목'), findsNothing);
+
+    final search = key('mobile-experiment-search');
+    await tester.enterText(search, 'BET');
+    await tester.pumpAndSettle();
+    expect(key('mobile-open-a'), findsNothing);
+    expect(key('mobile-open-b'), findsOneWidget);
+    await createExperiment(tester);
+    final created = client.createIds.single;
+    expect(notebook.experiments, {'a': '실험 A', 'b': 'Beta', created: '실험 A'});
+    final editor = find.byType(ExperimentDetailScreen);
+    expect(
+        tester.widget<ExperimentDetailScreen>(editor).experiment.id, created);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(key('mobile-open-$created'), findsOneWidget);
+    await tapTarget(tester, key('mobile-open-a'));
+    expect(tester.widget<ExperimentDetailScreen>(editor).experiment.id, 'a');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.enterText(search, 'Beta');
+    await tap(tester, '로그아웃');
+    expect(search, findsNothing);
+    expect(find.text('Beta'), findsNothing);
+    await signIn(tester, client);
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(key('mobile-open-a'), findsOneWidget);
+  });
+
+  testWidgets(
+      'empty titles are blocked and retrying a lost response reuses the id',
+      (tester) async {
+    final notebook = _NotebookStore();
+    final client = _MobileClient(notebook)..loseCreateResponse = true;
+    await signIn(tester, client);
+    await tapTarget(tester, key('mobile-create'));
+    final title = field('새 실험 제목');
+    final submit = find.widgetWithText(FilledButton, '실험 만들기');
+    await tester.enterText(title, '   ');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(client.createIds, isEmpty);
+    expect(title, findsOneWidget);
+
+    await tester.enterText(title, '실험 A');
+    await tapTarget(tester, submit);
+    expect(find.text('서버 응답 지연'), findsOneWidget);
+    expect(find.byType(ExperimentDetailScreen), findsNothing);
+    final id = client.createIds.single;
+    client.loseCreateResponse = false;
+    await tapTarget(tester, key('mobile-create'));
+    expect(tester.widget<TextField>(title).controller!.text, '실험 A');
+    await tapTarget(tester, submit);
+    expect(client.createIds, [id, id]);
+    expect(notebook.experiments, {id: '실험 A'});
+    expect(find.byType(ExperimentDetailScreen), findsOneWidget);
+  });
+
+  testWidgets(
+      'a refresh confirms a lost response before another same-title creation',
+      (tester) async {
+    final notebook = _NotebookStore();
+    final client = _MobileClient(notebook)..loseCreateResponse = true;
+    await signIn(tester, client);
+    await createExperiment(tester);
+    final firstId = client.createIds.single;
+    expect(find.text('서버 응답 지연'), findsOneWidget);
+    client.loseCreateResponse = false;
+    await tapTarget(tester, find.byTooltip('실험 목록 새로고침'));
+    expect(key('mobile-open-$firstId'), findsOneWidget);
+    await tapTarget(tester, key('mobile-create'));
+    final title = field('새 실험 제목');
+    expect(tester.widget<TextField>(title).controller!.text, isEmpty);
+    await tester.enterText(title, '실험 A');
+    await tap(tester, '실험 만들기');
+    expect(notebook.experiments.length, 2);
+    expect(client.createIds.last, isNot(firstId));
+    final editor = tester
+        .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen));
+    expect(editor.experiment.id, client.createIds.last);
+  });
+
+  testWidgets(
+      'resuming refreshes the mobile list but preserves an active draft',
+      (tester) async {
+    Future<void> resume() async {
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpAndSettle();
+    }
+
+    final notebook = _NotebookStore();
+    final client = _MobileClient(notebook);
+    await signIn(tester, client);
+    notebook.experiments['b'] = 'PC에서 추가';
+    expect(key('mobile-open-b'), findsNothing);
+    await resume();
+    expect(key('mobile-open-b'), findsOneWidget);
+    await tapTarget(tester, key('mobile-open-b'));
+    final title = find.byWidgetPredicate((widget) =>
+        widget is TextField && widget.decoration?.hintText == '실험 제목');
+    await tester.enterText(title, '작성 중인 제목');
+    final reads = (client.listReads, client.noteReads);
+    await resume();
+    expect((client.listReads, client.noteReads), reads);
+    expect(tester.widget<TextField>(title).controller!.text, '작성 중인 제목');
+    expect(notebook.noteRevision, 0);
+  });
 
   const desktop = TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux});
   Future<void> openWorkspace(
@@ -394,7 +555,6 @@ void main() {
     final store = _PlateStore();
     await signIn(tester, _SharedPlateClient(store));
     await createExperiment(tester);
-    await tap(tester, '실험 A');
     final editor = find.byType(PlateEditorScreen);
     expect(editor, findsOneWidget);
     expect(tester.widget<PlateEditorScreen>(editor).cloudSync, isTrue);
@@ -456,7 +616,7 @@ void main() {
       ..loadPlateError = const CloudFailure('서버 요청을 완료하지 못했습니다.');
     await signIn(tester, client);
     await createExperiment(tester);
-    await tap(tester, '실험 A');
+    expect(find.text('실험 A'), findsOneWidget);
     expect(find.text('서버 요청을 완료하지 못했습니다.'), findsOneWidget);
     expect(find.text('A1'), findsNothing);
     expect(find.byType(PlateEditorScreen), findsNothing);
@@ -489,11 +649,10 @@ void main() {
 
     await signIn(tester, phone);
     await createExperiment(tester);
-    await tap(tester, '실험 A');
     expect(find.byType(ExperimentDetailScreen), findsOneWidget);
     expect(notebook.noteRevision, 0);
     await tapTarget(tester, key('experiment-section-execution'));
-    expect(find.textContaining('계정 실험에서는 종료 알림이 울리지 않습니다.'), findsOneWidget);
+    expect(find.textContaining('종료 알림은 아직 지원하지 않습니다.'), findsOneWidget);
     await tapTarget(tester, key('focused-task-time-default-0'));
     expect(key('task-reminder-enabled'), findsNothing);
     await tap(tester, '취소');
@@ -547,7 +706,6 @@ void main() {
       ..results['A1'] = (value: 0, unit: 'OD', revision: 1);
     await signIn(tester, _SharedNotebookClient(notebook));
     await createExperiment(tester);
-    await tap(tester, '실험 A');
     final title = find.byWidgetPredicate((widget) =>
         widget is TextField && widget.decoration?.hintText == '실험 제목');
     await tester.enterText(title, '새 제목');
@@ -577,7 +735,7 @@ void main() {
       ..loadNoteError = const CloudFailure('실험 노트를 불러오지 못했습니다.');
     await signIn(tester, client);
     await createExperiment(tester);
-    await tap(tester, '실험 A');
+    expect(find.text('실험 A'), findsOneWidget);
     expect(find.text('실험 노트를 불러오지 못했습니다.'), findsOneWidget);
     expect(find.byType(ExperimentDetailScreen), findsNothing);
     expect(find.byType(PlateEditorScreen), findsNothing);
@@ -590,7 +748,6 @@ void main() {
     final notebook = _NotebookStore();
     await signIn(tester, _SharedNotebookClient(notebook));
     await createExperiment(tester);
-    await tap(tester, '실험 A');
     final displayed = tester
         .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen))
         .experiment;
