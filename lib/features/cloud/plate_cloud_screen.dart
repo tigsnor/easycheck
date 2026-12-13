@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../shared/presentation/workspace_exit_guard.dart';
+import '../../shared/presentation/workspace_form.dart';
+import '../../shared/presentation/workspace_dialog.dart';
 import '../experiments/presentation/experiment_detail_screen.dart';
 import '../plates/presentation/plate_editor_screen.dart';
 import 'cloud_note_repository.dart';
@@ -127,11 +129,16 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
         await _load(client);
       });
 
-  Future<void> _newExperiment() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('새 실험'),
+  Future<void> _newExperiment(BuildContext workspaceContext) async {
+    final original = _title.text;
+    final confirmed = await showWorkspaceForm<bool>(
+      workspaceContext,
+      desktop: true,
+      title: '새 실험',
+      builder: (context) => WorkspaceForm(
+        desktop: true,
+        title: '새 실험',
+        isDirty: () => _title.text != original,
         content: SizedBox(
             width: 400,
             child: TextField(
@@ -145,7 +152,8 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
             )),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('취소')),
+              onPressed: () => Navigator.maybePop(context),
+              child: const Text('취소')),
           ValueListenableBuilder(
               valueListenable: _title,
               builder: (context, value, _) => FilledButton(
@@ -157,7 +165,12 @@ class _PlateCloudScreenState extends State<PlateCloudScreen> {
         ],
       ),
     );
-    if (mounted && confirmed == true) await _create(desktop: true);
+    if (!mounted) return;
+    if (confirmed == true) {
+      await _create(desktop: true);
+    } else {
+      _title.text = original;
+    }
   }
 
   Future<void> _create({bool desktop = false}) => _run((client) async {

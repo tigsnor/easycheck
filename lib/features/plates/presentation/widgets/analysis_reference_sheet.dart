@@ -1,11 +1,12 @@
-import '../../domain/assay_condition.dart';
-import '../../domain/cell_condition.dart';
 import 'package:flutter/material.dart';
 
+import '../../domain/assay_condition.dart';
+import '../../domain/cell_condition.dart';
 import '../../domain/plate.dart';
 import '../../domain/plate_analysis_reference.dart';
 import '../../domain/well.dart';
 import '../../domain/well_role.dart';
+import 'desktop_plate_editor_body.dart';
 
 class AnalysisReferenceSheet extends StatefulWidget {
   const AnalysisReferenceSheet({
@@ -16,8 +17,10 @@ class AnalysisReferenceSheet extends StatefulWidget {
     required this.groupLabel,
     required this.resultUnit,
     required this.onSave,
+    this.desktop = false,
     super.key,
   });
+  final bool desktop;
   final Plate plate;
   final String? groupId;
   final CellCondition? cellCondition;
@@ -75,7 +78,7 @@ class _AnalysisReferenceSheetState extends State<AnalysisReferenceSheet> {
   }
 
   Future<void> _close() async {
-    if (_saving || _confirming) return;
+    if (_allowPop || _saving || _confirming) return;
     if (_dirty) {
       _confirming = true;
       final discard = await showDialog<bool>(
@@ -196,58 +199,89 @@ class _AnalysisReferenceSheetState extends State<AnalysisReferenceSheet> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-        canPop: _allowPop || (!_saving && !_dirty),
+        // Esc can arrive before the first edit has rebuilt the dialog.
+        canPop: _allowPop || (!widget.desktop && !_saving && !_dirty),
         onPopInvokedWithResult: (didPop, result) {
           if (!didPop) _close();
         },
-        child: SafeArea(
-            child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(
-                  child: Text('분석 기준 설정',
-                      style: Theme.of(context).textTheme.titleLarge)),
-              IconButton(
-                  key: const ValueKey('close-reference-editor'),
-                  tooltip: '닫기',
-                  onPressed: _saving ? null : _close,
-                  icon: const Icon(Icons.close)),
-            ]),
-            Text(
-                '${widget.groupLabel} · ${widget.resultUnit}\n${widget.cellCondition?.label ?? '세포 조건 미지정'}\n${widget.assayCondition?.label ?? '배지·용매 미지정'}\n이 그룹·결과 단위·세포·배지·용매 조건의 모든 처리 농도와 역할에 적용합니다.'),
-            const SizedBox(height: 12),
-            SwitchListTile(
-              key: const ValueKey('automatic-references'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('자동 기준 사용'),
-              value: _automatic,
-              subtitle: const Text(
-                  '같은 세포·배지·용매 조건·단위의 Blank 전체와 Vehicle → Untreated → Negative 순의 첫 control 역할 전체를 사용합니다.'),
-              onChanged: _saving ? null : (v) => setState(() => _automatic = v),
-            ),
-            if (!_automatic) ...[
-              const Text(
-                  '수동 기준: 같은 세포·배지·용매 조건의 Control을 선택합니다. 세포 조건 미지정 Blank도 배지·용매 조건이 같은 경우에만 공통 기준으로 직접 선택할 수 있습니다. 배지·용매 미지정끼리의 분석은 조건 일치를 보장하지 않으므로 실제 실험 기록을 확인하세요. 선택한 well의 평균을 사용합니다. Blank를 선택하지 않으면 원값을 사용하고, Control을 선택하지 않으면 정규화하지 않습니다.'),
-              const SizedBox(height: 16),
-              _choices(true),
-              _choices(false),
-              const Text(
-                  '정규화 = (처리군 평균 − Blank 평균) / (Control 평균 − 동일한 Blank 평균) × 100. Control 평균이 Blank 평균과 같으면 계산하지 않습니다.'),
-            ],
-            if (_failed)
-              const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text('저장하지 못했습니다. 선택은 유지됩니다. 다시 시도해주세요.',
-                      semanticsLabel: '분석 기준 저장 실패')),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-                key: const ValueKey('save-analysis-references'),
-                onPressed: _saving ? null : _save,
-                icon: const Icon(Icons.save_outlined),
-                label: Text(_saving ? '저장 중…' : '기준 저장')),
-          ]),
-        )),
+        child: _editor(context),
       );
+
+  Widget _editor(BuildContext context) {
+    final header = Row(children: [
+      Expanded(
+          child:
+              Text('분석 기준 설정', style: Theme.of(context).textTheme.titleLarge)),
+      IconButton(
+          key: const ValueKey('close-reference-editor'),
+          tooltip: '닫기',
+          onPressed: _saving ? null : _close,
+          icon: const Icon(Icons.close)),
+    ]);
+    final summary = Text(
+        '${widget.groupLabel} · ${widget.resultUnit}\n${widget.cellCondition?.label ?? '세포 조건 미지정'}\n${widget.assayCondition?.label ?? '배지·용매 미지정'}\n이 그룹·결과 단위·세포·배지·용매 조건의 모든 처리 농도와 역할에 적용합니다.');
+    final automatic = SwitchListTile(
+      key: const ValueKey('automatic-references'),
+      contentPadding: EdgeInsets.zero,
+      title: const Text('자동 기준 사용'),
+      value: _automatic,
+      subtitle: const Text(
+          '같은 세포·배지·용매 조건·단위의 Blank 전체와 Vehicle → Untreated → Negative 순의 첫 control 역할 전체를 사용합니다.'),
+      onChanged: _saving ? null : (v) => setState(() => _automatic = v),
+    );
+    final content = <Widget>[
+      if (widget.desktop)
+        DesktopPlateColumns(left: [summary], right: [automatic])
+      else ...[
+        summary,
+        const SizedBox(height: 12),
+        automatic,
+      ],
+      if (!_automatic) ...[
+        if (widget.desktop) const SizedBox(height: 16),
+        const Text(
+            '수동 기준: 같은 세포·배지·용매 조건의 Control을 선택합니다. 세포 조건 미지정 Blank도 배지·용매 조건이 같은 경우에만 공통 기준으로 직접 선택할 수 있습니다. 배지·용매 미지정끼리의 분석은 조건 일치를 보장하지 않으므로 실제 실험 기록을 확인하세요. 선택한 well의 평균을 사용합니다. Blank를 선택하지 않으면 원값을 사용하고, Control을 선택하지 않으면 정규화하지 않습니다.'),
+        const SizedBox(height: 16),
+        if (widget.desktop) ...[
+          DesktopPlateColumns(left: [_choices(true)], right: [_choices(false)]),
+          const SizedBox(height: 16),
+        ] else ...[
+          _choices(true),
+          _choices(false),
+        ],
+        const Text(
+            '정규화 = (처리군 평균 − Blank 평균) / (Control 평균 − 동일한 Blank 평균) × 100. Control 평균이 Blank 평균과 같으면 계산하지 않습니다.'),
+      ],
+    ];
+    final actions = <Widget>[
+      if (_failed)
+        Semantics(
+          liveRegion: true,
+          child: Text('저장하지 못했습니다. 선택은 유지됩니다. 다시 시도해주세요.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+              semanticsLabel: '분석 기준 저장 실패'),
+        ),
+      FilledButton.icon(
+          key: const ValueKey('save-analysis-references'),
+          onPressed: _saving ? null : _save,
+          icon: const Icon(Icons.save_outlined),
+          label: Text(_saving ? '저장 중…' : '기준 저장')),
+    ];
+    if (widget.desktop) {
+      return DesktopPlateEditorBody(
+          header: header, children: content, actions: actions);
+    }
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          header,
+          ...content,
+          const SizedBox(height: 16),
+          ...actions,
+        ]),
+      ),
+    );
+  }
 }

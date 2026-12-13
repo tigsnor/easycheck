@@ -19,33 +19,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
         body: Padding(
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          if (widget.readOnly) const Text('읽기 전용  '),
-          Expanded(
-              child: _PlateSaveStatus(
-            status: _panelDirty && !_blocked
-                ? SaveStatus.unsaved
-                : _plateSaveStatus,
-            lastSavedAt: _lastSavedAt,
-            serverBacked: widget.cloudSync,
-          )),
-          if (_panelDirty && !_blocked)
-            const Text('입력을 적용하거나 취소한 뒤 선택을 변경하세요.',
-                style: TextStyle(fontSize: 12)),
-          if (results && !widget.readOnly && !_panelDirty)
-            TextButton.icon(
-              key: const ValueKey('desktop-result-import'),
-              onPressed:
-                  canImport ? () => _openBulkResultImport(desktop: true) : null,
-              icon: const Icon(Icons.content_paste_outlined, size: 17),
-              label: const Text('결과 붙여넣기'),
-            ),
-          IconButton(
-              tooltip: 'Plate 요약 및 준비 점검',
-              onPressed: _blocked ? null : _showPlateOverview,
-              icon: const Icon(Icons.fact_check_outlined)),
-          ..._actions(plate),
-        ]),
+        _desktopToolbar(plate),
         if (notices.isNotEmpty)
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 144),
@@ -102,6 +76,103 @@ extension _DesktopPlate on _PlateEditorScreenState {
         )),
       ]),
     ));
+  }
+
+  Widget _desktopToolbar(Plate plate) {
+    // Dragging and changing tabs do not change the immutable plate.
+    final checks = identical(_lastChecks?.plate, plate)
+        ? _lastChecks!
+        : (_lastChecks = _PlateChecks(plate));
+    const dirtyHint = '입력을 적용하거나 취소한 뒤 선택을 변경하세요.';
+    final compact = MediaQuery.sizeOf(context).width < 1360;
+    final status = _PlateSaveStatus(
+      status: _panelDirty && !_blocked ? SaveStatus.unsaved : _plateSaveStatus,
+      lastSavedAt: _lastSavedAt,
+      serverBacked: widget.cloudSync,
+    );
+    final actions = <Widget>[
+      if (_editorController.view == PlateView.results && !widget.readOnly)
+        _PlateTool(
+          key: const ValueKey('desktop-result-import'),
+          icon: Icons.content_paste_outlined,
+          label: '결과 붙여넣기',
+          tooltip: '결과 일괄 입력 (Ctrl+V)',
+          onPressed:
+              _locked ? null : () => _openBulkResultImport(desktop: true),
+        ),
+      _PlateTool(
+        key: const ValueKey('desktop-plate-overview'),
+        icon: Icons.fact_check_outlined,
+        label: '요약·점검',
+        tooltip: 'Plate 요약 및 준비 점검',
+        onPressed: _blocked ? null : _showPlateOverview,
+        warnings: checks.validation.warningCount,
+        info: checks.validation.infoCount,
+        details: checks.validation.issues
+            .where((issue) =>
+                checks.validation.isReady ||
+                issue.severity == PlateValidationSeverity.warning)
+            .map((issue) => issue.title),
+      ),
+      _PlateTool(
+        key: const ValueKey('show-analysis-action'),
+        icon: Icons.analytics_outlined,
+        label: '분석 보기',
+        tooltip: 'Plate 분석 보기',
+        onPressed: _locked ? null : _showPlateAnalysis,
+        warnings: checks.analysisWarnings.length,
+        details: checks.analysisWarnings,
+      ),
+      _PlateTool(
+        key: const ValueKey('desktop-plate-undo'),
+        icon: Icons.undo,
+        label: '실행 취소',
+        tooltip: '마지막 Plate 변경 실행 취소',
+        onPressed: widget.readOnly || _undoHistory.isEmpty || _locked
+            ? null
+            : _undoLastChange,
+      ),
+      _moreMenu(plate,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('더보기',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: _locked ? Theme.of(context).disabledColor : null)),
+              Icon(Icons.expand_more,
+                  size: 18,
+                  color: _locked ? Theme.of(context).disabledColor : null),
+            ]),
+          )),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            if (widget.readOnly) const Text('읽기 전용  '),
+            Flexible(
+                child: _panelDirty && !_blocked && compact
+                    ? Tooltip(message: dirtyHint, child: status)
+                    : status),
+            if (_panelDirty && !_blocked && !compact)
+              const Flexible(
+                  child: Text('  $dirtyHint', style: TextStyle(fontSize: 12))),
+          ]),
+          Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: actions),
+        ],
+      ),
+    );
   }
 
   Widget _selectionPanel(Plate plate) {
@@ -226,18 +297,12 @@ extension _DesktopPlate on _PlateEditorScreenState {
         const Divider(height: 12),
         Wrap(alignment: WrapAlignment.center, children: [
           if (single)
-            IconButton(
-                tooltip: 'well 상세 수정',
-                icon: const Icon(Icons.edit_note),
-                onPressed: _locked ? null : _editSelectedWell),
-          IconButton(
-              tooltip: '실험군 지정',
-              icon: const Icon(Icons.workspaces_outline),
-              onPressed: _locked ? null : _assignGroupToSelection),
-          IconButton(
-              tooltip: '희석 적용',
-              icon: const Icon(Icons.science_outlined),
-              onPressed: _locked ? null : _openDilutionBuilder),
+            _selectionAction(
+                'well 상세 수정', '상세 수정', Icons.edit_note, _editSelectedWell),
+          _selectionAction('실험군 지정', '실험군 지정', Icons.workspaces_outline,
+              _assignGroupToSelection),
+          _selectionAction(
+              '희석 적용', '희석', Icons.science_outlined, _openDilutionBuilder),
           if (view == PlateView.medium)
             TextButton(
                 onPressed: _locked ? null : _calculateMediumChange,
@@ -246,6 +311,22 @@ extension _DesktopPlate on _PlateEditorScreenState {
       ],
     ]);
   }
+
+  Widget _selectionAction(
+          String tooltip, String label, IconData icon, VoidCallback action) =>
+      Tooltip(
+          message: tooltip,
+          child: TextButton.icon(
+            style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                textStyle:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            icon: Icon(icon, size: 16),
+            label: Text(label),
+            onPressed: _locked ? null : action,
+          ));
 
   Widget _details(Well well) {
     Widget field(String name, String value) => Padding(
@@ -344,3 +425,107 @@ extension _DesktopPlate on _PlateEditorScreenState {
     ]);
   }
 }
+
+class _PlateChecks {
+  _PlateChecks(this.plate)
+      : validation = const PlateValidationService().validate(plate),
+        analysisWarnings = [
+          for (final series
+              in const PlateAnalysisService().analyze(plate).series)
+            if (series.replicateCount > 0) ...?series.reference?.warnings,
+        ];
+  final Plate plate;
+  final PlateValidationReport validation;
+  final List<String> analysisWarnings;
+}
+
+class _PlateTool extends StatelessWidget {
+  const _PlateTool(
+      {super.key,
+      required this.label,
+      required this.icon,
+      required this.tooltip,
+      required this.onPressed,
+      this.warnings = 0,
+      this.info = 0,
+      this.details = const []});
+  final String label;
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final int warnings;
+  final int info;
+  final Iterable<String> details;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final alert = warnings > 0;
+    final badge = alert ? '경고 $warnings' : '안내 $info';
+    final unique = details.toSet();
+    return Tooltip(
+      message: tooltip,
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: colors.surface,
+          foregroundColor: colors.onSurface,
+          minimumSize: const Size(0, 38),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+        onPressed: onPressed,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 17),
+          const SizedBox(width: 6),
+          Text(label),
+          if (alert || info > 0) ...[
+            const SizedBox(width: 7),
+            Tooltip(
+              message: [
+                if (unique.isEmpty) badge,
+                ...unique.take(4),
+                if (unique.length > 4) '외 ${unique.length - 4}종'
+              ].join('\n'),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  color:
+                      alert ? const Color(0xFFFFEDC2) : colors.primaryContainer,
+                ),
+                child: IconTheme.merge(
+                  data: IconThemeData(
+                      color: alert
+                          ? const Color(0xFF854000)
+                          : colors.onPrimaryContainer),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(
+                        alert
+                            ? Icons.warning_amber_rounded
+                            : Icons.info_outline,
+                        size: 14),
+                    const SizedBox(width: 3),
+                    Text(badge,
+                        style: TextStyle(
+                            color: alert
+                                ? const Color(0xFF854000)
+                                : colors.onPrimaryContainer,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700)),
+                  ]),
+                ),
+              ),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+Widget _cancelEdit(BuildContext context) => TextButton(
+      onPressed: () => Navigator.of(context).maybePop(),
+      child: const Text('취소'),
+    );

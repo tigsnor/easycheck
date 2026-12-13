@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import '../../domain/experiment.dart';
+import '../../../../shared/presentation/workspace_form.dart';
+import 'experiment_history_desktop.dart';
 
 class TaskExecutionDialog extends StatefulWidget {
   const TaskExecutionDialog(
       {super.key,
       required this.task,
       required this.action,
+      this.desktop = false,
       this.canScheduleReminder = true});
   final ExperimentTask task;
   final TaskExecutionAction action;
   final bool canScheduleReminder;
+  final bool desktop;
   @override
   State<TaskExecutionDialog> createState() => _TaskExecutionDialogState();
 }
@@ -77,9 +81,9 @@ class _TaskExecutionDialogState extends State<TaskExecutionDialog> {
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _cancel();
         },
-        child: AlertDialog(
-          scrollable: true,
-          title: Text('${widget.action.label}하고 저장'),
+        child: WorkspaceForm(
+          desktop: widget.desktop,
+          title: '${widget.action.label}하고 저장',
           content:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(widget.task.title),
@@ -107,6 +111,7 @@ class _TaskExecutionDialogState extends State<TaskExecutionDialog> {
                 key: _field,
                 controller: _reason,
                 focusNode: _focus,
+                autofocus: widget.desktop,
                 minLines: 1,
                 maxLines: 3,
                 decoration: InputDecoration(
@@ -128,9 +133,13 @@ class _TaskExecutionDialogState extends State<TaskExecutionDialog> {
 
 class TaskExecutionHistoryScreen extends StatelessWidget {
   const TaskExecutionHistoryScreen(
-      {super.key, required this.task, required this.recordStatus});
+      {super.key,
+      required this.task,
+      required this.recordStatus,
+      this.desktop = false});
   final ExperimentTask task;
   final Widget recordStatus;
+  final bool desktop;
   String _time(DateTime? value) => value == null
       ? '미기록'
       : value
@@ -150,31 +159,43 @@ class TaskExecutionHistoryScreen extends StatelessWidget {
       ].join();
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final summary = <Widget>[
+      Text(task.title, style: Theme.of(context).textTheme.titleLarge),
+      recordStatus,
+      const Text('시각은 기기 현지 시간입니다. 변경 전 기록을 보존하며 과거 실행을 현재 실행으로 복원하지 않습니다.'),
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                  '현재 상태: ${task.isSkipped ? '생략' : task.isCompleted ? '완료' : task.startedAt == null ? '시작 전' : '진행 중'}\n시작: ${_time(task.startedAt)}\n완료: ${_time(task.completedAt)}${_metadata(task.executionMetadata)}'))),
+    ];
+    final details = <Widget>[
+      for (final record in task.executionHistory.reversed)
+        Card(
+            child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(record.action.label,
+                        style: Theme.of(context).textTheme.titleMedium),
+                    Text(
+                        '변경 시각: ${_time(record.recordedAt)}\n사유: ${record.reason}\n변경 전 단계: ${record.title}\n변경 전 상태: ${record.metadata.skippedAt != null ? '생략' : record.wasCompleted ? '완료' : record.startedAt == null ? '시작 전' : '진행 중'}\n시작: ${_time(record.startedAt)}\n완료: ${_time(record.completedAt)}\n예정 시간: ${record.plannedMinutes == null ? '없음' : '${record.plannedMinutes}분'}\n알림 설정: ${record.reminderEnabled ? '켜짐' : '꺼짐'}${_metadata(record.metadata)}'),
+                  ],
+                ))),
+    ];
+    if (desktop) {
+      return ExperimentHistoryDesktop(summary: summary, details: [
+        Text('변경 기록 ${details.length}건',
+            style: Theme.of(context).textTheme.titleMedium),
+        ...details,
+      ]);
+    }
+    return Scaffold(
         appBar: AppBar(title: const Text('단계 실행 이력')),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          Text(task.title, style: Theme.of(context).textTheme.titleLarge),
-          recordStatus,
-          const Text(
-              '시각은 기기 현지 시간입니다. 변경 전 기록을 보존하며 과거 실행을 현재 실행으로 복원하지 않습니다.'),
-          Card(
-              child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(
-                      '현재 상태: ${task.isSkipped ? '생략' : task.isCompleted ? '완료' : task.startedAt == null ? '시작 전' : '진행 중'}\n시작: ${_time(task.startedAt)}\n완료: ${_time(task.completedAt)}${_metadata(task.executionMetadata)}'))),
-          for (final record in task.executionHistory.reversed)
-            Card(
-                child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(record.action.label,
-                            style: Theme.of(context).textTheme.titleMedium),
-                        Text(
-                            '변경 시각: ${_time(record.recordedAt)}\n사유: ${record.reason}\n변경 전 단계: ${record.title}\n변경 전 상태: ${record.metadata.skippedAt != null ? '생략' : record.wasCompleted ? '완료' : record.startedAt == null ? '시작 전' : '진행 중'}\n시작: ${_time(record.startedAt)}\n완료: ${_time(record.completedAt)}\n예정 시간: ${record.plannedMinutes == null ? '없음' : '${record.plannedMinutes}분'}\n알림 설정: ${record.reminderEnabled ? '켜짐' : '꺼짐'}${_metadata(record.metadata)}'),
-                      ],
-                    ))),
-        ]),
-      );
+        body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [...summary, ...details]));
+  }
 }

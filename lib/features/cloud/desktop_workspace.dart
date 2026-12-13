@@ -104,7 +104,8 @@ class _DesktopWorkspace extends StatelessWidget {
   final List<CloudExperiment> experiments;
   final bool busy;
   final String? error;
-  final VoidCallback onRefresh, onSignOut, onNew;
+  final VoidCallback onRefresh, onSignOut;
+  final ValueChanged<BuildContext> onNew;
   final ValueChanged<CloudExperiment> onOpen;
 
   @override
@@ -120,7 +121,7 @@ class _DesktopWorkspace extends StatelessWidget {
             width: width,
             child: SingleChildScrollView(
               child: SizedBox(
-                height: math.max(600.0, constraints.maxHeight),
+                height: math.max(560.0, constraints.maxHeight),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -213,7 +214,7 @@ class _DesktopWorkspace extends StatelessWidget {
             IconButton.filled(
               key: const ValueKey('workspace-create'),
               tooltip: '새 실험 만들기',
-              onPressed: busy ? null : onNew,
+              onPressed: busy ? null : () => onNew(context),
               icon: const Icon(Icons.add),
             ),
           ]),
@@ -373,27 +374,57 @@ class _DesktopWorkspace extends StatelessWidget {
                         : '왼쪽 목록에서 실험을 선택하세요. 휴대폰에 저장한 기록이 보이지 않으면 목록을 새로고침하세요.'),
                     const SizedBox(height: 24),
                     FilledButton.icon(
-                        onPressed: busy ? null : onNew,
+                        onPressed: busy ? null : () => onNew(context),
                         icon: const Icon(Icons.add, size: 18),
                         label: const Text('새 실험 만들기')),
                   ],
                 ))),
       ));
 
-  void _shortcuts(BuildContext context) => showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-            title: const Text('단축키 안내'),
-            content: const Text('Ctrl / Cmd + S     편집 중인 노트 또는 입력값 저장\n\n'
-                'Plate에서 칸을 선택한 뒤\n'
-                '방향키     옆 칸 이동\n'
-                'Shift + 방향키 또는 클릭     범위 선택\n'
-                'Enter     결과 입력 또는 저장 후 다음 칸\n'
-                'Ctrl / Cmd + V     결과 탭에서 표 붙여넣기'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('닫기'))
+  void _shortcuts(BuildContext context) => showWorkspaceDialog<void>(
+        context: context,
+        expand: false,
+        maxWidth: 600,
+        title: '단축키 안내',
+        builder: (context) => SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (keys, description) in const [
+                ('Ctrl / Cmd + S', '편집 중인 노트 또는 입력값 저장'),
+                ('Ctrl / Cmd + Enter', '편집한 단계 구성을 노트에 적용'),
+                ('Esc', '열린 창 닫기 또는 취소'),
+                ('방향키', 'Plate에서 옆 칸으로 이동'),
+                ('Shift + 방향키 또는 클릭', '범위 선택'),
+                ('Enter', '결과 입력 또는 저장 후 다음 칸'),
+                ('Ctrl / Cmd + V', '결과 탭에서 표 붙여넣기'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(children: [
+                    Expanded(
+                        flex: 4,
+                        child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainer,
+                                    borderRadius: BorderRadius.circular(6)),
+                                child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 6),
+                                    child: Text(keys,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w700)))))),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 5, child: Text(description)),
+                  ]),
+                ),
             ],
-          ));
+          ),
+        ),
+      );
 }

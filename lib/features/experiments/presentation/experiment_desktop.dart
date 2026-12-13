@@ -107,12 +107,26 @@ extension _DesktopNote on _ExperimentDetailScreenState {
       );
     }
 
+    final compact = plateOpen &&
+        MediaQuery.sizeOf(context).height < 760 &&
+        MediaQuery.textScalerOf(context).scale(14) < 21;
+    final tabs = Padding(
+      padding: const EdgeInsets.only(left: 10),
+      child: Row(children: [
+        tab('design', '설계', Icons.edit_note, 0),
+        tab('execution', '실행', Icons.checklist_outlined, 1),
+        tab('plate', '96-well Plate', Icons.grid_on_outlined, 3),
+        tab('results', '결과', Icons.bar_chart, 2),
+      ]),
+    );
     return Material(
       color: Colors.white,
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(22, 12, 20, 4),
+            padding: compact
+                ? const EdgeInsets.fromLTRB(22, 4, 16, 0)
+                : const EdgeInsets.fromLTRB(22, 12, 20, 4),
             child: Row(children: [
               Expanded(
                   child: Row(children: [
@@ -125,6 +139,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                 const SizedBox(width: 10),
                 _NoteBadge(status),
               ])),
+              if (compact) tabs,
               if (!plateOpen) ...[
                 if (_isReloading)
                   const Text('서버에서 불러오는 중…')
@@ -137,12 +152,15 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                   ),
                 const SizedBox(width: 8),
                 if (_cloudSync)
-                  IconButton(
-                    key: const ValueKey('reload-cloud-note'),
-                    tooltip: '서버에서 실험 노트 다시 읽기',
-                    onPressed:
-                        _isSaving || _isReloading ? null : _reloadCloudNote,
-                    icon: const Icon(Icons.refresh, size: 20),
+                  Tooltip(
+                    message: '서버에서 실험 노트 다시 읽기',
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('reload-cloud-note'),
+                      onPressed:
+                          _isSaving || _isReloading ? null : _reloadCloudNote,
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('다시 불러오기'),
+                    ),
                   ),
                 const SizedBox(width: 8),
                 TextButton(
@@ -164,15 +182,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
               ],
             ]),
           ),
-          Padding(
-            padding: const EdgeInsets.only(left: 10),
-            child: Row(children: [
-              tab('design', '설계', Icons.edit_note, 0),
-              tab('execution', '실행', Icons.checklist_outlined, 1),
-              tab('plate', '96-well Plate', Icons.grid_on_outlined, 3),
-              tab('results', '결과', Icons.bar_chart, 2),
-            ]),
-          ),
+          if (!compact) tabs,
           _noteDivider,
         ],
       ),
@@ -191,7 +201,8 @@ extension _DesktopNote on _ExperimentDetailScreenState {
             _resultActions(),
             if (plate != null) _rowResults(plate),
             if (_persistedExperiment.revisions.isNotEmpty)
-              _ExperimentHistoryCard(experiment: _persistedExperiment),
+              _ExperimentHistoryCard(
+                  experiment: _persistedExperiment, desktop: true),
           ],
           [progress, if (plate != null) _missingResults(plate)]
         ),
@@ -312,10 +323,10 @@ extension _DesktopNote on _ExperimentDetailScreenState {
       Row(children: [
         const Expanded(child: Text('결과 입력 현황', style: _noteHeading)),
         if (p != null && p.target > 0) _NoteBadge('${(ratio * 100).floor()}%'),
-        IconButton(
-          tooltip: '결과 현황 새로고침',
+        TextButton.icon(
           onPressed: loaded ? _refreshSummary : null,
           icon: const Icon(Icons.refresh, size: 18),
+          label: const Text('새로고침'),
         ),
       ]),
       if (!loaded)
@@ -456,21 +467,30 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.all(14),
-          child: Row(children: [
-            const Expanded(child: Text('실행 단계', style: _noteHeading)),
-            _NoteBadge(
-                '$completed / ${tasks.length} 완료${skipped == 0 ? '' : ' · $skipped 생략'}'),
-            const SizedBox(width: 8),
-            IconButton(
-                key: const ValueKey('edit-protocol-steps'),
-                tooltip: '단계 구성 편집',
-                onPressed: widget.onManage,
-                icon: const Icon(Icons.edit_note_outlined)),
-            IconButton(
-                tooltip: '단계 추가',
-                onPressed: widget.enabled ? () => _addTask(context) : null,
-                icon: const Icon(Icons.add)),
-          ]),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+                const Text('실행 단계', style: _noteHeading),
+                _NoteBadge(
+                    '$completed / ${tasks.length} 완료${skipped == 0 ? '' : ' · $skipped 생략'}'),
+              ]),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                OutlinedButton.icon(
+                    key: const ValueKey('edit-protocol-steps'),
+                    onPressed: widget.onManage,
+                    icon: const Icon(Icons.edit_note_outlined, size: 18),
+                    label: const Text('단계 구성 편집')),
+                FilledButton.icon(
+                    onPressed: widget.enabled ? () => _addTask(context) : null,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('단계 추가')),
+              ]),
+            ],
+          ),
         ),
         if (widget.protocolDraftPending)
           const Padding(

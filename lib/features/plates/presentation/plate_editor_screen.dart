@@ -11,7 +11,10 @@ import 'widgets/cell_condition_sheet.dart';
 import 'widgets/analysis_reference_sheet.dart';
 import 'widgets/plate_grid.dart';
 import 'widgets/desktop_result_form.dart';
+import 'widgets/desktop_plate_editor_body.dart';
 import '../../../shared/presentation/workspace_exit_guard.dart';
+import '../../../shared/presentation/workspace_dialog.dart';
+import '../../../shared/presentation/workspace_form.dart';
 import 'widgets/sequential_result_sheet.dart';
 import 'widgets/result_import_preview_sheet.dart';
 import 'widgets/measured_condition_review_screen.dart';
@@ -48,6 +51,8 @@ import '../templates/domain/default_plate_templates.dart';
 import '../templates/domain/plate_template.dart';
 
 part 'desktop_plate.dart';
+part 'desktop_plate_reports.dart';
+part 'desktop_plate_records.dart';
 
 enum _PlateMoreAction {
   sequentialResults,
@@ -114,6 +119,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   final _plateAnalysisExportService = const PlateAnalysisExportService();
   late final PlateEditorController _editorController;
   Plate? _plate;
+  _PlateChecks? _lastChecks;
   final _recentResultUnits = <String>[];
   bool _isLoading = true;
   Object? _loadError;
@@ -205,133 +211,137 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               : _undoLastChange,
           icon: const Icon(Icons.undo),
         ),
-        PopupMenuButton<_PlateMoreAction>(
-          key: const ValueKey('plate-more-menu'),
-          tooltip: 'Plate 더보기',
-          enabled: plate != null &&
-              !_isLoading &&
-              !_isSaving &&
-              _failedPlate == null &&
-              !_hasConflict &&
-              !_panelDirty,
-          onSelected: (action) {
-            switch (action) {
-              case _PlateMoreAction.sequentialResults:
-                _openSequentialResults();
-                return;
-              case _PlateMoreAction.importResults:
-                _openBulkResultImport(desktop: _desktop);
-                return;
-              case _PlateMoreAction.export:
-                _showPlateExport();
-                return;
-              case _PlateMoreAction.exclusions:
-                _showExclusionReview();
-                return;
-              case _PlateMoreAction.history:
-                _showPlateHistory(plate!.revisions);
-                return;
-              case _PlateMoreAction.saveTemplate:
-                _saveCurrentPlateAsTemplate();
-                return;
-              case _PlateMoreAction.applyTemplate:
-                _chooseAndApplyTemplate();
-                return;
-              case _PlateMoreAction.manageTemplates:
-                _managePlateTemplates();
-                return;
-              case _PlateMoreAction.reloadCloud:
-                _reloadCloudPlate();
-                return;
-            }
-          },
-          itemBuilder: (context) => [
-            if (widget.cloudSync)
-              const PopupMenuItem(
-                key: ValueKey('reload-cloud-plate-menu'),
-                value: _PlateMoreAction.reloadCloud,
-                child: ListTile(
-                  leading: Icon(Icons.refresh),
-                  title: Text('서버에서 다시 읽기'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            if (!widget.readOnly)
-              const PopupMenuItem(
-                key: ValueKey('sequential-results-menu'),
-                value: _PlateMoreAction.sequentialResults,
-                child: ListTile(
-                  leading: Icon(Icons.playlist_add_check),
-                  title: Text('결과 연속 입력'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            if (!widget.readOnly)
-              const PopupMenuItem(
-                key: ValueKey('bulk-result-import-menu'),
-                value: _PlateMoreAction.importResults,
-                child: ListTile(
-                  leading: Icon(Icons.table_view_outlined),
-                  title: Text('결과 일괄 입력'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            const PopupMenuItem(
-              value: _PlateMoreAction.export,
-              child: ListTile(
-                leading: Icon(Icons.ios_share_outlined),
-                title: Text('Plate 전체 내보내기'),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            const PopupMenuItem(
-              key: ValueKey('exclusion-review-menu'),
-              value: _PlateMoreAction.exclusions,
-              child: ListTile(
-                  leading: Icon(Icons.rule_outlined),
-                  title: Text('제외 이력·분석 비교'),
-                  contentPadding: EdgeInsets.zero),
-            ),
-            PopupMenuItem(
-              value: _PlateMoreAction.history,
-              enabled: plate?.revisions.isNotEmpty == true,
-              child: const ListTile(
-                leading: Icon(Icons.history),
-                title: Text('전체 변경 이력'),
-                contentPadding: EdgeInsets.zero,
-              ),
-            ),
-            if (!widget.readOnly) const PopupMenuDivider(),
-            if (!widget.readOnly)
-              const PopupMenuItem(
-                value: _PlateMoreAction.saveTemplate,
-                child: ListTile(
-                  leading: Icon(Icons.bookmark_add_outlined),
-                  title: Text('현재 Plate를 템플릿으로 저장'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            if (!widget.readOnly)
-              const PopupMenuItem(
-                value: _PlateMoreAction.applyTemplate,
-                child: ListTile(
-                  leading: Icon(Icons.library_add_check_outlined),
-                  title: Text('저장된 템플릿 적용'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            if (!widget.readOnly)
-              const PopupMenuItem(
-                value: _PlateMoreAction.manageTemplates,
-                child: ListTile(
-                  leading: Icon(Icons.tune_outlined),
-                  title: Text('템플릿 관리'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-          ],
-        ),
+        _moreMenu(plate),
       ];
+
+  Widget _moreMenu(Plate? plate, {Widget? child}) =>
+      PopupMenuButton<_PlateMoreAction>(
+        child: child,
+        key: const ValueKey('plate-more-menu'),
+        tooltip: 'Plate 더보기',
+        enabled: plate != null &&
+            !_isLoading &&
+            !_isSaving &&
+            _failedPlate == null &&
+            !_hasConflict &&
+            !_panelDirty,
+        onSelected: (action) {
+          switch (action) {
+            case _PlateMoreAction.sequentialResults:
+              _openSequentialResults();
+              return;
+            case _PlateMoreAction.importResults:
+              _openBulkResultImport(desktop: _desktop);
+              return;
+            case _PlateMoreAction.export:
+              _showPlateExport();
+              return;
+            case _PlateMoreAction.exclusions:
+              _showExclusionReview();
+              return;
+            case _PlateMoreAction.history:
+              _showPlateHistory(plate!.revisions);
+              return;
+            case _PlateMoreAction.saveTemplate:
+              _saveCurrentPlateAsTemplate();
+              return;
+            case _PlateMoreAction.applyTemplate:
+              _chooseAndApplyTemplate();
+              return;
+            case _PlateMoreAction.manageTemplates:
+              _managePlateTemplates();
+              return;
+            case _PlateMoreAction.reloadCloud:
+              _reloadCloudPlate();
+              return;
+          }
+        },
+        itemBuilder: (context) => [
+          if (widget.cloudSync)
+            const PopupMenuItem(
+              key: ValueKey('reload-cloud-plate-menu'),
+              value: _PlateMoreAction.reloadCloud,
+              child: ListTile(
+                leading: Icon(Icons.refresh),
+                title: Text('서버에서 다시 읽기'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          if (!widget.readOnly)
+            const PopupMenuItem(
+              key: ValueKey('sequential-results-menu'),
+              value: _PlateMoreAction.sequentialResults,
+              child: ListTile(
+                leading: Icon(Icons.playlist_add_check),
+                title: Text('결과 연속 입력'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          if (!widget.readOnly)
+            const PopupMenuItem(
+              key: ValueKey('bulk-result-import-menu'),
+              value: _PlateMoreAction.importResults,
+              child: ListTile(
+                leading: Icon(Icons.table_view_outlined),
+                title: Text('결과 일괄 입력'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          const PopupMenuItem(
+            value: _PlateMoreAction.export,
+            child: ListTile(
+              leading: Icon(Icons.ios_share_outlined),
+              title: Text('Plate 전체 내보내기'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          const PopupMenuItem(
+            key: ValueKey('exclusion-review-menu'),
+            value: _PlateMoreAction.exclusions,
+            child: ListTile(
+                leading: Icon(Icons.rule_outlined),
+                title: Text('제외 이력·분석 비교'),
+                contentPadding: EdgeInsets.zero),
+          ),
+          PopupMenuItem(
+            value: _PlateMoreAction.history,
+            enabled: plate?.revisions.isNotEmpty == true,
+            child: const ListTile(
+              leading: Icon(Icons.history),
+              title: Text('전체 변경 이력'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          if (!widget.readOnly) const PopupMenuDivider(),
+          if (!widget.readOnly)
+            const PopupMenuItem(
+              value: _PlateMoreAction.saveTemplate,
+              child: ListTile(
+                leading: Icon(Icons.bookmark_add_outlined),
+                title: Text('현재 Plate를 템플릿으로 저장'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          if (!widget.readOnly)
+            const PopupMenuItem(
+              value: _PlateMoreAction.applyTemplate,
+              child: ListTile(
+                leading: Icon(Icons.library_add_check_outlined),
+                title: Text('저장된 템플릿 적용'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          if (!widget.readOnly)
+            const PopupMenuItem(
+              value: _PlateMoreAction.manageTemplates,
+              child: ListTile(
+                leading: Icon(Icons.tune_outlined),
+                title: Text('템플릿 관리'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+        ],
+      );
 
   Future<bool> _requestDesktopExit() async {
     if (_isSaving || _confirmingExit) return false;
@@ -747,35 +757,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     if (plate == null) {
       return;
     }
-    var templateName = '${plate.name} 템플릿';
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Plate 템플릿 저장'),
-        content: TextFormField(
-          key: const ValueKey('plate-template-name-field'),
-          initialValue: templateName,
-          autofocus: true,
-          onChanged: (value) => templateName = value,
-          decoration: const InputDecoration(
-            labelText: '템플릿 이름',
-            hintText: '예: CCK-8 2배 희석 3반복',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm-save-plate-template'),
-            onPressed: () => Navigator.of(context).pop(templateName.trim()),
-            child: const Text('저장'),
-          ),
-        ],
-      ),
-    );
-    if (name == null || name.isEmpty) {
+    final name = await _editTemplateName(context,
+        desktop: _desktop, initialName: '${plate.name} 템플릿');
+    if (!mounted || name == null || name.isEmpty) {
       return;
     }
 
@@ -838,27 +822,33 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
 
-    final selected = await showDialog<PlateTemplate>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('적용할 Plate 템플릿'),
-        children: [
+    List<Widget> options(BuildContext context) => [
           for (final template in templates)
-            SimpleDialogOption(
+            ListTile(
               key: ValueKey('plate-template-${template.id}'),
-              onPressed: () => Navigator.of(context).pop(template),
-              child: ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.view_module_outlined),
-                title: Text(template.name),
-                subtitle: Text(
-                  '${template.rowCount} × ${template.columnCount} · 결과값은 포함하지 않음',
-                ),
-              ),
+              onTap: () => Navigator.of(context).pop(template),
+              leading: const Icon(Icons.view_module_outlined),
+              title: Text(template.name),
+              subtitle: Text(
+                  '${template.rowCount} × ${template.columnCount} · 결과값은 포함하지 않음'),
+              trailing: _desktop ? const Text('선택') : null,
             ),
-        ],
-      ),
-    );
+        ];
+    final selected = _desktop
+        ? await showWorkspaceDialog<PlateTemplate>(
+            context: context,
+            title: '적용할 Plate 템플릿',
+            maxWidth: 740,
+            expand: false,
+            builder: (context) => ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.all(12),
+                children: options(context)))
+        : await showDialog<PlateTemplate>(
+            context: context,
+            builder: (context) => SimpleDialog(
+                title: const Text('적용할 Plate 템플릿'),
+                children: options(context)));
     if (selected == null || !mounted) {
       return;
     }
@@ -915,21 +905,25 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
 
-    await showDialog<void>(
-      context: context,
-      builder: (context) => _PlateTemplateManagementDialog(
+    final management = _PlateTemplateManagementDialog(
+        desktop: _desktop,
         initialTemplates: templates,
         repository: widget.templateRepository,
         onMessage: (message) {
-          if (!mounted) {
-            return;
-          }
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(message)));
-        },
-      ),
-    );
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(message)));
+        });
+    if (_desktop) {
+      await showWorkspaceDialog<void>(
+          context: context,
+          title: 'Plate 템플릿 관리',
+          expand: false,
+          maxWidth: 800,
+          builder: (_) => management);
+    } else {
+      await showDialog<void>(context: context, builder: (_) => management);
+    }
   }
 
   Future<List<PlateTemplate>?> _loadPlateTemplatesForAction() async {
@@ -947,6 +941,36 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     }
   }
 
+  Future<T?> _showTool<T>({
+    required BuildContext context,
+    required WidgetBuilder builder,
+    String? title,
+    double maxWidth = 920,
+    double maxHeight = 740,
+    bool expand = true,
+    bool editing = false,
+  }) {
+    if (_desktop) {
+      return showWorkspaceDialog<T>(
+        context: context,
+        title: title,
+        builder: builder,
+        expand: expand,
+        maxWidth: maxWidth,
+        maxHeight: maxHeight,
+      );
+    }
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: !editing,
+      isDismissible: !editing,
+      enableDrag: !editing,
+      builder: builder,
+    );
+  }
+
   Future<void> _showPlateExport() async {
     final plate = _plate;
     if (plate == null) {
@@ -954,6 +978,20 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     }
 
     final exportText = _plateExportService.buildTsv(plate);
+    if (_desktop) {
+      await showWorkspaceDialog<void>(
+        context: context,
+        title: 'Plate 전체 내보내기',
+        maxWidth: 940,
+        maxHeight: 660,
+        builder: (_) => _DesktopPlateExport(
+          exportText: exportText,
+          fileName: _plateExportFileName(plate.name),
+          documentExchangeService: widget.documentExchangeService,
+        ),
+      );
+      return;
+    }
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -970,6 +1008,24 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   Future<void> _showPlateOverview() async {
     final plate = _plate;
     if (plate == null) return;
+    if (_desktop) {
+      await showWorkspaceDialog<void>(
+        context: context,
+        title: 'Plate 요약 및 준비 점검',
+        maxWidth: 1020,
+        builder: (dialogContext) => _DesktopPlateOverview(
+          plate: plate,
+          report: _plateValidationService.validate(plate),
+          onSelect: _locked
+              ? null
+              : (position) {
+                  Navigator.pop(dialogContext);
+                  if (!_locked) _editorController.selectWell(position);
+                },
+        ),
+      );
+      return;
+    }
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -998,11 +1054,11 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   Future<void> _showPlateAnalysis() async {
     if (_plate == null) return;
-    await showModalBottomSheet<void>(
+    String? feedback;
+    await _showTool<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
+      title: 'Plate 분석',
+      maxWidth: 1100,
       builder: (sheetContext) => StatefulBuilder(builder: (context, refresh) {
         final plate = _plate!;
         final report = _plateAnalysisService.analyze(plate);
@@ -1016,6 +1072,69 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             series.assayCondition
           )] = series;
         }
+        final referenceActions = <Widget>[
+          if (!widget.readOnly && _failedPlate == null && !_hasConflict)
+            for (final target in targets.values)
+              OutlinedButton.icon(
+                key: ValueKey(
+                    'edit-reference-${target.groupId}-${target.resultUnit}${target.cellCondition == null ? '' : '-${target.cellCondition!.key}'}${target.assayCondition == null ? '' : '-assay-${target.assayCondition!.key}'}'),
+                icon: const Icon(Icons.tune),
+                label: Text(
+                    '${target.groupId == null ? '그룹 없음' : target.label} · ${target.resultUnit}${target.cellCondition == null ? '' : ' · ${target.cellCondition!.label}'}${target.assayCondition == null ? '' : ' · ${target.assayCondition!.label}'} 기준 설정'),
+                onPressed: () async {
+                  await _showTool<void>(
+                    context: context,
+                    editing: true,
+                    expand: false,
+                    maxWidth: 840,
+                    builder: (_) => AnalysisReferenceSheet(
+                      desktop: _desktop,
+                      plate: plate,
+                      groupId: target.groupId,
+                      cellCondition: target.cellCondition,
+                      assayCondition: target.assayCondition,
+                      groupLabel:
+                          target.groupId == null ? '그룹 없음' : target.label,
+                      resultUnit: target.resultUnit,
+                      onSave: (selection) => _savePlate(
+                          _plate!.copyWith(
+                            analysisReferences: [
+                              for (final item in _plate!.analysisReferences)
+                                if (item.groupId != target.groupId ||
+                                    item.resultUnit != target.resultUnit ||
+                                    item.cellCondition !=
+                                        target.cellCondition ||
+                                    item.assayCondition !=
+                                        target.assayCondition)
+                                  item,
+                              if (selection != null) selection,
+                            ],
+                          ),
+                          changeSummary:
+                              '분석 기준 변경: ${target.label} · ${target.resultUnit} · ${target.cellCondition?.label ?? '세포 조건 미지정'} · ${target.assayCondition?.label ?? '배지·용매 미지정'}',
+                          retainFailedDraft: false,
+                          showSuccessMessage: false),
+                    ),
+                  );
+                  _clearSheetSaveError();
+                  if (sheetContext.mounted) refresh(() {});
+                },
+              ),
+        ];
+        if (_desktop) {
+          void notify(String message) {
+            if (context.mounted) refresh(() => feedback = message);
+          }
+
+          return _DesktopPlateAnalysis(
+            report: report,
+            referenceActions: referenceActions,
+            feedback: feedback,
+            onCopy: () => _copyAnalysisExport(plate, notify: notify),
+            onShare: (shareContext) =>
+                _shareAnalysisExport(plate, shareContext, notify: notify),
+          );
+        }
         return SafeArea(
             child: ListView(
           shrinkWrap: true,
@@ -1024,53 +1143,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             Text('분석', style: Theme.of(context).textTheme.titleLarge),
             const Text(
                 '세포·배지·용매 조건과 결과 단위가 같은 well끼리 분석합니다. 배지·용매 미지정은 조건 일치를 보장하지 않습니다.'),
-            if (!widget.readOnly && _failedPlate == null && !_hasConflict)
-              for (final target in targets.values)
-                OutlinedButton.icon(
-                  key: ValueKey(
-                      'edit-reference-${target.groupId}-${target.resultUnit}${target.cellCondition == null ? '' : '-${target.cellCondition!.key}'}${target.assayCondition == null ? '' : '-assay-${target.assayCondition!.key}'}'),
-                  icon: const Icon(Icons.tune),
-                  label: Text(
-                      '${target.groupId == null ? '그룹 없음' : target.label} · ${target.resultUnit}${target.cellCondition == null ? '' : ' · ${target.cellCondition!.label}'}${target.assayCondition == null ? '' : ' · ${target.assayCondition!.label}'} 기준 설정'),
-                  onPressed: () async {
-                    await showModalBottomSheet<void>(
-                      context: context,
-                      isScrollControlled: true,
-                      useSafeArea: true,
-                      isDismissible: false,
-                      enableDrag: false,
-                      builder: (_) => AnalysisReferenceSheet(
-                        plate: plate,
-                        groupId: target.groupId,
-                        cellCondition: target.cellCondition,
-                        assayCondition: target.assayCondition,
-                        groupLabel:
-                            target.groupId == null ? '그룹 없음' : target.label,
-                        resultUnit: target.resultUnit,
-                        onSave: (selection) => _savePlate(
-                            _plate!.copyWith(
-                              analysisReferences: [
-                                for (final item in _plate!.analysisReferences)
-                                  if (item.groupId != target.groupId ||
-                                      item.resultUnit != target.resultUnit ||
-                                      item.cellCondition !=
-                                          target.cellCondition ||
-                                      item.assayCondition !=
-                                          target.assayCondition)
-                                    item,
-                                if (selection != null) selection,
-                              ],
-                            ),
-                            changeSummary:
-                                '분석 기준 변경: ${target.label} · ${target.resultUnit} · ${target.cellCondition?.label ?? '세포 조건 미지정'} · ${target.assayCondition?.label ?? '배지·용매 미지정'}',
-                            retainFailedDraft: false,
-                            showSuccessMessage: false),
-                      ),
-                    );
-                    _clearSheetSaveError();
-                    if (sheetContext.mounted) refresh(() {});
-                  },
-                ),
+            ...referenceActions,
             const SizedBox(height: 12),
             _PlateAnalysisCard(
               report: report,
@@ -1086,11 +1159,11 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   Future<void> _showSelectedWellDetails() async {
     if (_selectedWell == null) return;
-    await showModalBottomSheet<void>(
+    await _showTool<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
+      maxWidth: 580,
+      expand: false,
+      title: 'Well 상세 정보',
       builder: (sheetContext) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -1113,40 +1186,45 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     );
   }
 
-  Future<void> _copyAnalysisExport(Plate plate) async {
-    final report = _plateAnalysisService.analyze(plate);
-    final exportText = _plateAnalysisExportService.buildTsv(plate, report);
-    await Clipboard.setData(ClipboardData(text: exportText));
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('분석 TSV를 클립보드에 복사했습니다.')));
+  void _showExportMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _shareAnalysisExport(
-    Plate plate,
-    BuildContext shareContext,
-  ) async {
+  Future<void> _copyAnalysisExport(Plate plate,
+      {ValueChanged<String>? notify}) async {
     final report = _plateAnalysisService.analyze(plate);
     final exportText = _plateAnalysisExportService.buildTsv(plate, report);
-    final status = await widget.documentExchangeService.shareTextDocument(
-      content: exportText,
-      fileName: _plateAnalysisFileName(plate.name),
-      mimeType: 'text/tab-separated-values',
-      subject: '${plate.name} 기본 분석',
-      sharePositionOrigin: _sharePositionOrigin(shareContext),
-    );
-    if (!mounted || status == DocumentShareStatus.dismissed) {
-      return;
+    final feedback = notify ?? _showExportMessage;
+    try {
+      await Clipboard.setData(ClipboardData(text: exportText));
+      feedback('분석 TSV를 클립보드에 복사했습니다.');
+    } on Object {
+      feedback('복사하지 못했습니다. 클립보드 권한을 확인하세요.');
     }
-    final message = status == DocumentShareStatus.success
-        ? '분석 TSV 공유를 완료했습니다.'
-        : '이 기기에서는 파일 공유를 사용할 수 없습니다.';
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _shareAnalysisExport(Plate plate, BuildContext shareContext,
+      {ValueChanged<String>? notify}) async {
+    final report = _plateAnalysisService.analyze(plate);
+    final exportText = _plateAnalysisExportService.buildTsv(plate, report);
+    final feedback = notify ?? _showExportMessage;
+    try {
+      final status = await widget.documentExchangeService.shareTextDocument(
+        content: exportText,
+        fileName: _plateAnalysisFileName(plate.name),
+        mimeType: 'text/tab-separated-values',
+        subject: '${plate.name} 기본 분석',
+        sharePositionOrigin: _sharePositionOrigin(shareContext),
+      );
+      if (status == DocumentShareStatus.dismissed) return;
+      feedback(status == DocumentShareStatus.success
+          ? '분석 TSV 공유를 완료했습니다.'
+          : '이 기기에서는 파일 공유를 사용할 수 없습니다.');
+    } on Object {
+      feedback('분석 파일을 공유하지 못했습니다. 다시 시도해 주세요.');
+    }
   }
 
   Future<void> _openBulkResultImport({
@@ -1171,22 +1249,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       selection: desktop ? Set.unmodifiable(_selectedPositions) : null,
       pasteClipboard: pasteClipboard,
     );
-    final draft = desktop
-        ? await showDialog<_BulkResultImportDraft>(
-            context: context,
-            barrierDismissible: false,
-            builder: (_) => Dialog(
-              constraints: const BoxConstraints(maxWidth: 860),
-              child: sheet,
-            ),
-          )
-        : await showModalBottomSheet<_BulkResultImportDraft>(
-            context: context,
-            isScrollControlled: true,
-            useSafeArea: true,
-            showDragHandle: true,
-            builder: (_) => sheet,
-          );
+    final draft = await _showTool<_BulkResultImportDraft>(
+      context: context,
+      maxWidth: 940,
+      expand: false,
+      builder: (_) => sheet,
+    );
     if (!mounted || draft == null || !identical(_plate, plate)) return;
 
     final importedAt = DateTime.now().toUtc();
@@ -1221,12 +1289,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
 
-    final draft = await showModalBottomSheet<_DilutionDraft>(
+    final draft = await _showTool<_DilutionDraft>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
+      maxWidth: 1020,
+      expand: false,
       builder: (_) => _DilutionBuilderSheet(
+        desktop: _desktop,
         selectedCount: _selectedPositions.length,
         suggestedColor: _groupColors[plate.groups.length % _groupColors.length],
       ),
@@ -1301,12 +1369,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
 
-    final group = await showModalBottomSheet<WellGroup>(
+    final group = await _showTool<WellGroup>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
+      maxWidth: 800,
+      expand: false,
       builder: (_) => _GroupEditorSheet(
+        desktop: _desktop,
         groups: plate.groups,
         wells: plate.wells,
         selectedCount: _selectedPositions.length,
@@ -1346,13 +1414,13 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     }
     final selectedForEntry = Set<WellPosition>.unmodifiable(_selectedPositions);
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    await showModalBottomSheet<void>(
+    await _showTool<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      isDismissible: false,
-      enableDrag: false,
+      editing: true,
+      expand: false,
+      maxWidth: 860,
       builder: (_) => SequentialResultSheet(
+        desktop: _desktop,
         plate: plate,
         selectedPositions: selectedForEntry,
         recentUnits: [..._recentResultUnits],
@@ -1506,13 +1574,13 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
     final positions = {..._selectedPositions};
-    final draft = await showModalBottomSheet<MediumChangeDraft>(
+    final draft = await _showTool<MediumChangeDraft>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      isDismissible: false,
-      enableDrag: false,
+      editing: true,
+      expand: false,
+      maxWidth: 920,
       builder: (_) => MediumChangeSheet(
+          desktop: _desktop,
           wells: plate.wells
               .where((w) => positions.contains(w.position))
               .toList()),
@@ -1592,13 +1660,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
 
-    final draft = await showModalBottomSheet<_WellRecordDraft>(
+    final draft = await _showTool<_WellRecordDraft>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      isDismissible: false,
-      enableDrag: false,
-      builder: (context) => _WellRecordSheet(well: well),
+      editing: true,
+      maxWidth: 800,
+      expand: false,
+      builder: (context) => _WellRecordSheet(well: well, desktop: _desktop),
     );
 
     if (draft == null) {
@@ -1650,8 +1717,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         final fingerprint = jsonEncode([previous.toJson(), plate.toJson()]);
         final record = _reviewedConditionDraft?.fingerprint == fingerprint
             ? _reviewedConditionDraft!.record
-            : await Navigator.of(context).push<String>(MaterialPageRoute(
-                builder: (_) => MeasuredConditionReviewScreen(review: review)));
+            : await _showReview<String>((_) => MeasuredConditionReviewScreen(
+                review: review, desktop: _desktop));
         if (!mounted) return false;
         if (record == null) {
           setState(() {
@@ -1808,18 +1875,33 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     }
   }
 
+  Future<T?> _showReview<T>(WidgetBuilder builder) => _desktop
+      ? showWorkspaceDialog<T>(context: context, builder: builder)
+      : Navigator.of(context).push<T>(MaterialPageRoute(builder: builder));
+
   Future<void> _showExclusionReview() async {
     final plate = _plate;
     if (plate == null) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => ExclusionReviewScreen(
-          plate: plate,
-          initialWellLabel:
-              _selectedPositions.length == 1 ? _selectedPosition?.label : null),
-    ));
+    await _showReview<void>((_) => ExclusionReviewScreen(
+        plate: plate,
+        desktop: _desktop,
+        initialWellLabel:
+            _selectedPositions.length == 1 ? _selectedPosition?.label : null));
   }
 
   Future<void> _showPlateHistory(List<PlateRevision> revisions) async {
+    if (_desktop) {
+      final revision = await showWorkspaceDialog<PlateRevision>(
+        context: context,
+        title: '전체 Plate 변경 이력',
+        maxWidth: 940,
+        maxHeight: 660,
+        builder: (_) => _DesktopPlateHistory(
+            revisions: revisions, readOnly: widget.readOnly),
+      );
+      if (mounted && revision != null) await _restoreRevision(revision);
+      return;
+    }
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2045,8 +2127,30 @@ class _PlateWorkspaceHint extends StatelessWidget {
   }
 }
 
+class _MobilePlateForm extends StatelessWidget {
+  const _MobilePlateForm({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(
+              20, 0, 20, MediaQuery.viewInsetsOf(context).bottom + 20),
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: children),
+        ),
+      );
+}
+
 class _SheetHeader extends StatelessWidget {
-  const _SheetHeader({required this.title});
+  const _SheetHeader(
+      {required this.title, this.closeKey, this.closeTooltip = '닫기'});
+  final Key? closeKey;
+  final String closeTooltip;
 
   final String title;
 
@@ -2071,8 +2175,9 @@ class _SheetHeader extends StatelessWidget {
             icon: const Icon(Icons.keyboard_hide_outlined),
           ),
         IconButton(
-          tooltip: '닫기',
-          onPressed: () => Navigator.of(context).pop(),
+          key: closeKey,
+          tooltip: closeTooltip,
+          onPressed: () => Navigator.of(context).maybePop(),
           icon: const Icon(Icons.close),
         ),
       ],
@@ -2237,13 +2342,10 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
     final preview = ResultImportPreviewSheet(
         plate: widget.plate, comparison: comparison, sourceName: _sourceName);
     if (_desktop) {
-      await showDialog<void>(
+      await showWorkspaceDialog<void>(
         context: context,
-        builder: (_) => Dialog(
-          constraints: const BoxConstraints(maxWidth: 1150),
-          clipBehavior: Clip.antiAlias,
-          child: preview,
-        ),
+        maxWidth: 1150,
+        builder: (_) => preview,
       );
       return;
     }
@@ -2326,7 +2428,6 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final inputs = <Widget>[
       TextField(
         key: const ValueKey('bulk-result-matrix-field'),
@@ -2463,59 +2564,47 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
         hasDuplicateSource: _hasDuplicateSource,
         sourceName: _sourceName,
       ),
-      const SizedBox(height: 14),
-      SizedBox(
-        width: double.infinity,
-        child: FilledButton.icon(
-          key: const ValueKey('apply-bulk-results-button'),
-          onPressed: _preview.canApply ? _confirmAndApply : null,
-          icon: const Icon(Icons.check),
-          label: Text('${_preview.valueCount}개 결과 적용'),
-        ),
-      ),
     ];
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding:
-            EdgeInsets.fromLTRB(20, _desktop ? 16 : 0, 20, bottomInset + 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final save = FilledButton.icon(
+      key: const ValueKey('apply-bulk-results-button'),
+      onPressed: _preview.canApply ? _confirmAndApply : null,
+      icon: const Icon(Icons.check),
+      label: Text('${_preview.valueCount}개 결과 적용'),
+    );
+    const header = _SheetHeader(title: 'Plate 결과 일괄 입력');
+    const intro = Text(
+        'Excel이나 Plate reader의 행렬을 붙여넣거나 CSV/TSV/TXT 파일을 선택하세요. A–H 행 좌표를 인식하며, 숫자만 있는 첫 행은 측정값인지 열 제목인지 확인해야 합니다.');
+    if (_desktop) {
+      return WorkspaceDraftGuard.track(
+        snapshot: () => (
+          _matrixController.text,
+          _unitController.text,
+          _wavelengthController.text,
+          _useSelection,
+          _headerMode
+        ),
+        child: DesktopPlateEditorBody(
+          header: header,
+          actions: [_cancelEdit(context), save],
           children: [
-            const _SheetHeader(title: 'Plate 결과 일괄 입력'),
-            const SizedBox(height: 8),
-            const Text(
-              'Excel이나 Plate reader의 행렬을 붙여넣거나 CSV/TSV/TXT 파일을 선택하세요. A–H 행 좌표를 인식하며, 숫자만 있는 첫 행은 측정값인지 열 제목인지 확인해야 합니다.',
-            ),
-            if (!_desktop)
-              const Text(
-                  '행 좌표가 없으면 A1부터 배치합니다. 선택한 well 영역과 관계없이 원본 행렬의 좌표에 적용합니다.'),
+            intro,
             const SizedBox(height: 16),
-            if (_desktop && MediaQuery.sizeOf(context).width >= 800)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: inputs)),
-                  const SizedBox(width: 24),
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: preview)),
-                ],
-              )
-            else ...[
-              ...inputs,
-              ...preview,
-            ],
+            DesktopPlateColumns(left: inputs, right: preview),
           ],
         ),
-      ),
-    );
+      );
+    }
+    return _MobilePlateForm(children: [
+      header,
+      const SizedBox(height: 8),
+      intro,
+      const Text('행 좌표가 없으면 A1부터 배치합니다. 선택한 well 영역과 관계없이 원본 행렬의 좌표에 적용합니다.'),
+      const SizedBox(height: 16),
+      ...inputs,
+      ...preview,
+      const SizedBox(height: 14),
+      SizedBox(width: double.infinity, child: save),
+    ]);
   }
 }
 
@@ -2653,69 +2742,10 @@ class _PlateExportSheet extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: exportText));
-                    if (!context.mounted) {
-                      return;
-                    }
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Plate 내보내기 텍스트를 복사했습니다.')),
-                    );
-                  },
-                  icon: const Icon(Icons.copy_outlined),
-                  label: const Text('복사하기'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Builder(
-                  builder: (shareContext) => FilledButton.icon(
-                    key: const ValueKey('share-plate-file-button'),
-                    onPressed: () async {
-                      try {
-                        final status =
-                            await documentExchangeService.shareTextDocument(
-                          content: exportText,
-                          fileName: fileName,
-                          mimeType: 'text/tab-separated-values',
-                          subject: 'PlateNote Plate 내보내기',
-                          sharePositionOrigin: _sharePositionOrigin(
-                            shareContext,
-                          ),
-                        );
-                        if (!context.mounted ||
-                            status == DocumentShareStatus.dismissed) {
-                          return;
-                        }
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              status == DocumentShareStatus.success
-                                  ? 'Plate TSV 파일을 공유했습니다.'
-                                  : '이 기기에서는 파일 공유를 사용할 수 없습니다.',
-                            ),
-                          ),
-                        );
-                      } on Object catch (error) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Plate 파일을 공유하지 못했습니다: $error'),
-                            ),
-                          );
-                        }
-                      }
-                    },
-                    icon: const Icon(Icons.ios_share_outlined),
-                    label: const Text('파일 공유'),
-                  ),
-                ),
-              ),
-            ],
+          _PlateExportActions(
+            exportText: exportText,
+            fileName: fileName,
+            documentExchangeService: documentExchangeService,
           ),
         ],
       ),
@@ -2921,30 +2951,42 @@ class _PlateAnalysisCard extends StatelessWidget {
                 if (series != report.series.last) const Divider(height: 20),
               ],
               const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    key: const ValueKey('copy-analysis-tsv-button'),
-                    onPressed: onCopy,
-                    icon: const Icon(Icons.copy_all_outlined),
-                    label: const Text('분석 TSV 복사'),
-                  ),
-                  Builder(
-                    builder: (shareContext) => FilledButton.icon(
-                      key: const ValueKey('share-analysis-file-button'),
-                      onPressed: () => onShare(shareContext),
-                      icon: const Icon(Icons.ios_share_outlined),
-                      label: const Text('분석 파일 공유'),
-                    ),
-                  ),
-                ],
-              ),
+              _AnalysisExportActions(onCopy: onCopy, onShare: onShare),
             ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AnalysisExportActions extends StatelessWidget {
+  const _AnalysisExportActions({required this.onCopy, required this.onShare});
+
+  final Future<void> Function() onCopy;
+  final Future<void> Function(BuildContext context) onShare;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton.icon(
+          key: const ValueKey('copy-analysis-tsv-button'),
+          onPressed: onCopy,
+          icon: const Icon(Icons.copy_all_outlined),
+          label: const Text('분석 TSV 복사'),
+        ),
+        Builder(
+          builder: (shareContext) => FilledButton.icon(
+            key: const ValueKey('share-analysis-file-button'),
+            onPressed: () => onShare(shareContext),
+            icon: const Icon(Icons.ios_share_outlined),
+            label: const Text('분석 파일 공유'),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -3304,9 +3346,10 @@ String _formatAnalysisNumber(double value) {
 }
 
 class _PlateValidationCard extends StatelessWidget {
-  const _PlateValidationCard({required this.report});
+  const _PlateValidationCard({required this.report, this.onSelect});
 
   final PlateValidationReport report;
+  final ValueChanged<WellPosition>? onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -3355,7 +3398,7 @@ class _PlateValidationCard extends StatelessWidget {
               const Text('현재 layout에서 발견된 준비 오류가 없습니다.')
             else
               for (final issue in report.issues) ...[
-                _PlateValidationIssueRow(issue: issue),
+                _PlateValidationIssueRow(issue: issue, onSelect: onSelect),
                 if (issue != report.issues.last) const Divider(height: 20),
               ],
           ],
@@ -3366,9 +3409,10 @@ class _PlateValidationCard extends StatelessWidget {
 }
 
 class _PlateValidationIssueRow extends StatelessWidget {
-  const _PlateValidationIssueRow({required this.issue});
+  const _PlateValidationIssueRow({required this.issue, this.onSelect});
 
   final PlateValidationIssue issue;
+  final ValueChanged<WellPosition>? onSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -3403,10 +3447,26 @@ class _PlateValidationIssueRow extends StatelessWidget {
                 Text(issue.message),
                 if (labels.isNotEmpty) ...[
                   const SizedBox(height: 3),
-                  Text(
-                    remaining > 0 ? '$labels 외 $remaining개' : labels,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  if (onSelect case final select?)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final label in issue.wellLabels)
+                          ActionChip(
+                            key: ValueKey('inspect-${issue.code}-$label'),
+                            tooltip: '$label 선택',
+                            label: Text(label),
+                            onPressed: () =>
+                                select(WellPosition.fromLabel(label)),
+                          ),
+                      ],
+                    )
+                  else
+                    Text(
+                      remaining > 0 ? '$labels 외 $remaining개' : labels,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                 ],
               ],
             ),
@@ -3656,7 +3716,8 @@ class _WellRecordDraft {
 }
 
 class _WellRecordSheet extends StatefulWidget {
-  const _WellRecordSheet({required this.well});
+  const _WellRecordSheet({required this.well, required this.desktop});
+  final bool desktop;
 
   final Well well;
 
@@ -3847,165 +3908,171 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final header = _SheetHeader(
+        title: widget.desktop
+            ? '${widget.well.label} well 상세 수정'
+            : '${widget.well.label} well 기록',
+        closeKey: const ValueKey('close-well-record'),
+        closeTooltip: 'Well 편집 닫기');
+    final intro = <Widget>[
+      const SizedBox(height: 6),
+      Text(
+        '처리 농도와 측정 결과를 함께 기록합니다. 단위가 없으면 미지정으로 보관합니다.',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      const SizedBox(height: 18),
+    ];
+    final conditions = <Widget>[
+      Text(
+        '처리 조건',
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: TextField(
+              key: const ValueKey('well-concentration-value-field'),
+              controller: _concentrationController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                  labelText: '농도', errorText: _concentrationError),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('well-concentration-unit-field'),
+              controller: _concentrationUnitController,
+              decoration:
+                  const InputDecoration(labelText: '단위', hintText: '예: µM'),
+            ),
+          ),
+        ],
+      ),
+    ];
+    final results = <Widget>[
+      Text(
+        '측정 결과',
+        style: Theme.of(
+          context,
+        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: TextField(
+              key: const ValueKey('well-result-value-field'),
+              controller: _resultController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+                signed: true,
+              ),
+              decoration: InputDecoration(
+                labelText: '결과값',
+                hintText: '예: 0.82',
+                errorText: _resultError,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('well-result-unit-field'),
+              controller: _resultUnitController,
+              decoration: const InputDecoration(
+                labelText: '결과 단위',
+                hintText: '예: OD450',
+              ),
+            ),
+          ),
+        ],
+      ),
+    ];
+    final note = <Widget>[
+      TextField(
+        key: const ValueKey('well-note-field'),
+        controller: _noteController,
+        minLines: 2,
+        maxLines: 4,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(
+          labelText: 'Well 메모',
+          hintText: '침전, 기포, 오염 의심 등',
+          alignLabelWithHint: true,
+        ),
+      ),
+      const SizedBox(height: 8),
+      SwitchListTile.adaptive(
+        key: const ValueKey('well-excluded-switch'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('분석에서 제외'),
+        subtitle: const Text('원본 측정값은 유지하고 분석 계산에서만 제외합니다.'),
+        value: _excluded,
+        onChanged: (value) => setState(() {
+          _excluded = value;
+          _exclusionError = null;
+        }),
+      ),
+      if (_excluded != widget.well.excluded) ...[
+        Container(
+            key: _exclusionField,
+            child: TextField(
+              key: const ValueKey('well-exclusion-reason-field'),
+              controller: _exclusionReason,
+              focusNode: _exclusionFocus,
+              minLines: 2,
+              maxLines: 4,
+              decoration: InputDecoration(
+                labelText: _excluded ? '분석 제외 사유' : '분석 제외 해제 사유',
+                errorText: _exclusionError,
+                errorMaxLines: 3,
+                helperText:
+                    '좌표·사유·변경 시각은 제외 이력에 저장됩니다. 제외·해제 이력은 전체 변경 이력의 20건 제한과 별도로 보관합니다.',
+                helperMaxLines: 4,
+              ),
+            )),
+      ],
+    ];
+    final save = FilledButton.icon(
+      key: const ValueKey('save-well-record-button'),
+      onPressed: _closing ? null : _save,
+      icon: const Icon(Icons.check),
+      label: const Text('Well 기록 저장'),
+    );
     return PopScope<_WellRecordDraft>(
-      canPop: _allowPop || !_dirty,
+      canPop: _allowPop || (!widget.desktop && !_dirty),
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) _close();
       },
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.fromLTRB(20, 0, 20, bottomInset + 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                Expanded(
-                    child: _SheetHeader(title: '${widget.well.label} well 기록')),
-                IconButton(
-                    key: const ValueKey('close-well-record'),
-                    tooltip: 'Well 편집 닫기',
-                    onPressed: _closing ? null : _close,
-                    icon: const Icon(Icons.close)),
-              ]),
-              const SizedBox(height: 6),
-              Text(
-                '처리 농도와 측정 결과를 함께 기록합니다. 단위가 없으면 미지정으로 보관합니다.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
+      child: widget.desktop
+          ? DesktopPlateEditorBody(header: header, actions: [
+              _cancelEdit(context),
+              save
+            ], children: [
+              ...intro,
+              DesktopPlateColumns(left: conditions, right: results),
               const SizedBox(height: 18),
-              Text(
-                '처리 조건',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      key: const ValueKey('well-concentration-value-field'),
-                      controller: _concentrationController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      decoration: InputDecoration(
-                          labelText: '농도', errorText: _concentrationError),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('well-concentration-unit-field'),
-                      controller: _concentrationUnitController,
-                      decoration: const InputDecoration(
-                          labelText: '단위', hintText: '예: µM'),
-                    ),
-                  ),
-                ],
-              ),
+              ...note,
+            ])
+          : _MobilePlateForm(children: [
+              header,
+              ...intro,
+              ...conditions,
               const SizedBox(height: 18),
-              Text(
-                '측정 결과',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      key: const ValueKey('well-result-value-field'),
-                      controller: _resultController,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                        signed: true,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: '결과값',
-                        hintText: '예: 0.82',
-                        errorText: _resultError,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('well-result-unit-field'),
-                      controller: _resultUnitController,
-                      decoration: const InputDecoration(
-                        labelText: '결과 단위',
-                        hintText: '예: OD450',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              ...results,
               const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('well-note-field'),
-                controller: _noteController,
-                minLines: 2,
-                maxLines: 4,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Well 메모',
-                  hintText: '침전, 기포, 오염 의심 등',
-                  alignLabelWithHint: true,
-                ),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile.adaptive(
-                key: const ValueKey('well-excluded-switch'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('분석에서 제외'),
-                subtitle: const Text('원본 측정값은 유지하고 분석 계산에서만 제외합니다.'),
-                value: _excluded,
-                onChanged: (value) => setState(() {
-                  _excluded = value;
-                  _exclusionError = null;
-                }),
-              ),
-              if (_excluded != widget.well.excluded) ...[
-                Container(
-                    key: _exclusionField,
-                    child: TextField(
-                      key: const ValueKey('well-exclusion-reason-field'),
-                      controller: _exclusionReason,
-                      focusNode: _exclusionFocus,
-                      minLines: 2,
-                      maxLines: 4,
-                      decoration: InputDecoration(
-                        labelText: _excluded ? '분석 제외 사유' : '분석 제외 해제 사유',
-                        errorText: _exclusionError,
-                        errorMaxLines: 3,
-                        helperText:
-                            '좌표·사유·변경 시각은 제외 이력에 저장됩니다. 제외·해제 이력은 전체 변경 이력의 20건 제한과 별도로 보관합니다.',
-                        helperMaxLines: 4,
-                      ),
-                    )),
-              ],
+              ...note,
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  key: const ValueKey('save-well-record-button'),
-                  onPressed: _closing ? null : _save,
-                  icon: const Icon(Icons.check),
-                  label: const Text('Well 기록 저장'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+              SizedBox(width: double.infinity, child: save),
+            ]),
     );
   }
 }
@@ -4098,7 +4165,9 @@ class _WellDetailCard extends StatelessWidget {
 }
 
 class _DilutionBuilderSheet extends StatefulWidget {
+  final bool desktop;
   const _DilutionBuilderSheet({
+    required this.desktop,
     required this.selectedCount,
     required this.suggestedColor,
   });
@@ -4170,240 +4239,272 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.fromLTRB(20, 0, 20, bottomInset + 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const _SheetHeader(title: '희석 계산 적용'),
-            const SizedBox(height: 6),
-            Text(
-              widget.selectedCount == 0
-                  ? '선택 영역이 없어서 plate 앞쪽 well부터 자동으로 채웁니다.'
-                  : '${widget.selectedCount}개 선택 well에 순서대로 농도를 적용합니다.',
+    const header = _SheetHeader(title: '희석 계산 적용');
+    final intro = <Widget>[
+      const SizedBox(height: 6),
+      Text(
+        widget.selectedCount == 0
+            ? '선택 영역이 없어서 plate 앞쪽 well부터 자동으로 채웁니다.'
+            : '${widget.selectedCount}개 선택 well에 순서대로 농도를 적용합니다.',
+      ),
+      const SizedBox(height: 14),
+    ];
+    final inputs = <Widget>[
+      TextField(
+        controller: _groupController,
+        decoration: const InputDecoration(labelText: '실험군/약물명'),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _labelController,
+        maxLength: 3,
+        decoration: const InputDecoration(labelText: '짧은 라벨'),
+      ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _startController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: '시작 농도'),
             ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _groupController,
-              decoration: const InputDecoration(labelText: '실험군/약물명'),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: _unitController,
+              decoration: const InputDecoration(labelText: '단위'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _labelController,
-              maxLength: 3,
-              decoration: const InputDecoration(labelText: '짧은 라벨'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _factorController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: '희석 배수'),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _startController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: '시작 농도'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _unitController,
-                    decoration: const InputDecoration(labelText: '단위'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _factorController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: '희석 배수'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _stepsController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: '단계 수'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _replicateController,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: _stepsController,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: '반복 well 수'),
+              decoration: const InputDecoration(labelText: '단계 수'),
             ),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<DilutionDirection>(
-              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-              initialValue: _direction,
-              decoration: const InputDecoration(labelText: '적용 방향'),
-              items: DilutionDirection.values
-                  .map(
-                    (direction) => DropdownMenuItem(
-                      value: direction,
-                      child: Text(direction.label),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) => setState(
-                () => _direction = value ?? DilutionDirection.topToBottom,
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _replicateController,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(labelText: '반복 well 수'),
+      ),
+      const SizedBox(height: 12),
+      DropdownButtonFormField<DilutionDirection>(
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        initialValue: _direction,
+        decoration: const InputDecoration(labelText: '적용 방향'),
+        items: DilutionDirection.values
+            .map(
+              (direction) => DropdownMenuItem(
+                value: direction,
+                child: Text(direction.label),
               ),
-            ),
-            const SizedBox(height: 12),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('0 농도 control 포함'),
-              value: _includeZeroControl,
-              onChanged: (value) => setState(() => _includeZeroControl = value),
-            ),
-            if (_includeZeroControl) ...[
-              DropdownButtonFormField<WellRole>(
-                key: const ValueKey('zero-control-role-field'),
-                initialValue: _zeroControlRole,
-                decoration: const InputDecoration(
-                  labelText: '0 농도 대조군 역할',
-                  helperText: '실험 조건에 맞는 역할을 선택하세요.',
-                ),
-                items: PlateDilutionService.zeroControlRoles
-                    .map((role) => DropdownMenuItem(
-                          value: role,
-                          child: Text(role.label),
-                        ))
-                    .toList(),
-                onChanged: (value) => setState(() => _zeroControlRole = value),
-              ),
-              const SizedBox(height: 8),
-            ],
-            const SizedBox(height: 8),
-            Text(
-              '피펫팅 계획',
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              _useSerialTransfer
-                  ? '높은 농도에서 다음 농도로 순서대로 옮기며, 각 단계의 분주 후 잔여량을 확보합니다.'
-                  : '각 농도를 stock에서 직접 희석하는 master mix 기준입니다.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('직접 희석')),
-                  ButtonSegment(value: true, label: Text('연속 희석')),
-                ],
-                selected: {_useSerialTransfer},
-                onSelectionChanged: (values) {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  setState(() => _useSerialTransfer = values.single);
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const ValueKey('pipetting-stock-field'),
-                    controller: _stockController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: 'Stock 농도'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    key: const ValueKey('pipetting-volume-field'),
-                    controller: _volumeController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: 'Well당 최종 부피',
-                      suffixText: 'µL',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const ValueKey('pipetting-overage-field'),
-                    controller: _overageController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: const InputDecoration(labelText: '여유분 (%)'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (_useSerialTransfer)
-              _SerialTransferPlanPreview(plan: _serialTransferPlan)
-            else
-              _PipettingPlanPreview(
-                plan: _pipettingPlan,
-                requiredWellCount: _requiredWellCount,
-                selectedCount: widget.selectedCount,
-              ),
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 12),
-              InlineErrorPanel(message: _errorMessage!),
-            ],
-            const SizedBox(height: 12),
-            const Text('실험군 요약 색상'),
-            const Text('세포·배지 탭의 색상은 입력한 조건별로 자동 지정됩니다.'),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final color in _PlateEditorScreenState._groupColors)
-                  ChoiceChip(
-                    label: const Text(''),
-                    selected: color == _color,
-                    onSelected: (_) => setState(() => _color = color),
-                    avatar: CircleAvatar(backgroundColor: color),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                key: const ValueKey('confirm-dilution-apply'),
-                onPressed: _save,
-                icon: const Icon(Icons.check),
-                label: const Text('희석 적용'),
-              ),
-            ),
-          ],
+            )
+            .toList(),
+        onChanged: (value) => setState(
+          () => _direction = value ?? DilutionDirection.topToBottom,
         ),
       ),
+      const SizedBox(height: 12),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('0 농도 control 포함'),
+        value: _includeZeroControl,
+        onChanged: (value) => setState(() => _includeZeroControl = value),
+      ),
+      if (_includeZeroControl) ...[
+        DropdownButtonFormField<WellRole>(
+          key: const ValueKey('zero-control-role-field'),
+          initialValue: _zeroControlRole,
+          decoration: const InputDecoration(
+            labelText: '0 농도 대조군 역할',
+            helperText: '실험 조건에 맞는 역할을 선택하세요.',
+          ),
+          items: PlateDilutionService.zeroControlRoles
+              .map((role) => DropdownMenuItem(
+                    value: role,
+                    child: Text(role.label),
+                  ))
+              .toList(),
+          onChanged: (value) => setState(() => _zeroControlRole = value),
+        ),
+        const SizedBox(height: 8),
+      ],
+      const SizedBox(height: 8),
+    ];
+    final plan = <Widget>[
+      Text(
+        '피펫팅 계획',
+        style: Theme.of(
+          context,
+        ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        _useSerialTransfer
+            ? '높은 농도에서 다음 농도로 순서대로 옮기며, 각 단계의 분주 후 잔여량을 확보합니다.'
+            : '각 농도를 stock에서 직접 희석하는 master mix 기준입니다.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      const SizedBox(height: 10),
+      SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('직접 희석')),
+            ButtonSegment(value: true, label: Text('연속 희석')),
+          ],
+          selected: {_useSerialTransfer},
+          onSelectionChanged: (values) {
+            FocusManager.instance.primaryFocus?.unfocus();
+            setState(() => _useSerialTransfer = values.single);
+          },
+        ),
+      ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: const ValueKey('pipetting-stock-field'),
+              controller: _stockController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: 'Stock 농도'),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              key: const ValueKey('pipetting-volume-field'),
+              controller: _volumeController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Well당 최종 부피',
+                suffixText: 'µL',
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: const ValueKey('pipetting-overage-field'),
+              controller: _overageController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(labelText: '여유분 (%)'),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      if (_useSerialTransfer)
+        _SerialTransferPlanPreview(plan: _serialTransferPlan)
+      else
+        _PipettingPlanPreview(
+          plan: _pipettingPlan,
+          requiredWellCount: _requiredWellCount,
+          selectedCount: widget.selectedCount,
+        ),
+    ];
+    final feedback = <Widget>[
+      if (_errorMessage != null) ...[
+        const SizedBox(height: 12),
+        InlineErrorPanel(message: _errorMessage!),
+      ],
+    ];
+    final colors = <Widget>[
+      const SizedBox(height: 12),
+      const Text('실험군 요약 색상'),
+      const Text('세포·배지 탭의 색상은 입력한 조건별로 자동 지정됩니다.'),
+      Wrap(
+        spacing: 8,
+        children: [
+          for (final color in _PlateEditorScreenState._groupColors)
+            ChoiceChip(
+              label: const Text(''),
+              selected: color == _color,
+              onSelected: (_) => setState(() => _color = color),
+              avatar: CircleAvatar(backgroundColor: color),
+            ),
+        ],
+      ),
+    ];
+    final save = FilledButton.icon(
+      key: const ValueKey('confirm-dilution-apply'),
+      onPressed: _save,
+      icon: const Icon(Icons.check),
+      label: const Text('희석 적용'),
     );
+    if (widget.desktop) {
+      return WorkspaceDraftGuard.track(
+        snapshot: () => (
+          _groupController.text,
+          _labelController.text,
+          _startController.text,
+          _factorController.text,
+          _stepsController.text,
+          _replicateController.text,
+          _unitController.text,
+          _stockController.text,
+          _volumeController.text,
+          _overageController.text,
+          _color,
+          _includeZeroControl,
+          _zeroControlRole,
+          _useSerialTransfer,
+          _direction
+        ),
+        child: DesktopPlateEditorBody(
+          header: header,
+          actions: [_cancelEdit(context), save],
+          children: [
+            ...intro,
+            ...feedback,
+            DesktopPlateColumns(left: [...inputs, ...colors], right: plan),
+          ],
+        ),
+      );
+    }
+    return _MobilePlateForm(children: [
+      header,
+      ...intro,
+      ...inputs,
+      ...plan,
+      ...feedback,
+      ...colors,
+      const SizedBox(height: 18),
+      SizedBox(width: double.infinity, child: save),
+    ]);
   }
 
   int? get _requiredWellCount {
@@ -4806,7 +4907,9 @@ class _DilutionDraft {
 }
 
 class _GroupEditorSheet extends StatefulWidget {
+  final bool desktop;
   const _GroupEditorSheet({
+    required this.desktop,
     required this.groups,
     required this.wells,
     required this.selectedCount,
@@ -4841,111 +4944,135 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.fromLTRB(20, 0, 20, bottomInset + 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _SheetHeader(title: '${widget.selectedCount}개 well 그룹 지정'),
-            if (widget.groups.isNotEmpty) ...[
-              const Text('기존 그룹에 추가'),
-              Wrap(spacing: 8, children: [
-                for (final group in widget.groups)
-                  ChoiceChip(
-                      selected: _existing?.id == group.id,
-                      label: Text(
-                          '${group.name} · ${group.role.label} · ${widget.wells.where((w) => w.groupId == group.id).firstOrNull?.label ?? '빈 그룹'}'),
-                      onSelected: (_) => setState(() => _existing = group)),
-              ]),
-              const Divider(),
-              ChoiceChip(
-                  label: const Text('새 그룹 만들기'),
-                  selected: _existing == null,
-                  onSelected: (_) => setState(() => _existing = null)),
-            ],
-            const SizedBox(height: 14),
-            if (_existing == null) ...[
-              TextField(
-                controller: _nameController,
-                onChanged: (value) {
-                  if (_nameError != null && value.trim().isNotEmpty) {
-                    setState(() => _nameError = null);
-                  }
-                },
-                decoration: InputDecoration(
-                  labelText: '그룹명',
-                  errorText: _nameError,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _labelController,
-                maxLength: 3,
-                decoration: const InputDecoration(labelText: '짧은 라벨'),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<WellRole>(
-                onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-                initialValue: _role,
-                decoration: const InputDecoration(labelText: '역할'),
-                items: const [
-                  DropdownMenuItem(
-                    value: WellRole.treatment,
-                    child: Text('Treatment'),
-                  ),
-                  DropdownMenuItem(value: WellRole.blank, child: Text('Blank')),
-                  DropdownMenuItem(
-                    value: WellRole.vehicleControl,
-                    child: Text('Vehicle control'),
-                  ),
-                  DropdownMenuItem(
-                      value: WellRole.sample, child: Text('Sample')),
-                ],
-                onChanged: (value) =>
-                    setState(() => _role = value ?? WellRole.treatment),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _unitController,
-                decoration: const InputDecoration(labelText: '농도 단위'),
-              ),
-              const SizedBox(height: 12),
-              const Text('실험군 요약 색상'),
-              const Text('세포·배지 탭의 색상은 입력한 조건별로 자동 지정됩니다.'),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final color in _PlateEditorScreenState._groupColors)
-                    ChoiceChip(
-                      label: const Text(''),
-                      selected: color == _color,
-                      onSelected: (_) => setState(() => _color = color),
-                      avatar: CircleAvatar(backgroundColor: color),
-                    ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 18),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                key: const ValueKey('confirm-selected-group'),
-                onPressed: _save,
-                icon: const Icon(Icons.check),
-                label: Text(_existing == null
-                    ? '선택한 ${widget.selectedCount}개 well로 새 그룹 만들기'
-                    : '선택한 ${widget.selectedCount}개 well을 ${_existing!.name}에 추가'),
-              ),
-            ),
-          ],
+    final header = _SheetHeader(
+        title: widget.desktop
+            ? '실험군 지정 · ${widget.selectedCount}개 well'
+            : '${widget.selectedCount}개 well 그룹 지정',
+        closeKey: const ValueKey('close-group-editor'));
+    final choices = <Widget>[
+      if (widget.groups.isNotEmpty) ...[
+        const Text('기존 그룹에 추가'),
+        Wrap(spacing: 8, children: [
+          for (final group in widget.groups)
+            ChoiceChip(
+                selected: _existing?.id == group.id,
+                label: Text(
+                    '${group.name} · ${group.role.label} · ${widget.wells.where((w) => w.groupId == group.id).firstOrNull?.label ?? '빈 그룹'}'),
+                onSelected: (_) => setState(() => _existing = group)),
+        ]),
+        const Divider(),
+        ChoiceChip(
+            label: const Text('새 그룹 만들기'),
+            selected: _existing == null,
+            onSelected: (_) => setState(() => _existing = null)),
+      ],
+      const SizedBox(height: 14),
+    ];
+    final identity = <Widget>[
+      TextField(
+        key: const ValueKey('group-name-field'),
+        controller: _nameController,
+        onChanged: (value) {
+          if (_nameError != null && value.trim().isNotEmpty) {
+            setState(() => _nameError = null);
+          }
+        },
+        decoration: InputDecoration(
+          labelText: '그룹명',
+          errorText: _nameError,
         ),
       ),
-    );
+      const SizedBox(height: 12),
+      TextField(
+        controller: _labelController,
+        maxLength: 3,
+        decoration: const InputDecoration(labelText: '짧은 라벨'),
+      ),
+      const SizedBox(height: 12),
+    ];
+    final role = <Widget>[
+      DropdownButtonFormField<WellRole>(
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        initialValue: _role,
+        decoration: const InputDecoration(labelText: '역할'),
+        items: const [
+          DropdownMenuItem(
+            value: WellRole.treatment,
+            child: Text('Treatment'),
+          ),
+          DropdownMenuItem(value: WellRole.blank, child: Text('Blank')),
+          DropdownMenuItem(
+            value: WellRole.vehicleControl,
+            child: Text('Vehicle control'),
+          ),
+          DropdownMenuItem(value: WellRole.sample, child: Text('Sample')),
+        ],
+        onChanged: (value) =>
+            setState(() => _role = value ?? WellRole.treatment),
+      ),
+      const SizedBox(height: 12),
+      TextField(
+        controller: _unitController,
+        decoration: const InputDecoration(labelText: '농도 단위'),
+      ),
+      const SizedBox(height: 12),
+    ];
+    final colors = <Widget>[
+      const Text('실험군 요약 색상'),
+      const Text('세포·배지 탭의 색상은 입력한 조건별로 자동 지정됩니다.'),
+      Wrap(
+        spacing: 8,
+        children: [
+          for (final color in _PlateEditorScreenState._groupColors)
+            ChoiceChip(
+              label: const Text(''),
+              selected: color == _color,
+              onSelected: (_) => setState(() => _color = color),
+              avatar: CircleAvatar(backgroundColor: color),
+            ),
+        ],
+      ),
+    ];
+    final save = FilledButton.icon(
+        key: const ValueKey('confirm-selected-group'),
+        onPressed: _save,
+        icon: const Icon(Icons.check),
+        label: Text(widget.desktop
+            ? (_existing == null ? '새 실험군 만들기' : '실험군에 추가')
+            : (_existing == null
+                ? '선택한 ${widget.selectedCount}개 well로 새 그룹 만들기'
+                : '선택한 ${widget.selectedCount}개 well을 ${_existing!.name}에 추가')));
+    if (widget.desktop) {
+      return WorkspaceDraftGuard.track(
+        snapshot: () => (
+          _nameController.text,
+          _labelController.text,
+          _unitController.text,
+          _color,
+          _role,
+          _existing?.id
+        ),
+        child: DesktopPlateEditorBody(
+          header: header,
+          actions: [_cancelEdit(context), save],
+          children: [
+            ...choices,
+            if (_existing == null) ...[
+              DesktopPlateColumns(left: identity, right: role),
+              const SizedBox(height: 16),
+              ...colors,
+            ],
+          ],
+        ),
+      );
+    }
+    return _MobilePlateForm(children: [
+      header,
+      ...choices,
+      if (_existing == null) ...[...identity, ...role, ...colors],
+      const SizedBox(height: 18),
+      SizedBox(width: double.infinity, child: save),
+    ]);
   }
 
   void _save() {
@@ -4982,8 +5109,61 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
   }
 }
 
+Future<String?> _editTemplateName(BuildContext context,
+    {required bool desktop,
+    required String initialName,
+    bool renaming = false}) {
+  final title = renaming ? '템플릿 이름 변경' : 'Plate 템플릿 저장';
+  var name = initialName;
+  return showWorkspaceForm<String>(
+    context,
+    desktop: desktop,
+    title: title,
+    builder: (context) => WorkspaceForm(
+      desktop: desktop,
+      title: title,
+      isDirty: () => name != initialName,
+      content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextFormField(
+                key: ValueKey(renaming
+                    ? 'rename-plate-template-name-field'
+                    : 'plate-template-name-field'),
+                initialValue: initialName,
+                autofocus: true,
+                onChanged: (value) => name = value,
+                onFieldSubmitted: (value) {
+                  if (value.trim().isNotEmpty) {
+                    Navigator.pop(context, value.trim());
+                  }
+                },
+                decoration: InputDecoration(
+                    labelText: '템플릿 이름',
+                    hintText: renaming ? null : '예: CCK-8 2배 희석 3반복')),
+            if (desktop) ...[
+              const SizedBox(height: 12),
+              const Text('템플릿은 이 브라우저에만 저장되며 다른 기기와 동기화되지 않습니다.'),
+            ],
+          ]),
+      actions: [
+        _cancelEdit(context),
+        FilledButton(
+            key: ValueKey(renaming
+                ? 'confirm-rename-plate-template'
+                : 'confirm-save-plate-template'),
+            onPressed: () => Navigator.pop(context, name.trim()),
+            child: Text(renaming ? '변경' : '저장')),
+      ],
+    ),
+  );
+}
+
 class _PlateTemplateManagementDialog extends StatefulWidget {
+  final bool desktop;
   const _PlateTemplateManagementDialog({
+    required this.desktop,
     required this.initialTemplates,
     required this.repository,
     required this.onMessage,
@@ -5002,50 +5182,63 @@ class _PlateTemplateManagementDialogState
     extends State<_PlateTemplateManagementDialog> {
   late List<PlateTemplate> _templates = [...widget.initialTemplates];
   bool _isBusy = false;
+  String? _message;
 
   @override
   Widget build(BuildContext context) {
+    final list = SizedBox(
+      width: double.maxFinite,
+      child: _templates.isEmpty
+          ? const Text('저장된 Plate 템플릿이 없습니다.')
+          : ListView.separated(
+              shrinkWrap: true,
+              itemCount: _templates.length,
+              separatorBuilder: (context, index) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final template = _templates[index];
+                return ListTile(
+                  key: ValueKey('manage-plate-template-${template.id}'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.view_module_outlined),
+                  title: Text(template.name),
+                  subtitle: Text(
+                    '${template.rowCount} × ${template.columnCount} · ${_formatTemplateDate(template.updatedAt)}',
+                  ),
+                  trailing: Wrap(
+                    spacing: 4,
+                    children: [
+                      _action(
+                          'rename-plate-template-${template.id}',
+                          '템플릿 이름 변경',
+                          '이름 변경',
+                          Icons.edit_outlined,
+                          () => _rename(template)),
+                      _action('delete-plate-template-${template.id}', '템플릿 삭제',
+                          '삭제', Icons.delete_outline, () => _delete(template)),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+    if (widget.desktop) {
+      return PopScope<void>(
+          canPop: !_isBusy,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_message case final message?)
+                    Semantics(liveRegion: true, child: Text(message)),
+                  Flexible(child: list),
+                ]),
+          ));
+    }
     return AlertDialog(
       title: const Text('Plate 템플릿 관리'),
-      content: SizedBox(
-        width: double.maxFinite,
-        child: _templates.isEmpty
-            ? const Text('저장된 Plate 템플릿이 없습니다.')
-            : ListView.separated(
-                shrinkWrap: true,
-                itemCount: _templates.length,
-                separatorBuilder: (context, index) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final template = _templates[index];
-                  return ListTile(
-                    key: ValueKey('manage-plate-template-${template.id}'),
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.view_module_outlined),
-                    title: Text(template.name),
-                    subtitle: Text(
-                      '${template.rowCount} × ${template.columnCount} · ${_formatTemplateDate(template.updatedAt)}',
-                    ),
-                    trailing: Wrap(
-                      spacing: 4,
-                      children: [
-                        IconButton(
-                          key: ValueKey('rename-plate-template-${template.id}'),
-                          tooltip: '템플릿 이름 변경',
-                          onPressed: _isBusy ? null : () => _rename(template),
-                          icon: const Icon(Icons.edit_outlined),
-                        ),
-                        IconButton(
-                          key: ValueKey('delete-plate-template-${template.id}'),
-                          tooltip: '템플릿 삭제',
-                          onPressed: _isBusy ? null : () => _delete(template),
-                          icon: const Icon(Icons.delete_outline),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-      ),
+      content: list,
       actions: [
         TextButton(
           onPressed: _isBusy ? null : () => Navigator.of(context).pop(),
@@ -5055,33 +5248,37 @@ class _PlateTemplateManagementDialogState
     );
   }
 
+  Widget _action(String key, String tooltip, String label, IconData icon,
+      VoidCallback action) {
+    if (widget.desktop) {
+      return TextButton.icon(
+          key: ValueKey(key),
+          onPressed: _isBusy ? null : action,
+          icon: Icon(icon, size: 16),
+          label: Text(label));
+    }
+    return IconButton(
+        key: ValueKey(key),
+        tooltip: tooltip,
+        onPressed: _isBusy ? null : action,
+        icon: Icon(icon));
+  }
+
+  void _notify(String message) {
+    if (widget.desktop) {
+      if (mounted) setState(() => _message = message);
+    } else {
+      widget.onMessage(message);
+    }
+  }
+
   Future<void> _rename(PlateTemplate template) async {
-    var name = template.name;
-    final nextName = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('템플릿 이름 변경'),
-        content: TextFormField(
-          key: const ValueKey('rename-plate-template-name-field'),
-          initialValue: template.name,
-          autofocus: true,
-          onChanged: (value) => name = value,
-          decoration: const InputDecoration(labelText: '템플릿 이름'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm-rename-plate-template'),
-            onPressed: () => Navigator.of(context).pop(name.trim()),
-            child: const Text('변경'),
-          ),
-        ],
-      ),
-    );
-    if (nextName == null || nextName.isEmpty || nextName == template.name) {
+    final nextName = await _editTemplateName(context,
+        desktop: widget.desktop, initialName: template.name, renaming: true);
+    if (!mounted ||
+        nextName == null ||
+        nextName.isEmpty ||
+        nextName == template.name) {
       return;
     }
 
@@ -5125,6 +5322,7 @@ class _PlateTemplateManagementDialogState
       successMessage: '“${template.name}” 템플릿을 삭제했습니다.',
       mutation: () async {
         await widget.repository.deleteTemplate(template.id);
+        if (!mounted) return;
         setState(() {
           _templates = _templates
               .where((candidate) => candidate.id != template.id)
@@ -5142,19 +5340,20 @@ class _PlateTemplateManagementDialogState
     try {
       await mutation();
     } on Object catch (error) {
-      widget.onMessage('템플릿을 변경하지 못했습니다: $error');
+      _notify('템플릿을 변경하지 못했습니다: $error');
       if (mounted) {
         setState(() => _isBusy = false);
       }
       return;
     }
-    widget.onMessage(successMessage);
+    _notify(successMessage);
     if (mounted) {
       setState(() => _isBusy = false);
     }
   }
 
   void _replaceLocal(PlateTemplate updated) {
+    if (!mounted) return;
     setState(() {
       _templates = _templates
           .map((template) => template.id == updated.id ? updated : template)

@@ -2,17 +2,20 @@ import 'package:flutter/material.dart';
 
 import '../../domain/experiment.dart';
 import '../../domain/protocol_editing.dart';
+import 'experiment_history_desktop.dart';
 
 /// Historical metadata only; never opens current Plate/files as old originals.
 class ExperimentRevisionScreen extends StatelessWidget {
-  const ExperimentRevisionScreen({super.key, required this.revision});
+  const ExperimentRevisionScreen(
+      {super.key, required this.revision, this.desktop = false});
   final ExperimentRevision revision;
+  final bool desktop;
 
   @override
   Widget build(BuildContext context) {
     final before = revision.before;
     String date(DateTime? value) => value?.toLocal().toString() ?? '미기록';
-    final lines = <String>[
+    final summary = <String>[
       revision.summary,
       '기록 시각: ${date(revision.changedAt)}',
       if (revision.reason.isNotEmpty) '사유·검토 메모: ${revision.reason}',
@@ -20,6 +23,8 @@ class ExperimentRevisionScreen extends StatelessWidget {
         ...ProtocolEditing.describe(before.tasks, revision.protocolAfterTasks!),
         '이하 수행 기록은 변경 당시 보존한 원본입니다. 현재 노트와 다를 수 있습니다.',
       ],
+    ];
+    final details = <String>[
       if (before != null) ...[
         '',
         '변경 전 노트',
@@ -75,12 +80,32 @@ class ExperimentRevisionScreen extends StatelessWidget {
         '이 기록에는 변경 전 노트가 저장되어 있지 않습니다.',
       ],
     ];
+    if (desktop) {
+      final heading = Theme.of(context).textTheme.titleMedium;
+      return ExperimentHistoryDesktop(
+        summary: [
+          Text(summary.first, style: heading),
+          for (final line in summary.skip(1)) Text(line),
+        ],
+        details: [
+          for (final line in details)
+            if (line.isEmpty)
+              const Divider(height: 1)
+            else
+              Text(line,
+                  style: const {'변경 전 노트', '메모', '실행 단계', '시약·장비', '첨부 목록'}
+                          .contains(line)
+                      ? heading
+                      : null),
+        ],
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('노트 변경 상세')),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          child: SelectableText(lines.join('\n\n')),
+          child: SelectableText([...summary, ...details].join('\n\n')),
         ),
       ),
     );

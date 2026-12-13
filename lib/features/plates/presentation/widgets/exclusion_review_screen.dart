@@ -7,7 +7,11 @@ import '../../domain/plate_exclusion_event.dart';
 
 class ExclusionReviewScreen extends StatefulWidget {
   const ExclusionReviewScreen(
-      {required this.plate, this.initialWellLabel, super.key});
+      {required this.plate,
+      this.initialWellLabel,
+      this.desktop = false,
+      super.key});
+  final bool desktop;
   final Plate plate;
   final String? initialWellLabel;
   @override
@@ -30,7 +34,18 @@ class _ExclusionReviewScreenState extends State<ExclusionReviewScreen> {
     final comparison = ExclusionComparison(widget.plate,
         wellLabel: _well.isEmpty ? null : _well);
     return Scaffold(
-      appBar: AppBar(title: const Text('제외 이력·분석 비교')),
+      appBar: AppBar(
+          title: const Text('제외 이력·분석 비교'),
+          automaticallyImplyLeading: !widget.desktop,
+          actions: widget.desktop
+              ? [
+                  IconButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      tooltip: '닫기',
+                      icon: const Icon(Icons.close)),
+                  const SizedBox(width: 12),
+                ]
+              : null),
       body: SafeArea(
           child: Column(children: [
         Padding(

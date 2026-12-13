@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,8 @@ import 'package:flutter/services.dart';
 
 import '../../../../shared/models/well_position.dart';
 import '../../../../shared/presentation/readable_foreground.dart';
+import '../../../../shared/presentation/workspace_dialog.dart';
+import '../../../../shared/presentation/workspace_form.dart';
 import '../../domain/assay_condition.dart';
 import '../../domain/cell_condition.dart';
 import '../condition_colors.dart';
@@ -64,7 +67,7 @@ class PlateGrid extends StatefulWidget {
 }
 
 class _PlateGridState extends State<PlateGrid> {
-  static const _spacing = 6.0;
+  static const _defaultSpacing = 6.0;
   late PlateView _view;
   PlateView get _currentView => widget.view ?? _view;
   bool get _showResults => _currentView == PlateView.results;
@@ -93,7 +96,9 @@ class _PlateGridState extends State<PlateGrid> {
   WellPosition? _dragEnd;
   Offset? _pointer;
   int? _mousePointer;
-  Size _cellSize = const Size.square(48);
+  Size? _desktopArea;
+  double _cellSize = 48;
+  double _spacing = _defaultSpacing;
   final _gridFocus = FocusNode(debugLabel: 'Plate wells');
   WellPosition? _anchor;
   WellPosition? _cursor;
@@ -128,15 +133,18 @@ class _PlateGridState extends State<PlateGrid> {
       _anchor = _cursor = widget.selectedPositions.firstOrNull;
     }
     if (widget.desktop &&
-        _dragStart == null &&
-        widget.requestedCellSize != null &&
         (widget.requestedCellSize != oldWidget.requestedCellSize ||
             _cursor != null &&
                 !oldWidget.selectedPositions.contains(_cursor))) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _cursor != null) _reveal(_cursor!);
-      });
+      _revealAfterLayout();
     }
+  }
+
+  void _revealAfterLayout() {
+    if (_dragStart != null || widget.requestedCellSize == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _active != null) _reveal(_active!);
+    });
   }
 
   WellPosition? get _active => _cursor ?? widget.selectedPositions.firstOrNull;
@@ -202,13 +210,13 @@ class _PlateGridState extends State<PlateGrid> {
 
   // Move the viewport only if the new selection would otherwise be clipped.
   void _reveal(WellPosition position) {
-    void scroll(ScrollController controller, int index, double size) {
+    void scroll(ScrollController controller, int index) {
       if (!controller.hasClients || !controller.position.hasContentDimensions) {
         return;
       }
       final axis = controller.position;
-      final start = index * (size + _spacing);
-      final end = start + size;
+      final start = index * (_cellSize + _spacing);
+      final end = start + _cellSize;
       final offset = start < axis.pixels
           ? start
           : end > axis.pixels + axis.viewportDimension
@@ -218,8 +226,8 @@ class _PlateGridState extends State<PlateGrid> {
       if (target != axis.pixels) controller.jumpTo(target);
     }
 
-    scroll(_horizontalScroll, position.columnIndex, _cellSize.width);
-    scroll(_verticalScroll, position.rowIndex, _cellSize.height);
+    scroll(_horizontalScroll, position.columnIndex);
+    scroll(_verticalScroll, position.rowIndex);
   }
 
   void _beginDrag(WellPosition start, Offset pointer, {int? mousePointer}) {
@@ -250,14 +258,19 @@ class _PlateGridState extends State<PlateGrid> {
   void _moveDrag(Offset pointer) {
     final start = _dragStart;
     final box = _gridKey.currentContext?.findRenderObject();
-    if (start == null || box is! RenderBox || !box.hasSize) return;
+    if (start == null ||
+        box is! RenderBox ||
+        !box.hasSize ||
+        box.size.isEmpty) {
+      return;
+    }
     _pointer = pointer;
     _watchEdges();
     final local = box.globalToLocal(pointer);
     final end = WellPosition(
-      rowIndex: (local.dy ~/ (_cellSize.height + _spacing))
+      rowIndex: (local.dy ~/ (_cellSize + _spacing))
           .clamp(0, widget.plate.rowCount - 1),
-      columnIndex: (local.dx ~/ (_cellSize.width + _spacing))
+      columnIndex: (local.dx ~/ (_cellSize + _spacing))
           .clamp(0, widget.plate.columnCount - 1),
     );
     if (end == _dragEnd) return;
@@ -567,16 +580,14 @@ class _PlateGridState extends State<PlateGrid> {
               TextButton.icon(
                 icon: const Icon(Icons.palette_outlined, size: 16),
                 label: const Text('조건 범례'),
-                onPressed: () => showDialog<void>(
+                onPressed: () => showWorkspaceDialog<void>(
                   context: context,
-                  builder: (context) => AlertDialog(
-                    scrollable: true,
-                    content: SizedBox(width: 400, child: _conditionLegend()),
-                    actions: [
-                      TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('닫기'))
-                    ],
+                  title: '조건 범례',
+                  maxWidth: 640,
+                  expand: false,
+                  builder: (_) => SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+                    child: _conditionLegend(),
                   ),
                 ),
               ),
@@ -592,22 +603,24 @@ class _PlateGridState extends State<PlateGrid> {
     final columns = plate.columnCount + 1;
     final fit = widget.requestedCellSize == null;
     final double header;
-    final double viewportHeight;
     if (widget.desktop) {
-      // A wide browser window is not necessarily tall. Keep the headers fixed
-      // and fit the two axes independently, including the gaps before each cell.
-      header = 26;
-      final zoom =
+      // Resizing can switch the scrollable axis when zoomed.
+      if (_desktopArea != constraints.biggest) {
+        _desktopArea = constraints.biggest;
+        _revealAfterLayout();
+      }
+      // A single pitch keeps wells square. Reserve one gap before each well
+      // and tighten the gaps on short screens before shrinking the content.
+      header = math.min(26.0, constraints.biggest.shortestSide * .15);
+      final pitch = math.min(
+        (constraints.maxWidth - header) / plate.columnCount,
+        (constraints.maxHeight - header) / plate.rowCount,
+      );
+      _spacing = math.min(_defaultSpacing, pitch / 10);
+      _cellSize = (pitch - _spacing) *
           PlateEditorController.desktopZoomFactor(widget.requestedCellSize);
-      final width =
-          (constraints.maxWidth - header) / plate.columnCount - _spacing;
-      final height =
-          (constraints.maxHeight - header) / plate.rowCount - _spacing;
-      _cellSize = Size(width.clamp(1, double.infinity) * zoom,
-          height.clamp(1, double.infinity) * zoom);
-      viewportHeight = (constraints.maxHeight - header - _spacing)
-          .clamp(0.0, double.infinity);
     } else {
+      _spacing = _defaultSpacing;
       final fitSize =
           (constraints.maxWidth - _spacing * (columns - 1)) / columns;
       final scale =
@@ -615,20 +628,25 @@ class _PlateGridState extends State<PlateGrid> {
       header = fit
           ? fitSize.clamp(8.0, double.infinity)
           : widget.requestedCellSize! * scale;
-      _cellSize = Size.square(header);
+      _cellSize = header;
+    }
+    final width =
+        _cellSize * plate.columnCount + _spacing * (plate.columnCount - 1);
+    final height = _cellSize * plate.rowCount + _spacing * (plate.rowCount - 1);
+    final double viewportHeight;
+    if (widget.desktop) {
+      viewportHeight =
+          math.min(height, constraints.maxHeight - header - _spacing);
+    } else {
       final mediaHeight = MediaQuery.sizeOf(context).height;
       final screenHeight = mediaHeight > 0
           ? mediaHeight
           : View.of(context).physicalSize.height /
               View.of(context).devicePixelRatio;
-      final height = header * plate.rowCount + _spacing * (plate.rowCount - 1);
       viewportHeight = fit ? height : height.clamp(0.0, screenHeight * .45);
     }
-    final width = _cellSize.width * plate.columnCount +
-        _spacing * (plate.columnCount - 1);
-    final height =
-        _cellSize.height * plate.rowCount + _spacing * (plate.rowCount - 1);
-    return Column(key: _tableKey, children: [
+    final table =
+        Column(key: _tableKey, mainAxisSize: MainAxisSize.min, children: [
       Row(children: [
         SizedBox(width: header + _spacing, height: header),
         Expanded(
@@ -640,7 +658,7 @@ class _PlateGridState extends State<PlateGrid> {
                 count: plate.columnCount,
                 item: (column) => _cell(column + 1, columns, header))),
       ]),
-      const SizedBox(height: _spacing),
+      SizedBox(height: _spacing),
       SizedBox(
           height: viewportHeight,
           child: Row(children: [
@@ -651,7 +669,7 @@ class _PlateGridState extends State<PlateGrid> {
                 extent: height,
                 count: plate.rowCount,
                 item: (row) => _cell((row + 1) * columns, columns, header)),
-            const SizedBox(width: _spacing),
+            SizedBox(width: _spacing),
             Expanded(
                 child: _scrollableWells(
                     width: width,
@@ -660,6 +678,13 @@ class _PlateGridState extends State<PlateGrid> {
                     fit: fit)),
           ])),
     ]);
+    if (!widget.desktop) return table;
+    // Center the header strips and wells together. At higher zoom levels each
+    // axis scrolls only when it has outgrown the available viewport.
+    return Center(
+      key: const ValueKey('plate-grid-area'),
+      child: SizedBox(width: header + _spacing + width, child: table),
+    );
   }
 
   Widget _headerStrip({
@@ -683,8 +708,8 @@ class _PlateGridState extends State<PlateGrid> {
                       width: horizontal ? _spacing : 0,
                       height: horizontal ? 0 : _spacing),
                 SizedBox(
-                    width: horizontal ? _cellSize.width : header,
-                    height: horizontal ? header : _cellSize.height,
+                    width: horizontal ? _cellSize : header,
+                    height: horizontal ? header : _cellSize,
                     child: item(i)),
               ]
             ]),
@@ -720,13 +745,13 @@ class _PlateGridState extends State<PlateGrid> {
             itemCount: widget.plate.rowCount * columns,
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: columns,
-                mainAxisExtent: _cellSize.height,
+                mainAxisExtent: _cellSize,
                 mainAxisSpacing: _spacing,
                 crossAxisSpacing: _spacing),
             itemBuilder: (context, index) => _cell(
                 (index ~/ columns + 1) * (columns + 1) + index % columns + 1,
                 columns + 1,
-                _cellSize.width)));
+                _cellSize)));
     final vertical = SizedBox(
         width: width,
         height: viewportHeight,
@@ -763,10 +788,13 @@ class _PlateGridState extends State<PlateGrid> {
 
   Future<void> _goToCoordinate() async {
     _stopDrag();
-    final position = await showDialog<WellPosition>(
-        context: context,
+    final position = await showWorkspaceForm<WellPosition>(context,
+        desktop: widget.desktop,
+        title: '좌표로 이동',
         builder: (_) => _CoordinateDialog(
-            rows: widget.plate.rowCount, columns: widget.plate.columnCount));
+            desktop: widget.desktop,
+            rows: widget.plate.rowCount,
+            columns: widget.plate.columnCount));
     if (position == null || !mounted) return;
     FocusManager.instance.primaryFocus?.unfocus();
     _select(position);
@@ -991,7 +1019,9 @@ class _PlateGridState extends State<PlateGrid> {
 }
 
 class _CoordinateDialog extends StatefulWidget {
-  const _CoordinateDialog({required this.rows, required this.columns});
+  const _CoordinateDialog(
+      {required this.rows, required this.columns, required this.desktop});
+  final bool desktop;
   final int rows, columns;
 
   @override
@@ -1027,8 +1057,9 @@ class _CoordinateDialogState extends State<_CoordinateDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('좌표로 이동'),
+  Widget build(BuildContext context) => WorkspaceForm(
+        desktop: widget.desktop,
+        title: '좌표로 이동',
         content: SingleChildScrollView(
             child: TextField(
           key: const ValueKey('plate-coordinate-input'),

@@ -8,6 +8,7 @@ import 'package:easycheck/features/plates/domain/plate.dart';
 import 'package:easycheck/features/plates/presentation/plate_editor_screen.dart';
 import 'package:easycheck/shared/models/well_position.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _AccountClient extends Fake implements PlateCloudClient {
@@ -230,6 +231,35 @@ void main() {
     expect(key('workspace-search'), findsNothing);
   }, variant: desktop);
 
+  testWidgets(
+      'desktop shortcuts and new experiment use a dismissible workspace',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    await tap(tester, '단축키 안내');
+    expect(find.text('Esc'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tapTarget(tester, key('workspace-create'));
+    await tester.enterText(field('새 실험 제목'), '임시 제목');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tap(tester, '계속 편집');
+    expect(find.text('임시 제목'), findsOneWidget);
+    await tapTarget(
+        tester,
+        find.descendant(
+            of: find.byType(Dialog), matching: find.byIcon(Icons.close)));
+    await tap(tester, '입력 버리고 닫기');
+    await tapTarget(tester, key('workspace-create'));
+    expect(
+        tester.widget<TextField>(field('새 실험 제목')).controller!.text, isEmpty);
+    expect(notebook.experiments.length, 2);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+  }, variant: desktop);
+
   testWidgets('desktop create opens note and uses one list for all tabs',
       (tester) async {
     final notebook = _NotebookStore();
@@ -255,6 +285,7 @@ void main() {
     await openWorkspace(tester, notebook);
     await tapTarget(tester, key('experiment-section-plate'));
     for (final size in [
+      const Size(1024, 560),
       const Size(1024, 600),
       const Size(1280, 720),
       const Size(1920, 1080)
@@ -262,6 +293,8 @@ void main() {
       tester.view.physicalSize = size;
       await tester.pumpAndSettle();
       final bounds = tester.getRect(key('well-H12'));
+      expect(bounds.height, closeTo(bounds.width, .001));
+      expect(find.text('조건 범례').hitTestable(), findsOneWidget);
       expect(bounds.bottom, lessThan(size.height));
       expect(bounds.right, lessThan(size.width));
       expect(key('well-H12').hitTestable(), findsOneWidget);

@@ -6,6 +6,7 @@ import 'package:easycheck/features/plates/data/plate_repository.dart';
 import 'package:easycheck/features/plates/domain/plate.dart';
 import 'package:easycheck/features/plates/presentation/plate_editor_screen.dart';
 import 'package:easycheck/shared/presentation/workspace_exit_guard.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,16 +42,17 @@ void main() {
   });
 
   Future<void> open(WidgetTester tester,
-      {Future<void> Function(Experiment)? onSave}) async {
+      {Experiment? experiment,
+      Future<void> Function(Experiment)? onSave}) async {
     await tester.binding.setSurfaceSize(const Size(864, 540));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
             body: ExperimentDetailScreen(
-      experiment: original,
+      experiment: experiment ?? original,
       plateRepository: plates,
       exitGuard: guard,
-      reloadFromServer: () async => original,
+      reloadFromServer: () async => experiment ?? original,
       onChanged: onSave ?? (note) async => saved.add(note),
     ))));
     await tester.pumpAndSettle();
@@ -60,6 +62,159 @@ void main() {
     await tester.tap(key('experiment-section-$name'));
     await tester.pumpAndSettle();
   }
+
+  Future<void> tap(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+      'desktop step editor reorders, validates and applies only a draft',
+      (tester) async {
+    await open(tester,
+        experiment: original.copyWith(tasks: const [
+          ExperimentTask(id: 'a', title: '첫 단계', plannedMinutes: 10),
+          ExperimentTask(id: 'b', title: '두 번째'),
+          ExperimentTask(id: 'c', title: '세 번째'),
+        ]));
+    await tab(tester, 'execution');
+    await tap(tester, key('edit-protocol-steps'));
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+    expect(tester.getTopRight(key('protocol-row-a')).dx,
+        lessThan(tester.getTopLeft(key('protocol-title-a')).dx));
+    await tester.enterText(key('protocol-title-a'), '첫 단계 편집');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('계속 편집'));
+    final start = tester.getCenter(key('protocol-drag-a'));
+    final height = tester.getSize(key('protocol-row-a')).height;
+    final pointer =
+        await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+    await pointer.moveBy(const Offset(0, 4));
+    await tester.pump();
+    await pointer.moveTo(start + Offset(0, height * .8));
+    await tester.pumpAndSettle();
+    await pointer.up();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(key('protocol-row-b')).dy,
+        lessThan(tester.getTopLeft(key('protocol-row-a')).dy));
+    await tap(tester, key('protocol-row-b'));
+    await tester.enterText(key('protocol-title-b'), ' ');
+    await tap(tester, key('protocol-row-c'));
+    await tap(tester, key('apply-protocol-draft'));
+    expect(find.text('단계 이름을 입력해주세요.'), findsOneWidget);
+    await tester.enterText(key('protocol-title-b'), '내용 변경');
+    await tap(tester, key('protocol-add-task'));
+    final editor = find.descendant(
+        of: find.byType(Dialog), matching: find.byType(TextField));
+    await tester.enterText(editor, '새 단계');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(saved, isEmpty);
+    await tap(tester, find.widgetWithText(TextButton, '저장'));
+    expect(saved.single.tasks.map((t) => t.title),
+        ['내용 변경', '첫 단계 편집', '세 번째', '새 단계']);
+    expect(saved.single.tasks[1].plannedMinutes, 10);
+  });
+
+  testWidgets(
+      'desktop preset comparison and change reasons keep execution history',
+      (tester) async {
+    final task = original.tasks.first.copyWith(startedAt: DateTime.utc(2026));
+    await open(tester,
+        experiment: original
+            .copyWith(status: ExperimentStatus.inProgress, tasks: [task]));
+    await tap(tester, key('edit-protocol-steps'));
+    expect(tester.widget<TextButton>(key('protocol-delete-first')).onPressed,
+        isNull);
+    await tap(tester, find.byTooltip('닫기'));
+    await tab(tester, 'design');
+    await tap(tester, key('compare-protocol-preset'));
+    expect(tester.widget<ChoiceChip>(key('protocol-preset-replace')).onSelected,
+        isNull);
+    await tap(tester, key('protocol-preset-append'));
+    expect(find.text('추가 4개 · 삭제 0개'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('변경 전 1개')).dx,
+        lessThan(tester.getTopLeft(find.text('변경 후 5개')).dx));
+    await tap(tester, key('apply-protocol-preset'));
+    expect(saved, isEmpty);
+    await tap(tester, find.widgetWithText(TextButton, '저장'));
+    await tap(tester, key('confirm-protocol-change'));
+    expect(find.text('변경 사유를 입력해주세요.'), findsOneWidget);
+    await tester.enterText(key('protocol-change-reason'), '사유 입력');
+    await tap(tester, key('confirm-protocol-change'));
+    expect(saved.single.revisions.single.reason, '사유 입력');
+    expect(saved.single.tasks.first.startedAt, task.startedAt);
+    await tab(tester, 'results');
+    await tap(tester, find.text('상세 보기'));
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.text('노트 변경 상세'), findsOneWidget);
+    expect(find.textContaining('사유 입력'), findsWidgets);
+  });
+
+  testWidgets(
+      'step dialogs share one close button, Escape and input protection',
+      (tester) async {
+    await open(tester);
+    await tab(tester, 'execution');
+    await tap(tester, find.text('첫 번째 단계'));
+    await tap(tester, key('task-actual-times-first'));
+    final close = find.descendant(
+        of: find.byType(Dialog), matching: find.byIcon(Icons.close));
+    expect(close, findsOneWidget);
+    expect(tester.getTopLeft(key('task-actual-start')).dx,
+        lessThan(tester.getTopLeft(key('task-actual-completion')).dx));
+    await tester.enterText(key('task-actual-reason'), '입력 유지');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('계속 입력'));
+    expect(find.text('입력 유지'), findsOneWidget);
+    await tap(tester, close);
+    await tap(tester, find.text('버리기'));
+    await tap(tester, key('task-skip-first'));
+    expect(close, findsOneWidget);
+    final reason = find.descendant(
+        of: find.byType(Dialog), matching: find.byType(TextField));
+    await tester.enterText(reason, '사유 작성 중');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('계속 입력'));
+    await tap(tester, key('confirm-task-reset'));
+    expect(saved.single.tasks.single.executionMetadata.skipReason, '사유 작성 중');
+    await tap(tester, key('task-history-first'));
+    expect(close, findsOneWidget);
+    expect(find.text('단계 실행 이력'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('note forms close safely and keep quick-add drafts until save',
+      (tester) async {
+    await open(tester);
+    await tap(tester, find.text('시약·장비 추가'));
+    await tester.enterText(key('resource-name-field'), '테스트 기록');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('계속 편집'));
+    await tap(tester, find.widgetWithText(FilledButton, '추가'));
+    await tab(tester, 'execution');
+    await tap(tester, find.text('단계 추가'));
+    await tester.enterText(key('new-experiment-task-field'), '검토');
+    await tap(tester, find.byTooltip('닫기'));
+    await tap(tester, find.text('계속 편집'));
+    await tap(tester, find.widgetWithText(FilledButton, '추가'));
+    expect(saved, isEmpty);
+    await tap(tester, find.widgetWithText(TextButton, '저장'));
+    expect(saved.single.tasks.last.title, '검토');
+    expect(saved.single.resources.single.name, '테스트 기록');
+  });
 
   testWidgets('step saves leave the memo draft intact until Ctrl + S',
       (tester) async {

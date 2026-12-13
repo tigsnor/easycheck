@@ -137,7 +137,8 @@ void main() {
     await tester.tap(key('apply-bulk-results-button'));
     await tester.pumpAndSettle();
     expect(find.text('결과 가져오기 확인'), findsOneWidget);
-    await tester.tap(find.text('취소'));
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('취소')));
     await tester.pumpAndSettle();
     expect(find.text('적용 범위 A2:A4'), findsOneWidget);
     expect(store.saves, 0);

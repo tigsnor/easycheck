@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../domain/experiment.dart';
+import '../../../../shared/presentation/workspace_form.dart';
 
 String actualTimeInput(DateTime? value) {
   if (value == null) return '';
@@ -33,9 +34,13 @@ DateTime? parseActualTime(String text, DateTime? original) {
 
 class TaskActualTimesDialog extends StatefulWidget {
   const TaskActualTimesDialog(
-      {super.key, required this.task, this.canScheduleReminder = true});
+      {super.key,
+      required this.task,
+      this.desktop = false,
+      this.canScheduleReminder = true});
   final ExperimentTask task;
   final bool canScheduleReminder;
+  final bool desktop;
   @override
   State<TaskActualTimesDialog> createState() => _TaskActualTimesDialogState();
 }
@@ -142,43 +147,53 @@ class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
     }
   }
 
+  Widget _timeFields(BuildContext context) {
+    final start = TextField(
+        key: const ValueKey('task-actual-start'),
+        controller: _start,
+        decoration: InputDecoration(
+            labelText: '실제 시작 시각',
+            hintText: 'YYYY-MM-DD HH:mm',
+            suffixIcon: IconButton(
+                key: const ValueKey('pick-task-start'),
+                tooltip: '시작 날짜·시간 선택',
+                onPressed: () => _pick(_start, widget.task.startedAt),
+                icon: const Icon(Icons.calendar_month))));
+    final end = TextField(
+        key: const ValueKey('task-actual-completion'),
+        controller: _completion,
+        decoration: InputDecoration(
+            labelText: '실제 완료 시각',
+            hintText: 'YYYY-MM-DD HH:mm',
+            suffixIcon: IconButton(
+                key: const ValueKey('pick-task-completion'),
+                tooltip: '완료 날짜·시간 선택',
+                onPressed: () => _pick(_completion, widget.task.completedAt),
+                icon: const Icon(Icons.calendar_month))));
+    return widget.desktop && MediaQuery.textScalerOf(context).scale(16) <= 18
+        ? Row(
+            spacing: 16,
+            children: [Expanded(child: start), Expanded(child: end)])
+        : Column(mainAxisSize: MainAxisSize.min, children: [start, end]);
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _cancel();
       },
-      child: AlertDialog(
-        scrollable: true,
-        title: const Text('실제 시각 사후 입력'),
+      child: WorkspaceForm(
+        desktop: widget.desktop,
+        title: '실제 시각 사후 입력',
         content:
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(widget.task.title),
           const Text(
               '기기 현지 시간으로 입력하세요. 실제 실행 시각과 지금 기록한 시각·사유를 구분해 보존합니다. 완료 시각을 입력하면 단계가 완료됩니다. 모르는 시각은 비워 두세요.'),
-          TextField(
-              key: const ValueKey('task-actual-start'),
-              controller: _start,
-              decoration: InputDecoration(
-                  labelText: '실제 시작 시각',
-                  hintText: 'YYYY-MM-DD HH:mm',
-                  suffixIcon: IconButton(
-                      key: const ValueKey('pick-task-start'),
-                      tooltip: '시작 날짜·시간 선택',
-                      onPressed: () => _pick(_start, widget.task.startedAt),
-                      icon: const Icon(Icons.calendar_month)))),
-          TextField(
-              key: const ValueKey('task-actual-completion'),
-              controller: _completion,
-              decoration: InputDecoration(
-                  labelText: '실제 완료 시각',
-                  hintText: 'YYYY-MM-DD HH:mm',
-                  suffixIcon: IconButton(
-                      key: const ValueKey('pick-task-completion'),
-                      tooltip: '완료 날짜·시간 선택',
-                      onPressed: () =>
-                          _pick(_completion, widget.task.completedAt),
-                      icon: const Icon(Icons.calendar_month)))),
+          if (widget.desktop) const SizedBox(height: 8),
+          _timeFields(context),
+          if (widget.desktop) const SizedBox(height: 12),
           TextField(
               key: const ValueKey('task-actual-reason'),
               controller: _reason,

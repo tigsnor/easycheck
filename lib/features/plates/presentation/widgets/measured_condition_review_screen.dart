@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../../domain/measured_condition_review.dart';
 
 class MeasuredConditionReviewScreen extends StatefulWidget {
-  const MeasuredConditionReviewScreen({super.key, required this.review});
+  const MeasuredConditionReviewScreen(
+      {super.key, required this.review, this.desktop = false});
+  final bool desktop;
   final MeasuredConditionReview review;
   @override
   State<MeasuredConditionReviewScreen> createState() =>
@@ -54,6 +56,14 @@ class _MeasuredConditionReviewScreenState
     await _finish();
   }
 
+  Widget get _confirmButton => FilledButton(
+      onPressed: _leaving ? null : _confirm,
+      key: const ValueKey('confirm-condition-correction'),
+      child: const Text('정정 확인 후 저장'));
+
+  Widget get _closeButton => IconButton(
+      tooltip: '변경 취소', onPressed: _cancel, icon: const Icon(Icons.close));
+
   void _confirm() {
     if (_leaving || _confirming) return;
     if (_reason.text.trim().isEmpty) {
@@ -72,17 +82,25 @@ class _MeasuredConditionReviewScreenState
         child: Scaffold(
           appBar: AppBar(
               title: const Text('측정 후 조건 정정'),
-              leading: IconButton(
-                  tooltip: '변경 취소',
-                  onPressed: _cancel,
-                  icon: const Icon(Icons.close))),
+              automaticallyImplyLeading: false,
+              leading: widget.desktop ? null : _closeButton,
+              actions: widget.desktop
+                  ? [_closeButton, const SizedBox(width: 12)]
+                  : null),
           bottomNavigationBar: SafeArea(
               child: Padding(
                   padding: const EdgeInsets.all(12),
-                  child: FilledButton(
-                      onPressed: _leaving ? null : _confirm,
-                      key: const ValueKey('confirm-condition-correction'),
-                      child: const Text('정정 확인 후 저장')))),
+                  child: widget.desktop
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                                onPressed: _cancel, child: const Text('취소')),
+                            const SizedBox(width: 8),
+                            _confirmButton
+                          ],
+                        )
+                      : _confirmButton)),
           body: SafeArea(
               child: ListView(padding: const EdgeInsets.all(20), children: [
             Text('측정된 ${widget.review.changes.length}개 well의 조건이 바뀝니다.',

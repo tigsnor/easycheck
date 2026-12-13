@@ -74,22 +74,44 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('all wells fit in both axes, and first zoom enlarges any area',
+  void expectSquareGrid(WidgetTester tester) {
+    final size = tester.getSize(well('A1'));
+    expect(size.width, greaterThan(0));
+    expect(size.width, closeTo(size.height, .001));
+    expect(tester.getSize(well('H12')), size);
+    final area = tester.getRect(key('plate-grid-area'));
+    final table = tester
+        .getRect(key('row-header-A'))
+        .expandToInclude(tester.getRect(key('column-header-1')))
+        .expandToInclude(tester.getRect(key('plate-horizontal-scroll')));
+    expect(table.center.dx, closeTo(area.center.dx, .001));
+    expect(table.center.dy, closeTo(area.center.dy, .001));
+    expect(table.width, lessThanOrEqualTo(area.width + .001));
+    expect(table.height, lessThanOrEqualTo(area.height + .001));
+    expect([table.width - area.width, table.height - area.height],
+        contains(closeTo(0, .001)));
+  }
+
+  testWidgets('wells stay square and centered at fit and zoom on desktop',
       (tester) async {
     final controller = await showGrid(tester);
     for (final size in [
       const Size(532, 360),
       const Size(1100, 450),
+      const Size(1280, 250),
+      const Size(532, 860),
       const Size(1000, 760)
     ]) {
       await tester.binding.setSurfaceSize(size);
       await tester.pumpAndSettle();
+      expectSquareGrid(tester);
       expect(well('A1').hitTestable(), findsOneWidget);
       expect(well('H12').hitTestable(), findsOneWidget);
       expect(find.text('0.1235'), findsOneWidget);
       final before = tester.getSize(well('A1'));
       await tester.tap(key('plate-zoom-in-button'));
       await tester.pumpAndSettle();
+      expectSquareGrid(tester);
       final zoomed = tester.getSize(well('A1'));
       expect(zoomed.width, greaterThan(before.width));
       expect(zoomed.height, greaterThan(before.height));
@@ -100,6 +122,27 @@ void main() {
       expect(well('H12').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets(
+      'resizing while zoomed keeps the selected well and headers aligned',
+      (tester) async {
+    final controller = await showGrid(tester, size: const Size(1200, 460));
+    await drag(tester, 'F9', 'H12');
+    expect(controller.selectedPositions, hasLength(12));
+    controller.zoomIn();
+    await tester.pumpAndSettle();
+    expect(well('H12').hitTestable(), findsOneWidget);
+    await tester.binding.setSurfaceSize(const Size(532, 810));
+    await tester.pumpAndSettle();
+    expect(well('H12').hitTestable(), findsOneWidget);
+    expect(tester.getCenter(well('H12')).dx,
+        closeTo(tester.getCenter(key('column-header-12')).dx, .01));
+    expect(tester.getCenter(well('H12')).dy,
+        closeTo(tester.getCenter(key('row-header-H')).dy, .01));
+    await drag(tester, 'H12', 'E10');
+    expect(controller.selectedPosition, WellPosition.fromLabel('E10'));
+    expect(controller.selectedPositions, hasLength(12));
   });
 
   testWidgets(

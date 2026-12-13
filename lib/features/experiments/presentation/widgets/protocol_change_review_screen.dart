@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../domain/experiment.dart';
 import '../../domain/protocol_editing.dart';
+import 'protocol_desktop.dart';
 
 class ProtocolChangeReviewScreen extends StatefulWidget {
   const ProtocolChangeReviewScreen(
@@ -9,9 +10,11 @@ class ProtocolChangeReviewScreen extends StatefulWidget {
       required this.after,
       this.beforeType,
       this.afterType,
+      this.desktop = false,
       super.key});
   final List<ExperimentTask> before, after;
   final String? beforeType, afterType;
+  final bool desktop;
   @override
   State<ProtocolChangeReviewScreen> createState() =>
       _ProtocolChangeReviewScreenState();
@@ -81,54 +84,75 @@ class _ProtocolChangeReviewScreenState
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-      canPop: _allowPop,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _close();
-      },
-      child: Scaffold(
-        appBar: AppBar(
-            title: const Text('단계 변경 확인'),
-            leading: IconButton(
-                onPressed: _close,
-                tooltip: '닫기',
-                icon: const Icon(Icons.close)),
-            actions: [
-              TextButton(
-                  key: const ValueKey('confirm-protocol-change'),
-                  onPressed: _confirm,
-                  child: const Text('확인 후 저장'))
-            ]),
-        body: SafeArea(
-            child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                          '진행·정정 중이거나 수행 기록이 있는 실험입니다. 변경 사유와 변경 전후 단계 구성을 함께 저장합니다. 기존 수행 기록은 유지합니다.'),
-                      if (widget.beforeType != widget.afterType)
-                        Text(
-                            '유형 변경: ${widget.beforeType} → ${widget.afterType}'),
-                      const SizedBox(height: 12),
-                      Container(
-                          key: _reasonKey,
-                          child: TextField(
-                              key: const ValueKey('protocol-change-reason'),
-                              controller: _reason,
-                              focusNode: _focus,
-                              minLines: 2,
-                              maxLines: 5,
-                              decoration: InputDecoration(
-                                  labelText: '변경 사유',
-                                  errorText:
-                                      _invalid ? '변경 사유를 입력해주세요.' : null))),
-                      const SizedBox(height: 16),
-                      for (final line in ProtocolEditing.describe(
-                          widget.before, widget.after))
-                        Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Text(line)),
-                    ]))),
-      ));
+  Widget build(BuildContext context) {
+    final details = <Widget>[
+      const Text(
+          '진행·정정 중이거나 수행 기록이 있는 실험입니다. 변경 사유와 변경 전후 단계 구성을 함께 저장합니다. 기존 수행 기록은 유지합니다.'),
+      if (widget.beforeType != widget.afterType)
+        Text('유형 변경: ${widget.beforeType} → ${widget.afterType}'),
+      const SizedBox(height: 12),
+      Container(
+          key: _reasonKey,
+          child: TextField(
+              key: const ValueKey('protocol-change-reason'),
+              controller: _reason,
+              focusNode: _focus,
+              autofocus: widget.desktop,
+              onChanged: (value) {
+                if (_invalid && value.trim().isNotEmpty) {
+                  setState(() => _invalid = false);
+                }
+              },
+              minLines: 2,
+              maxLines: 5,
+              decoration: InputDecoration(
+                  labelText: '변경 사유',
+                  errorText: _invalid ? '변경 사유를 입력해주세요.' : null)))
+    ];
+    return PopScope(
+        canPop: _allowPop,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _close();
+        },
+        child: widget.desktop
+            ? ProtocolDesktopLayout(
+                actionKey: 'confirm-protocol-change',
+                onApply: _confirm,
+                action: '확인 후 저장',
+                hint: '변경 전후와 사유를 노트 변경 이력에 저장합니다.',
+                child: ProtocolDesktopComparison(
+                  before: widget.before,
+                  after: widget.after,
+                  sidebar: details,
+                ),
+              )
+            : Scaffold(
+                appBar: AppBar(
+                    title: const Text('단계 변경 확인'),
+                    leading: IconButton(
+                        onPressed: _close,
+                        tooltip: '닫기',
+                        icon: const Icon(Icons.close)),
+                    actions: [
+                      TextButton(
+                          key: const ValueKey('confirm-protocol-change'),
+                          onPressed: _confirm,
+                          child: const Text('확인 후 저장'))
+                    ]),
+                body: SafeArea(
+                    child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ...details,
+                              const SizedBox(height: 16),
+                              for (final line in ProtocolEditing.describe(
+                                  widget.before, widget.after))
+                                Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Text(line)),
+                            ]))),
+              ));
+  }
 }

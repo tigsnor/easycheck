@@ -4,6 +4,7 @@ import 'widgets/protocol_change_review_screen.dart';
 import '../domain/protocol_editing.dart';
 import 'widgets/protocol_editor_screen.dart';
 import 'widgets/task_actual_times_dialog.dart';
+import '../../../shared/presentation/workspace_form.dart';
 import 'widgets/task_execution_dialog.dart';
 import '../../reminders/application/task_reminder_coordinator.dart';
 import '../../reminders/presentation/reminder_status_card.dart';
@@ -25,6 +26,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../shared/presentation/workspace_exit_guard.dart';
+import '../../../shared/presentation/workspace_dialog.dart';
 import '../../../shared/presentation/save_status_indicator.dart';
 import '../../../shared/services/document_exchange_service.dart';
 import '../../plates/data/plate_repository.dart';
@@ -35,6 +37,15 @@ import '../data/experiment_repository.dart';
 import '../domain/experiment.dart';
 
 part 'experiment_desktop.dart';
+
+Future<T?> _openNoteScreen<T>(BuildContext context,
+        {required bool desktop,
+        required String title,
+        required WidgetBuilder builder}) =>
+    desktop
+        ? showWorkspaceDialog<T>(
+            context: context, title: title, builder: builder)
+        : Navigator.of(context).push<T>(MaterialPageRoute(builder: builder));
 
 class ExperimentDetailScreen extends StatefulWidget {
   const ExperimentDetailScreen({
@@ -502,6 +513,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       );
 
   Widget _resourceCard() => _ExperimentResourcesCard(
+        desktop: widget.exitGuard != null,
         resources: _resources,
         enabled: _editingEnabled,
         onChanged: (resources) => setState(() => _resources = resources),
@@ -922,16 +934,19 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   Future<void> _compareProtocolPreset(String? type) async {
     if (type == null || !_canManageProtocol) return;
-    final draft = await Navigator.of(context).push<ProtocolPresetDraft>(
-        MaterialPageRoute(
-            builder: (_) => ProtocolPresetReviewScreen(
-                experiment: _persistedExperiment.copyWith(
-                    status: ProtocolEditing.requiresReason(_persistedExperiment)
-                        ? _persistedExperiment.status
-                        : _status,
-                    experimentType: _experimentType,
-                    tasks: [..._tasks]),
-                targetType: type)));
+    final desktop = widget.exitGuard != null;
+    final draft = await _openNoteScreen<ProtocolPresetDraft>(context,
+        desktop: desktop,
+        title: '유형·단계 비교',
+        builder: (_) => ProtocolPresetReviewScreen(
+            desktop: desktop,
+            experiment: _persistedExperiment.copyWith(
+                status: ProtocolEditing.requiresReason(_persistedExperiment)
+                    ? _persistedExperiment.status
+                    : _status,
+                experimentType: _experimentType,
+                tasks: [..._tasks]),
+            targetType: type));
     if (!mounted) return;
     setState(() {
       _typeFieldEpoch++;
@@ -944,11 +959,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   Future<void> _manageProtocol() async {
     if (!_canManageProtocol) return;
-    final tasks = await Navigator.of(context).push<List<ExperimentTask>>(
-        MaterialPageRoute(
-            builder: (_) => ProtocolEditorScreen(
-                experiment: _persistedExperiment.copyWith(
-                    status: _status, tasks: _tasks))));
+    final desktop = widget.exitGuard != null;
+    final tasks = await _openNoteScreen<List<ExperimentTask>>(context,
+        desktop: desktop,
+        title: '단계 구성 편집',
+        builder: (_) => ProtocolEditorScreen(
+            desktop: desktop,
+            experiment:
+                _persistedExperiment.copyWith(status: _status, tasks: _tasks)));
     if (tasks == null || !mounted || !_canManageProtocol) return;
     setState(() => _tasks = tasks);
   }
@@ -1137,13 +1155,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                   .map((t) => t.toJson())
                   .toList()) !=
               jsonEncode(_tasks.map((t) => t.toJson()).toList())) {
-        final reason = await Navigator.of(context).push<String>(
-            MaterialPageRoute(
-                builder: (_) => ProtocolChangeReviewScreen(
-                    before: _persistedExperiment.tasks,
-                    after: [..._tasks],
-                    beforeType: _persistedExperiment.experimentType,
-                    afterType: _experimentType)));
+        final desktop = widget.exitGuard != null;
+        final reason = await _openNoteScreen<String>(context,
+            desktop: desktop,
+            title: '단계 변경 확인',
+            builder: (_) => ProtocolChangeReviewScreen(
+                desktop: desktop,
+                before: _persistedExperiment.tasks,
+                after: [..._tasks],
+                beforeType: _persistedExperiment.experimentType,
+                afterType: _experimentType));
 
         if (!mounted) return false;
         if (reason == null) {
@@ -1460,9 +1481,11 @@ class _CompletionLockBanner extends StatelessWidget {
 }
 
 class _ExperimentHistoryCard extends StatelessWidget {
-  const _ExperimentHistoryCard({required this.experiment});
+  const _ExperimentHistoryCard(
+      {required this.experiment, this.desktop = false});
 
   final Experiment experiment;
+  final bool desktop;
 
   @override
   Widget build(BuildContext context) {
@@ -1486,9 +1509,12 @@ class _ExperimentHistoryCard extends StatelessWidget {
               ),
             for (final revision in revisions)
               ListTile(
-                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) =>
-                        ExperimentRevisionScreen(revision: revision))),
+                onTap: () => _openNoteScreen<void>(context,
+                    desktop: desktop,
+                    title: '노트 변경 상세',
+                    builder: (_) => ExperimentRevisionScreen(
+                        revision: revision, desktop: desktop)),
+                trailing: desktop ? const Text('상세 보기') : null,
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.history),
                 title: Text(revision.summary),
@@ -1550,7 +1576,9 @@ class _ExperimentChecklistCard extends StatefulWidget {
 }
 
 class _ExperimentResourcesCard extends StatelessWidget {
+  final bool desktop;
   const _ExperimentResourcesCard({
+    required this.desktop,
     required this.resources,
     required this.onChanged,
     required this.enabled,
@@ -1631,9 +1659,11 @@ class _ExperimentResourcesCard extends StatelessWidget {
   }
 
   Future<void> _addResource(BuildContext context) async {
-    final resource = await showDialog<ExperimentResource>(
-      context: context,
-      builder: (_) => const _ResourceEditorDialog(),
+    final resource = await showWorkspaceForm<ExperimentResource>(
+      context,
+      desktop: desktop,
+      title: '시약·장비 기록',
+      builder: (_) => _ResourceEditorDialog(desktop: desktop),
     );
     if (resource == null || !context.mounted) return;
     onChanged([...resources, resource]);
@@ -1641,7 +1671,8 @@ class _ExperimentResourcesCard extends StatelessWidget {
 }
 
 class _ResourceEditorDialog extends StatefulWidget {
-  const _ResourceEditorDialog();
+  final bool desktop;
+  const _ResourceEditorDialog({required this.desktop});
 
   @override
   State<_ResourceEditorDialog> createState() => _ResourceEditorDialogState();
@@ -1669,70 +1700,78 @@ class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final isReagent = _type == ExperimentResourceType.reagent;
-    return AlertDialog(
-      title: const Text('시약·장비 기록'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SegmentedButton<ExperimentResourceType>(
-              segments: const [
-                ButtonSegment(
-                  value: ExperimentResourceType.reagent,
-                  label: Text('시약'),
-                  icon: Icon(Icons.science_outlined),
-                ),
-                ButtonSegment(
-                  value: ExperimentResourceType.equipment,
-                  label: Text('장비'),
-                  icon: Icon(Icons.precision_manufacturing_outlined),
-                ),
-              ],
-              selected: {_type},
-              onSelectionChanged: (values) =>
-                  setState(() => _type = values.single),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const ValueKey('resource-name-field'),
-              controller: _nameController,
-              autofocus: true,
-              decoration: InputDecoration(
-                labelText: isReagent ? '시약명' : '장비명',
-                errorText: _errorText,
+    return WorkspaceForm(
+      desktop: widget.desktop,
+      title: '시약·장비 기록',
+      isDirty: () =>
+          !isReagent ||
+          [
+            _nameController,
+            _manufacturerController,
+            _catalogController,
+            _lotController,
+            _noteController,
+          ].any((field) => field.text.isNotEmpty),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SegmentedButton<ExperimentResourceType>(
+            segments: const [
+              ButtonSegment(
+                value: ExperimentResourceType.reagent,
+                label: Text('시약'),
+                icon: Icon(Icons.science_outlined),
               ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _manufacturerController,
-              decoration: const InputDecoration(labelText: '제조사'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _catalogController,
-              decoration: InputDecoration(
-                labelText: isReagent ? 'Catalog number' : 'Model',
+              ButtonSegment(
+                value: ExperimentResourceType.equipment,
+                label: Text('장비'),
+                icon: Icon(Icons.precision_manufacturing_outlined),
               ),
+            ],
+            selected: {_type},
+            onSelectionChanged: (values) =>
+                setState(() => _type = values.single),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('resource-name-field'),
+            controller: _nameController,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: isReagent ? '시약명' : '장비명',
+              errorText: _errorText,
             ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const ValueKey('resource-lot-field'),
-              controller: _lotController,
-              decoration: InputDecoration(
-                labelText: isReagent ? 'Lot number' : 'Serial number',
-              ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _manufacturerController,
+            decoration: const InputDecoration(labelText: '제조사'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _catalogController,
+            decoration: InputDecoration(
+              labelText: isReagent ? 'Catalog number' : 'Model',
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _noteController,
-              decoration: const InputDecoration(labelText: '메모'),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            key: const ValueKey('resource-lot-field'),
+            controller: _lotController,
+            decoration: InputDecoration(
+              labelText: isReagent ? 'Lot number' : 'Serial number',
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _noteController,
+            decoration: const InputDecoration(labelText: '메모'),
+          ),
+        ],
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).maybePop(),
           child: const Text('취소'),
         ),
         FilledButton(onPressed: _save, child: const Text('추가')),
@@ -2035,12 +2074,13 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
             key: ValueKey('$prefix-history-${task.id}'),
             onPressed: !widget.historyEnabled
                 ? null
-                : () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                        builder: (_) => TaskExecutionHistoryScreen(
-                            task: task,
-                            recordStatus: widget.recordStatus(task)))),
+                : () => _openNoteScreen<void>(context,
+                    desktop: widget.desktop,
+                    title: '단계 실행 이력',
+                    builder: (_) => TaskExecutionHistoryScreen(
+                        desktop: widget.desktop,
+                        task: task,
+                        recordStatus: widget.recordStatus(task))),
             child: Text('실행 이력 ${task.executionHistory.length}건')),
     ]);
   }
@@ -2060,10 +2100,12 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
 
   Future<void> _recordActualTimes(int index) async {
     if (!_executionEnabled) return;
-    final updated = await showDialog<ExperimentTask>(
-        context: context,
+    final updated = await showWorkspaceForm<ExperimentTask>(context,
+        desktop: widget.desktop,
+        title: '실제 시각 사후 입력',
         barrierDismissible: false,
         builder: (_) => TaskActualTimesDialog(
+            desktop: widget.desktop,
             task: widget.tasks[index],
             canScheduleReminder: widget.canScheduleReminders));
     if (!mounted || !_executionEnabled || updated == null) return;
@@ -2073,10 +2115,12 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
   Future<void> _resetExecution(int index, TaskExecutionAction action) async {
     if (!_executionEnabled) return;
     final task = widget.tasks[index];
-    final reason = await showDialog<String>(
-        context: context,
+    final reason = await showWorkspaceForm<String>(context,
+        desktop: widget.desktop,
+        title: '${action.label}하고 저장',
         barrierDismissible: false,
         builder: (_) => TaskExecutionDialog(
+            desktop: widget.desktop,
             task: task,
             action: action,
             canScheduleReminder: widget.canScheduleReminders));
@@ -2117,10 +2161,14 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
 
   Future<void> _addTask(BuildContext context) async {
     var draftTitle = '';
-    final title = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('실험 단계 추가'),
+    final title = await showWorkspaceForm<String>(
+      context,
+      desktop: widget.desktop,
+      title: '실험 단계 추가',
+      builder: (context) => WorkspaceForm(
+        desktop: widget.desktop,
+        title: '실험 단계 추가',
+        isDirty: () => draftTitle.isNotEmpty,
         content: TextField(
           key: const ValueKey('new-experiment-task-field'),
           autofocus: true,
@@ -2135,7 +2183,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => Navigator.of(context).maybePop(),
             child: const Text('취소'),
           ),
           FilledButton(

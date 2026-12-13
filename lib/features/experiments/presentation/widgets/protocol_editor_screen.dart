@@ -4,10 +4,15 @@ import 'package:flutter/material.dart';
 
 import '../../domain/experiment.dart';
 import '../../domain/protocol_editing.dart';
+import 'protocol_desktop.dart';
+
+part 'protocol_editor_desktop.dart';
 
 class ProtocolEditorScreen extends StatefulWidget {
-  const ProtocolEditorScreen({required this.experiment, super.key});
+  const ProtocolEditorScreen(
+      {required this.experiment, this.desktop = false, super.key});
   final Experiment experiment;
+  final bool desktop;
   @override
   State<ProtocolEditorScreen> createState() => _ProtocolEditorScreenState();
 }
@@ -21,6 +26,7 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
   String? _invalidId, _error;
   bool _allowPop = false, _closing = false;
   int _added = 0;
+  int _selected = 0;
   late final String _initial;
   String get _fingerprint => jsonEncode([
         for (final task in _tasks) [task.id, _titles[task.id]!.text]
@@ -89,6 +95,19 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
   void _reveal(String id) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (widget.desktop && _scroll.hasClients) {
+        final top = _selected * _rowExtent;
+        final position = _scroll.position;
+        final bottom = top + _rowExtent - position.viewportDimension;
+        if (top < position.pixels || bottom > position.pixels) {
+          _scroll.animateTo(
+            (top < position.pixels ? top : bottom)
+                .clamp(0, position.maxScrollExtent),
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+          );
+        }
+      }
       final context = _keys[id]?.currentContext;
       if (context != null) {
         Scrollable.ensureVisible(context,
@@ -97,12 +116,24 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
     });
   }
 
+  void _selectTask(int index) {
+    setState(() => _selected = index);
+    _focus[_tasks[index].id]!.requestFocus();
+  }
+
+  void _clearInvalidTitle(String id, String value) {
+    if (_invalidId == id && value.trim().isNotEmpty) {
+      setState(() => _invalidId = null);
+    }
+  }
+
   void _move(int index, int offset) {
     FocusManager.instance.primaryFocus?.unfocus();
     final task = _tasks[index];
     setState(() {
       _tasks.removeAt(index);
       _tasks.insert(index + offset, task);
+      _selected = index + offset;
     });
     _reveal(task.id);
   }
@@ -132,6 +163,7 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
     // be mounted during this frame. Deleted tasks never enter the applied draft.
     setState(() {
       _tasks.removeWhere((t) => t.id == task.id);
+      if (_selected >= _tasks.length) _selected = _tasks.length - 1;
       if (_invalidId == task.id) _invalidId = null;
     });
   }
@@ -142,7 +174,9 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
         title: '');
     setState(() {
       _tasks.add(task);
+      _selected = _tasks.length - 1;
       _register(task);
+      _error = null;
     });
     _focus[task.id]!.requestFocus();
     _reveal(task.id);
@@ -154,6 +188,7 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
         _tasks.where((t) => _titles[t.id]!.text.trim().isEmpty).firstOrNull;
     setState(() {
       _invalidId = invalid?.id;
+      if (invalid != null) _selected = _tasks.indexOf(invalid);
       _error = null;
     });
     if (invalid != null) {
@@ -188,7 +223,12 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child: Scaffold(
+      child:
+          widget.desktop ? _desktopEditor(editable) : _mobileEditor(editable),
+    );
+  }
+
+  Widget _mobileEditor(bool editable) => Scaffold(
         appBar: AppBar(
             leading: IconButton(
                 key: const ValueKey('close-protocol-editor'),
@@ -294,7 +334,5 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
                               icon: const Icon(Icons.add),
                               label: const Text('단계 추가')),
                         ]))),
-      ),
-    );
-  }
+      );
 }
