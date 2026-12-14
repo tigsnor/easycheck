@@ -81,7 +81,7 @@ extension _NoteDraftReview on _ExperimentDetailScreenState {
       ),
       (
         'cellCount',
-        '세포수',
+        '세포 정보 · 노트 참고용',
         _cellCountController,
         original.cellCountLabel ?? '',
         latest.cellCountLabel ?? ''

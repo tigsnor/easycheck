@@ -105,11 +105,21 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
     super.initState();
     _restore();
     _initial = _fingerprint;
-    if (_embedded) {
-      for (final controller in [_medium, _percent, _vehicle]) {
-        controller.addListener(_checkDirty);
-      }
+    for (final controller in [_medium, _percent, _vehicle]) {
+      controller.addListener(_onInput);
     }
+  }
+
+  void _onInput() {
+    if (_mediumError != null || _percentError != null || _mergeError != null) {
+      final validation = _validate();
+      setState(() {
+        if (_mediumError != null) _mediumError = validation.primary;
+        if (_percentError != null) _percentError = validation.secondary;
+        _mergeError = null;
+      });
+    }
+    _checkDirty();
   }
 
   void _checkDirty() {
@@ -122,7 +132,7 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
 
   void _edit(VoidCallback change) {
     setState(change);
-    _checkDirty();
+    _onInput();
   }
 
   void _restore() {
@@ -135,7 +145,12 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
   }
 
   void _fill(AssayCondition? condition) {
-    _mediumAction = _vehicleAction = ConditionEditAction.change;
+    _mediumAction = ConditionEditAction.change;
+    _vehicleAction = condition != null &&
+            condition.vehicle == null &&
+            condition.vehiclePercent == 0
+        ? ConditionEditAction.clear
+        : ConditionEditAction.change;
     _mergeError = null;
     _medium.text = condition?.medium ?? '';
     _percent.text = condition?.vehiclePercent.toString() ?? '';
@@ -232,26 +247,53 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
     }
   }
 
-  Future<void> _apply() async {
-    if (_closing) return;
+  ({String? primary, String? secondary, AssayConditionDraft? draft})
+      _validate() {
     final medium = _medium.text.trim();
     final text = _percent.text.trim();
     final percent = double.tryParse(text);
+    final mediumError =
+        _mediumAction == ConditionEditAction.change && medium.isEmpty
+            ? '배지/버퍼를 입력해주세요.'
+            : null;
+    final percentError = _vehicleAction != ConditionEditAction.change
+        ? null
+        : percent == null || !percent.isFinite || percent < 0 || percent > 100
+            ? '최종 용매 비율을 0~100 사이 숫자로 입력해주세요.'
+            : _vehicle.text.trim().isEmpty && percent != 0
+                ? '용매 이름이 없으면 비율은 0이어야 합니다. 용매 이름도 확인해주세요.'
+                : null;
+    if (mediumError != null || percentError != null) {
+      return (primary: mediumError, secondary: percentError, draft: null);
+    }
+    return (
+      primary: null,
+      secondary: null,
+      draft: AssayConditionDraft.patch(
+          AssayCondition(
+              medium: medium,
+              vehiclePercent: _vehicleAction == ConditionEditAction.clear
+                  ? 0
+                  : percent ?? 0,
+              vehicle: _vehicleAction == ConditionEditAction.clear ||
+                      _vehicle.text.trim().isEmpty
+                  ? null
+                  : _vehicle.text.trim()),
+          mediumAction: _mediumAction,
+          vehicleAction: _vehicleAction)
+    );
+  }
+
+  Future<void> _apply() async {
+    if (_closing) return;
+    final validation = _validate();
+    final draft = validation.draft;
     setState(() {
-      _mediumError =
-          _mediumAction == ConditionEditAction.change && medium.isEmpty
-              ? '배지/버퍼를 입력해주세요.'
-              : null;
+      _mediumError = validation.primary;
+      _percentError = validation.secondary;
       _mergeError = null;
-      _percentError = _vehicleAction != ConditionEditAction.change
-          ? null
-          : percent == null || !percent.isFinite || percent < 0 || percent > 100
-              ? '최종 용매 비율을 0~100 사이 숫자로 입력해주세요.'
-              : _vehicle.text.trim().isEmpty && percent != 0
-                  ? '용매 이름이 없으면 비율은 0이어야 합니다. 용매 이름도 확인해주세요.'
-                  : null;
     });
-    if (_mediumError != null || _percentError != null) {
+    if (draft == null) {
       (_mediumError != null ? _mediumFocus : _percentFocus).requestFocus();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -266,14 +308,6 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
       });
       return;
     }
-    final draft = AssayConditionDraft.patch(
-        AssayCondition(
-            medium: medium,
-            vehiclePercent: percent ?? 0,
-            vehicle:
-                _vehicle.text.trim().isEmpty ? null : _vehicle.text.trim()),
-        mediumAction: _mediumAction,
-        vehicleAction: _vehicleAction);
     try {
       for (final well in widget.wells) {
         draft.applyTo(well.assayCondition);
@@ -295,38 +329,33 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final fields = SingleChildScrollView(
-      controller: _scroll,
+    final preview = ConditionPreview<AssayCondition>(
+      key: const ValueKey('assay-change-preview'),
+      wells: widget.wells,
+      inputs: [_medium, _percent, _vehicle],
+      read: (well) => well.assayCondition,
+      edit: () => _validate().draft?.applyTo,
+    );
+    final fields = Padding(
       padding: _embedded
           ? const EdgeInsets.fromLTRB(2, 10, 8, 4)
-          : const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          : const EdgeInsets.fromLTRB(20, 12, 20, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_embedded && widget.available.isNotEmpty)
+          if (_mixed)
+            const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text('서로 다른 배지·용매 조건이 선택되었습니다. 바꿀 항목만 선택하세요.')),
+          if (widget.available.isNotEmpty)
             ConditionPicker<AssayCondition>(
               key: const ValueKey('reuse-assay-condition'),
+              quickAccess: !_embedded,
               available: widget.available,
               label: (condition) => condition.label,
               onSelected: (condition) => _edit(() => _fill(condition)),
             ),
-          if (!_embedded) ...[
-            Row(children: [
-              Expanded(
-                  child: Text('배지·용매 조건 · ${widget.wells.length}개 well',
-                      style: Theme.of(context).textTheme.titleLarge)),
-              IconButton(
-                  key: const ValueKey('close-assay-condition'),
-                  tooltip: '닫기',
-                  onPressed: _close,
-                  icon: const Icon(Icons.close)),
-            ]),
-            Text(widget.wells.map((w) => w.label).join(', '),
-                maxLines: 3, overflow: TextOverflow.ellipsis),
-            const SizedBox(height: 12),
-          ],
-          if (!_embedded ||
-              widget.wells.any((w) => w.assayCondition != null)) ...[
+          if (_mixed) ...[
             conditionEditAction(
                 field: '배지 적용',
                 keyName: 'assay-medium-action',
@@ -349,12 +378,27 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
                       errorText: _mediumError,
                       errorMaxLines: 2))),
           const SizedBox(height: 12),
-          conditionEditAction(
-              field: '용매·비율 적용',
-              keyName: 'assay-vehicle-action',
-              value: _vehicleAction,
-              clearLabel: '용매 없음 (0%)',
-              onChanged: (v) => _edit(() => _vehicleAction = v)),
+          if (_mixed)
+            conditionEditAction(
+                field: '용매·비율 적용',
+                keyName: 'assay-vehicle-action',
+                value: _vehicleAction,
+                clearLabel: '용매 없음 (0%)',
+                onChanged: (v) => _edit(() => _vehicleAction = v))
+          else
+            Align(
+                alignment: Alignment.centerLeft,
+                child: FilterChip(
+                  key: const ValueKey('assay-no-vehicle'),
+                  label: const Text('용매 없음 (0%)'),
+                  selected: _vehicleAction == ConditionEditAction.clear,
+                  onSelected: (selected) => _edit(() {
+                    _percentError = null;
+                    _vehicleAction = selected
+                        ? ConditionEditAction.clear
+                        : ConditionEditAction.change;
+                  }),
+                )),
           const SizedBox(height: 8),
           if (_vehicleAction == ConditionEditAction.change) ...[
             Container(
@@ -380,39 +424,13 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
                 ? '각 well의 기존 용매 이름·비율을 유지합니다.'
                 : '용매 없음 (0%)으로 기록합니다.'),
           const SizedBox(height: 12),
-          if (_embedded)
-            const Text('용매 미지정과 용매 없음(0%)은 구분하여 기록합니다.')
-          else ...[
-            const Text(
-                'well의 최종 배지/버퍼와 용매 비율(% v/v)을 직접 기록합니다. 용매가 없으면 위에서 용매 없음 (0%)을 선택하세요. 농도·부피에서 자동 계산하거나 배지 성분을 추정하지 않습니다.'),
-            const Text('이름·비율이 정확히 같은 조건끼리 분석합니다. 조건 미지정은 용매 없음과 다릅니다.'),
-          ],
-          if (_mixed)
-            const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                    '서로 다른 배지·용매 조건이 선택되었습니다. 기본은 기존 값 유지이며 변경할 항목만 선택하세요.')),
-          if (!_embedded && widget.available.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text('이 Plate의 조건 불러오기'),
-            Wrap(spacing: 8, children: [
-              for (final condition in widget.available)
-                ActionChip(
-                    label: Text(condition.label),
-                    onPressed: () => _edit(() => _fill(condition)))
-            ]),
-          ],
-          const SizedBox(height: 16),
+          const Text('용매 미지정과 용매 없음(0%)은 구분하여 기록합니다.'),
+          const SizedBox(height: 8),
           if (_mergeError != null)
             Container(
                 key: _mergeErrorField,
                 child: Text(_mergeError!,
                     key: const ValueKey('assay-partial-error'))),
-          if (!_embedded)
-            FilledButton(
-                key: const ValueKey('apply-assay-condition'),
-                onPressed: _apply,
-                child: const Text('선택 well에 적용')),
           if (widget.wells.any((w) => w.assayCondition != null))
             TextButton(
                 key: const ValueKey('clear-assay-condition'),
@@ -427,7 +445,8 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
         onApply: _apply,
         onReset: _dirty ? () => _edit(_restore) : null,
         saving: _saving,
-        child: fields,
+        preview: preview,
+        child: SingleChildScrollView(controller: _scroll, child: fields),
       );
     }
     return PopScope(
@@ -435,13 +454,14 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding:
-              EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: fields,
-        ),
+      child: ConditionEntrySheet(
+        kind: 'assay',
+        title: '배지·용매 조건',
+        wells: widget.wells,
+        preview: preview,
+        onApply: _apply,
+        onClose: _close,
+        child: fields,
       ),
     );
   }

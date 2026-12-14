@@ -212,7 +212,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (single) ...[
-              _details(wells.single),
+              _details(plate, wells.single),
               if (editable) _resultEntry(plate, wells.single),
             ] else if (wells.isEmpty) ...[
               const SizedBox(height: 14),
@@ -328,7 +328,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
             onPressed: _locked ? null : action,
           ));
 
-  Widget _details(Well well) {
+  Widget _details(Plate plate, Well well) {
     Widget field(String name, String value) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(children: [
@@ -344,8 +344,8 @@ extension _DesktopPlate on _PlateEditorScreenState {
           ]),
         );
     return Column(children: [
-      field('세포 조건', well.cellCondition?.label ?? '미지정'),
-      field('배지 조건', well.assayCondition?.label ?? '미지정'),
+      field(_cellLabel(plate, well), well.cellCondition?.label ?? '미지정'),
+      field(_mediumLabel(plate, well), well.assayCondition?.label ?? '미지정'),
       field(
           '입력 상태',
           !well.isUsed

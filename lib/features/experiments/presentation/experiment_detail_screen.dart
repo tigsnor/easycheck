@@ -131,7 +131,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   final _plateGuard = WorkspaceExitGuard();
   PlateEditorScreen? _desktopPlate;
-  Future<Plate?>? _desktopSummary;
+  Future<Plate?>? _plateSummary;
+  Future<Plate?> get _readSummary =>
+      _plateSummary ??= (widget.plateRepository ?? const FilePlateRepository())
+          .loadPlate(widget.experiment.id);
   bool _confirmingExit = false;
   bool _allowPop = false;
   DateTime? _lastSavedAt;
@@ -139,7 +142,6 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   String? _titleError;
   String _completionReviewNote = '';
   late int _section;
-  int _resultSummaryVersion = 0;
 
   @override
   void initState() {
@@ -403,14 +405,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      if (_desktopPlate != null) _desktopSummary = null;
+      if (_desktopPlate != null) _plateSummary = null;
       _desktopPlate = null;
       _section = index;
       _lastFinishedTaskMessage = null;
     });
   }
 
-  void _refreshSummary() => setState(() => _desktopSummary = null);
+  void _refreshSummary() => setState(() => _plateSummary = null);
 
   Widget _typeField() => DropdownButtonFormField<String>(
         key: ValueKey('experiment-type-$_typeFieldEpoch-$_experimentType'),
@@ -504,16 +506,29 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         ),
       );
 
-  Widget _cellCountField() => TextField(
-        controller: _cellCountController,
-        enabled: _editingEnabled,
-        decoration: const InputDecoration(
-          labelText: '세포수',
-          hintText: '예: hek293: 1×10^6/ml',
-          helperText: '노트 전체 참고용입니다. well별 세포 종류·농도는 Plate의 세포 조건에서 지정하세요.',
-          helperMaxLines: 3,
-        ),
-      );
+  Widget _cellCountField(AsyncSnapshot<Plate?> snapshot) {
+    final plate = snapshot.data;
+    final cells =
+        plate?.wells.map((w) => w.cellCondition).nonNulls.toSet().length ?? 0;
+    final media =
+        plate?.wells.map((w) => w.assayCondition).nonNulls.toSet().length ?? 0;
+    final status = snapshot.connectionState != ConnectionState.done
+        ? 'Plate 조건 확인 중…'
+        : snapshot.hasError
+            ? 'Plate 조건을 불러오지 못했습니다.'
+            : 'Plate에 지정된 조건 · 세포 $cells개 · 배지 $media개';
+    return TextField(
+      key: const ValueKey('note-cell-reference'),
+      controller: _cellCountController,
+      enabled: _editingEnabled,
+      decoration: InputDecoration(
+        labelText: '세포 정보 · 노트 참고용',
+        hintText: '실험 전체에 관한 참고 메모',
+        helperText: '이 메모는 well에 적용되지 않습니다.\n$status',
+        helperMaxLines: 5,
+      ),
+    );
+  }
 
   Widget _resourceCard() => _ExperimentResourcesCard(
         desktop: widget.exitGuard != null,
@@ -576,7 +591,15 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                 const SizedBox(height: 12),
                 _researcherField(),
                 const SizedBox(height: 12),
-                _cellCountField(),
+                FutureBuilder<Plate?>(
+                    future: _readSummary,
+                    builder: (context, snapshot) => Column(children: [
+                          _cellCountField(snapshot),
+                          if (snapshot.hasError)
+                            TextButton(
+                                onPressed: _refreshSummary,
+                                child: const Text('Plate 조건 다시 불러오기')),
+                        ])),
               ],
             ),
           ),
@@ -638,9 +661,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   List<Widget> _resultsContent() => [
         ExperimentResultSummary(
-          key: ValueKey('result-summary-$_resultSummaryVersion'),
-          experimentId: widget.experiment.id,
-          repository: widget.plateRepository ?? const FilePlateRepository(),
+          plate: _readSummary,
+          onRefresh: _refreshSummary,
         ),
         const SizedBox(height: 12),
         FilledButton.icon(
@@ -776,8 +798,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         _pendingProtocolType = null;
         _savingProtocol = false;
         _lastFinishedTaskMessage = null;
-        _desktopSummary = null;
-        _resultSummaryVersion++;
+        _plateSummary = null;
       });
     } on Object catch (error) {
       if (!mounted) return;
@@ -920,7 +941,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => plateEditor),
     );
-    if (mounted) setState(() => _resultSummaryVersion++);
+    if (mounted) _refreshSummary();
   }
 
   bool get _hasEditedSavedProtocol {

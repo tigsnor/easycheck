@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:easycheck/features/experiments/domain/experiment.dart';
 import 'package:easycheck/features/experiments/presentation/experiment_detail_screen.dart';
 import 'package:easycheck/features/plates/data/plate_repository.dart';
+import 'package:easycheck/features/plates/domain/assay_condition.dart';
+import 'package:easycheck/features/plates/domain/cell_condition.dart';
 import 'package:easycheck/features/plates/domain/plate.dart';
 import 'package:easycheck/features/plates/presentation/plate_editor_screen.dart';
 import 'package:easycheck/shared/presentation/workspace_exit_guard.dart';
@@ -68,6 +70,71 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(target);
     await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+      'mobile shares Plate reads and refreshes both tabs without losing the memo',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: ExperimentDetailScreen(
+            experiment: original,
+            plateRepository: plates,
+            onChanged: (note) async => saved.add(note))));
+    await tester.pumpAndSettle();
+    final field = key('note-cell-reference');
+    await tester.enterText(field, 'reference');
+    await tab(tester, 'results');
+    expect(plates.reads, 1);
+    final plate = plates.plate;
+    plates.plate = plate.copyWith(wells: [
+      plate.wells.first.copyWith(
+          cellCondition: const CellCondition(name: 'A'), resultValue: 0),
+      ...plate.wells.skip(1),
+    ]);
+    await tap(tester, find.byTooltip('현황 다시 불러오기'));
+    expect(find.text('입력 대상 1개 중 1개 완료 · 0개 남음'), findsOneWidget);
+    await tab(tester, 'design');
+    expect(plates.reads, 2);
+    expect(tester.widget<TextField>(field).decoration!.helperText,
+        contains('세포 1개 · 배지 0개'));
+    expect(tester.widget<TextField>(field).controller!.text, 'reference');
+    expect(saved, isEmpty);
+  });
+
+  for (final desktop in [true, false]) {
+    testWidgets(
+        'reference memo counts distinct active conditions without reloading on typing, desktop=$desktop',
+        (tester) async {
+      const cell = CellCondition(name: 'A');
+      const medium = AssayCondition(medium: 'X', vehiclePercent: 0);
+      final plate = plates.plate;
+      plates.plate = plate.copyWith(cellOrder: const [
+        CellCondition(name: 'unused')
+      ], wells: [
+        plate.wells[0].copyWith(cellCondition: cell, assayCondition: medium),
+        plate.wells[1].copyWith(cellCondition: cell, assayCondition: medium),
+        plate.wells[2].copyWith(cellCondition: const CellCondition(name: 'B')),
+        ...plate.wells.skip(3),
+      ]);
+      if (desktop) {
+        await open(tester);
+      } else {
+        await tester.pumpWidget(MaterialApp(
+            home: ExperimentDetailScreen(
+                experiment: original,
+                plateRepository: plates,
+                onChanged: (note) async => saved.add(note))));
+        await tester.pumpAndSettle();
+      }
+      final field = key('note-cell-reference');
+      expect(tester.widget<TextField>(field).decoration!.helperText,
+          contains('세포 2개 · 배지 1개'));
+      await tester.enterText(field, 'reference');
+      await tester.pumpAndSettle();
+      expect(plates.reads, 1);
+      expect(saved, isEmpty);
+      expect(plates.plate.wells[0].cellCondition, cell);
+    });
   }
 
   testWidgets(

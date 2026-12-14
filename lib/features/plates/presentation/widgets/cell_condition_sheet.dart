@@ -109,11 +109,21 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     super.initState();
     _restore();
     _initial = _fingerprint;
-    if (_embedded) {
-      for (final controller in [_name, _density, _exponent]) {
-        controller.addListener(_checkDirty);
-      }
+    for (final controller in [_name, _density, _exponent]) {
+      controller.addListener(_onInput);
     }
+  }
+
+  void _onInput() {
+    if (_nameError != null || _densityError != null || _mergeError != null) {
+      final validation = _validate();
+      setState(() {
+        if (_nameError != null) _nameError = validation.primary;
+        if (_densityError != null) _densityError = validation.secondary;
+        _mergeError = null;
+      });
+    }
+    _checkDirty();
   }
 
   void _checkDirty() {
@@ -126,7 +136,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
 
   void _edit(VoidCallback change) {
     setState(change);
-    _checkDirty();
+    _onInput();
   }
 
   void _restore() {
@@ -144,7 +154,10 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
   }
 
   void _fill(CellCondition? condition) {
-    _nameAction = _quantityAction = ConditionEditAction.change;
+    _nameAction = ConditionEditAction.change;
+    _quantityAction = _mixed && condition != null && condition.density == null
+        ? ConditionEditAction.clear
+        : ConditionEditAction.change;
     _mergeError = null;
     _name.text = condition?.name ?? '';
     _density.text = condition?.density?.toString() ?? '';
@@ -242,29 +255,54 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     }
   }
 
-  Future<void> _apply() async {
-    if (_closing) return;
+  ({String? primary, String? secondary, CellConditionDraft? draft})
+      _validate() {
     final name = _name.text.trim();
     double? density;
-    String? error;
+    String? densityError;
     try {
       if (_quantityAction == ConditionEditAction.change) {
         density = CellNumber.parse(_density.text, _exponent.text);
-        if (density != null && _unit == null) {
-          error = '서로 다른 단위가 있습니다. 적용할 세포 단위를 선택해주세요.';
+        if (_mixed &&
+            density == null &&
+            widget.wells.any((well) => well.cellCondition?.density != null)) {
+          densityError = '수치를 입력하거나 수치·단위 해제를 선택해주세요.';
+        } else if (density != null && _unit == null) {
+          densityError = '서로 다른 단위가 있습니다. 적용할 세포 단위를 선택해주세요.';
         }
       }
     } on FormatException {
-      error = '0 이상의 숫자와 정수 지수를 확인해주세요. 일반 숫자는 지수를 비워둡니다.';
+      densityError = '0 이상의 숫자와 정수 지수를 확인해주세요. 일반 숫자는 지수를 비워둡니다.';
     }
+    final nameError = _nameAction == ConditionEditAction.change && name.isEmpty
+        ? '세포 종류를 입력해주세요.'
+        : null;
+    if (nameError != null || densityError != null) {
+      return (primary: nameError, secondary: densityError, draft: null);
+    }
+    return (
+      primary: null,
+      secondary: null,
+      draft: CellConditionDraft.patch(
+          CellCondition(
+              name: name,
+              density: density,
+              unit: density == null ? null : _unit),
+          nameAction: _nameAction,
+          quantityAction: _quantityAction)
+    );
+  }
+
+  Future<void> _apply() async {
+    if (_closing) return;
+    final validation = _validate();
+    final draft = validation.draft;
     setState(() {
-      _nameError = _nameAction == ConditionEditAction.change && name.isEmpty
-          ? '세포 종류를 입력해주세요.'
-          : null;
+      _nameError = validation.primary;
+      _densityError = validation.secondary;
       _mergeError = null;
-      _densityError = error;
     });
-    if (_nameError != null || _densityError != null) {
+    if (draft == null) {
       (_nameError != null ? _nameFocus : _densityFocus).requestFocus();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -279,11 +317,6 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
       });
       return;
     }
-    final draft = CellConditionDraft.patch(
-        CellCondition(
-            name: name, density: density, unit: density == null ? null : _unit),
-        nameAction: _nameAction,
-        quantityAction: _quantityAction);
     try {
       for (final well in widget.wells) {
         draft.applyTo(well.cellCondition);
@@ -334,38 +367,33 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final fields = SingleChildScrollView(
-      controller: _scroll,
+    final preview = ConditionPreview<CellCondition>(
+      key: const ValueKey('cell-change-preview'),
+      wells: widget.wells,
+      inputs: [_name, _density, _exponent],
+      read: (well) => well.cellCondition,
+      edit: () => _validate().draft?.applyTo,
+    );
+    final fields = Padding(
       padding: _embedded
           ? const EdgeInsets.fromLTRB(2, 10, 8, 4)
-          : const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          : const EdgeInsets.fromLTRB(20, 12, 20, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_embedded && widget.available.isNotEmpty)
+          if (_mixed)
+            const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text('서로 다른 세포 조건이 선택되었습니다. 바꿀 항목만 선택하세요.')),
+          if (widget.available.isNotEmpty)
             ConditionPicker<CellCondition>(
               key: const ValueKey('reuse-cell-condition'),
+              quickAccess: !_embedded,
               available: widget.available,
               label: (condition) => condition.label,
               onSelected: (condition) => _edit(() => _fill(condition)),
             ),
-          if (!_embedded) ...[
-            Row(children: [
-              Expanded(
-                  child: Text('세포 조건 · ${widget.wells.length}개 well',
-                      style: Theme.of(context).textTheme.titleLarge)),
-              IconButton(
-                  key: const ValueKey('close-cell-condition'),
-                  tooltip: '닫기',
-                  onPressed: _close,
-                  icon: const Icon(Icons.close)),
-            ]),
-            Text(widget.wells.map((w) => w.label).join(', '),
-                maxLines: 3, overflow: TextOverflow.ellipsis),
-            const SizedBox(height: 12),
-          ],
-          if (!_embedded ||
-              widget.wells.any((w) => w.cellCondition != null)) ...[
+          if (_mixed) ...[
             conditionEditAction(
                 field: '세포 종류 적용',
                 keyName: 'cell-name-action',
@@ -388,8 +416,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
                       errorText: _nameError,
                       errorMaxLines: 2))),
           const SizedBox(height: 12),
-          if (!_embedded ||
-              widget.wells.any((w) => w.cellCondition != null)) ...[
+          if (_mixed) ...[
             conditionEditAction(
                 field: '세포 수치·단위 적용',
                 keyName: 'cell-quantity-action',
@@ -435,37 +462,13 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
                 ? '각 well의 기존 세포 수치·단위를 유지합니다.'
                 : '세포 수치·단위를 해제합니다. 세포 종류는 위에서 선택한 방식대로 적용합니다.'),
           const SizedBox(height: 12),
-          if (_embedded)
-            const Text('단위 선택만으로는 수치가 자동 환산되지 않습니다.')
-          else
-            const Text(
-                'cells/mL는 현탁액 농도, cells/well은 well당 파종 수입니다. 단위 선택만으로는 환산하지 않습니다. 환산하려면 파종 부피로 단위 환산을 사용하세요. 약물 처리 농도는 별도로 유지됩니다.'),
-          if (_mixed)
-            const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child:
-                    Text('서로 다른 세포 조건이 선택되었습니다. 기본은 기존 값 유지이며 변경할 항목만 선택하세요.')),
-          if (!_embedded && widget.available.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const Text('이 Plate의 조건 불러오기'),
-            Wrap(spacing: 8, children: [
-              for (final condition in widget.available)
-                ActionChip(
-                    label: Text(condition.label),
-                    onPressed: () => _edit(() => _fill(condition)))
-            ]),
-          ],
-          const SizedBox(height: 16),
+          const Text('단위 선택만으로는 수치가 자동 환산되지 않습니다.'),
+          const SizedBox(height: 8),
           if (_mergeError != null)
             Container(
                 key: _mergeErrorField,
                 child: Text(_mergeError!,
                     key: const ValueKey('cell-partial-error'))),
-          if (!_embedded)
-            FilledButton(
-                key: const ValueKey('apply-cell-condition'),
-                onPressed: _apply,
-                child: const Text('선택 well에 적용')),
           if (widget.wells.any((w) => w.cellCondition != null))
             TextButton(
                 key: const ValueKey('clear-cell-condition'),
@@ -480,7 +483,8 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
         onApply: _apply,
         onReset: _dirty ? () => _edit(_restore) : null,
         saving: _saving,
-        child: fields,
+        preview: preview,
+        child: SingleChildScrollView(controller: _scroll, child: fields),
       );
     }
     return PopScope(
@@ -488,13 +492,14 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding:
-              EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: fields,
-        ),
+      child: ConditionEntrySheet(
+        kind: 'cell',
+        title: '세포 조건',
+        wells: widget.wells,
+        preview: preview,
+        onApply: _apply,
+        onClose: _close,
+        child: fields,
       ),
     );
   }

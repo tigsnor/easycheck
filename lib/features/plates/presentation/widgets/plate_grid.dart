@@ -923,7 +923,8 @@ class _PlateGridState extends State<PlateGrid> {
                     decoration: BoxDecoration(
                         color: entries[i].color,
                         borderRadius: BorderRadius.circular(6)),
-                    child: Text('$prefix${entries[i].number}',
+                    child: Text(
+                        '${_showCells ? '세포' : '배지'} ${entries[i].number}',
                         style: TextStyle(
                             color: readableForeground(entries[i].color),
                             fontWeight: FontWeight.w700))),

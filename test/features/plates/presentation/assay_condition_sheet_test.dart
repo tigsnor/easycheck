@@ -59,6 +59,39 @@ void main() {
   }
 
   testWidgets(
+      'simple entry keeps missing distinct from explicit zero and restores typed values',
+      (tester) async {
+    final repo = await open(tester);
+    await edit(tester, 'well-A1');
+    expect(key('assay-medium-action'), findsNothing);
+    expect(key('assay-vehicle-action'), findsNothing);
+    await tester.enterText(key('assay-medium-input'), 'M');
+    await tester.pump();
+    expect(find.text('선택 1칸 · 입력 확인 필요'), findsOneWidget);
+    await tester.enterText(key('assay-vehicle-input'), 'V');
+    await tester.enterText(key('assay-percent-input'), '1');
+    await tap(tester, key('assay-no-vehicle'));
+    expect(key('assay-percent-input'), findsNothing);
+    expect(find.text('변경 1칸 · 유지 0칸'), findsOneWidget);
+    await tap(tester, key('assay-no-vehicle'));
+    expect(
+        tester.widget<TextField>(key('assay-vehicle-input')).controller!.text,
+        'V');
+    expect(
+        tester.widget<TextField>(key('assay-percent-input')).controller!.text,
+        '1');
+    await tap(tester, key('assay-no-vehicle'));
+    expect(repo.saveCount, 0);
+    await tap(tester, key('apply-assay-condition'));
+    expect(repo.plate!.wells.first.assayCondition,
+        const AssayCondition(medium: 'M', vehiclePercent: 0));
+    expect(repo.plate!.wells[1].assayCondition, isNull);
+    await tap(tester, key('assign-assay-condition-action'));
+    expect(tester.widget<FilterChip>(key('assay-no-vehicle')).selected, isTrue);
+    expect(find.text('변경 0칸 · 유지 1칸'), findsOneWidget);
+  });
+
+  testWidgets(
       'assigns row environments, reuses conditions, and preserves cells and treatment',
       (tester) async {
     final original = assayPlate().copyWith(wells: [

@@ -34,9 +34,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
             child: FutureBuilder<Plate?>(
               // Reuse the read while typing and changing note tabs. Leaving
               // the Plate, a manual refresh or a note reload invalidates it.
-              future: _desktopSummary ??=
-                  (widget.plateRepository ?? const FilePlateRepository())
-                      .loadPlate(widget.experiment.id),
+              future: _readSummary,
               builder: (context, snapshot) => _noteBody(snapshot),
             ),
           ),
@@ -194,7 +192,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     final plate = loaded ? snapshot.data : null;
     final progress = _progressCard(plate, loaded, snapshot.hasError);
     final (left, right) = switch (_section) {
-      0 => ([_basicInfo()], [_resourceCard(), progress]),
+      0 => ([_basicInfo(snapshot)], [_resourceCard(), progress]),
       1 => ([_checklist(), progress], [_memoCard()]),
       _ => (
           [
@@ -232,7 +230,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     );
   }
 
-  Widget _basicInfo() => _NoteCard(children: [
+  Widget _basicInfo(AsyncSnapshot<Plate?> snapshot) => _NoteCard(children: [
         const Text('기본 정보', style: _noteHeading),
         _noteDivider,
         TextField(
@@ -251,7 +249,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
           Expanded(child: _typeField()),
           Expanded(child: _statusField()),
         ]),
-        _cellCountField(),
+        _cellCountField(snapshot),
         _noteDivider,
         Row(children: [
           const Expanded(child: Text('단계 구성', style: _noteHeading)),

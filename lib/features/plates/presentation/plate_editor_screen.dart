@@ -1256,6 +1256,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           child: _WellDetailCard(
+            plate: _plate!,
             well: _selectedWell,
             group: _selectedGroup,
             onExclusionReview: () {
@@ -4261,14 +4262,24 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
   }
 }
 
+String _cellLabel(Plate plate, Well well) => well.cellCondition == null
+    ? '세포 조건'
+    : '세포 ${plate.cellOrder.indexOf(well.cellCondition!) + 1}';
+
+String _mediumLabel(Plate plate, Well well) => well.assayCondition == null
+    ? '배지 조건'
+    : '배지 ${plate.mediumOrder.indexOf(well.assayCondition!) + 1}';
+
 class _WellDetailCard extends StatelessWidget {
   const _WellDetailCard({
+    required this.plate,
     required this.well,
     required this.group,
     required this.onEdit,
     required this.onExclusionReview,
   });
 
+  final Plate plate;
   final Well? well;
   final WellGroup? group;
   final VoidCallback? onEdit;
@@ -4303,8 +4314,10 @@ class _WellDetailCard extends StatelessWidget {
                   onPressed: onExclusionReview,
                   icon: const Icon(Icons.rule_outlined),
                   label: const Text('이 well 제외 이력·분석 비교')),
-              Text('세포 조건 · ${selected.cellCondition?.label ?? '미지정'}'),
-              Text('배지·용매 · ${selected.assayCondition?.label ?? '미지정'}'),
+              Text(
+                  '${_cellLabel(plate, selected)} · ${selected.cellCondition?.label ?? '미지정'}'),
+              Text(
+                  '${_mediumLabel(plate, selected)} · ${selected.assayCondition?.label ?? '미지정'}'),
               const SizedBox(height: 10),
               Text(
                 selected.resultValue == null

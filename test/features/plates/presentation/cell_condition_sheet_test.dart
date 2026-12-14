@@ -54,6 +54,47 @@ void main() {
   }
 
   testWidgets(
+      'phone keeps the selected range, change count and apply visible above the keyboard',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final repo = await open(tester);
+    await edit(tester, 'row-header-A');
+    expect(key('cell-name-action'), findsNothing);
+    expect(key('cell-quantity-action'), findsNothing);
+    await tester.enterText(key('cell-name-input'), 'Test');
+    await tester.enterText(key('cell-density-input'), '0');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+    for (final item in [
+      find.text('12칸 · A1–A12'),
+      find.text('변경 12칸 · 유지 0칸'),
+      key('apply-cell-condition')
+    ]) {
+      expect(item.hitTestable(), findsOneWidget);
+      expect(tester.getRect(item).bottom, lessThanOrEqualTo(524));
+    }
+    expect(repo.saveCount, 0);
+    await tap(tester, key('apply-cell-condition'));
+    expect(repo.plate!.wells.take(12).map((w) => w.cellCondition!.density),
+        everyElement(0));
+  });
+
+  testWidgets(
+      'mixed quantities cannot be cleared by selecting change with no value',
+      (tester) async {
+    final repo = await open(tester, plate: cellPlate());
+    await edit(tester, 'row-header-A');
+    expect(find.text('변경 0칸 · 유지 12칸'), findsOneWidget);
+    await tap(tester, key('cell-quantity-action'));
+    await tap(tester, find.text('입력값으로 변경').last);
+    await tap(tester, key('apply-cell-condition'));
+    expect(find.textContaining('수치·단위 해제를 선택'), findsOneWidget);
+    expect(repo.saveCount, 0);
+  });
+
+  testWidgets(
       'split exponent previews and stores selected cell quantity without changing unit',
       (tester) async {
     final repo = await open(tester);
@@ -228,6 +269,7 @@ void main() {
         ]));
     await edit(tester, 'row-header-A');
     await tap(tester, find.widgetWithText(ActionChip, hekLow.label));
+    expect(find.text('변경 11칸 · 유지 1칸'), findsOneWidget);
     await tap(tester, key('apply-cell-condition'));
     expect(find.text('세포 C1 · 11개 well 변경'), findsOneWidget);
   });
