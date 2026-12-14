@@ -79,6 +79,7 @@ class PlateEditorScreen extends StatefulWidget {
     this.exitGuard,
     this.initialPosition,
     this.initialResultsView = false,
+    this.openMissingResultsOnLoad = false,
     this.openAnalysisOnLoad = false,
     PlateRepository? repository,
     DocumentExchangeService? documentExchangeService,
@@ -99,6 +100,7 @@ class PlateEditorScreen extends StatefulWidget {
   final WorkspaceExitGuard? exitGuard;
   final WellPosition? initialPosition;
   final bool initialResultsView;
+  final bool openMissingResultsOnLoad;
   final bool openAnalysisOnLoad;
   final PlateRepository repository;
   final DocumentExchangeService documentExchangeService;
@@ -165,7 +167,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     widget.exitGuard?.onExit = _requestDesktopExit;
     _editorController = PlateEditorController(
         initialView:
-            widget.initialResultsView ? PlateView.results : PlateView.cells)
+            widget.initialResultsView || widget.openMissingResultsOnLoad
+                ? PlateView.results
+                : PlateView.cells)
       ..addListener(_onEditorChanged);
     _loadPlate();
   }
@@ -497,6 +501,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                             ),
                             const SizedBox(height: 18),
                             PlateGrid(
+                              missingResultAction:
+                                  _editorController.view == PlateView.results
+                                      ? _missingResultAction(plate)
+                                      : null,
                               view: _editorController.view,
                               onViewChanged: _editorController.setView,
                               plate: plate,
@@ -751,6 +759,13 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         }
       });
       if (refresh) return;
+      if (widget.openMissingResultsOnLoad && !widget.readOnly) {
+        // The note's snapshot can be older than the Plate just loaded.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openSequentialResults(missingOnly: true);
+        });
+        return;
+      }
       if (widget.openAnalysisOnLoad) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _showPlateAnalysis();
@@ -1498,12 +1513,39 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     );
   }
 
-  Future<void> _openSequentialResults() async {
+  List<Well> _missingTargets(Plate plate) => plate.missingResults(
+      within: _selectedPositions.isEmpty ? null : _selectedPositions);
+
+  Widget? _missingResultAction(Plate plate) {
+    if (widget.readOnly) return null;
+    final targets = _missingTargets(plate);
+    if (targets.isEmpty) {
+      if (_selectedPositions.isEmpty || plate.missingResults().isEmpty) {
+        return null;
+      }
+      return const Text('선택 범위에 미입력 칸이 없습니다. 전체를 보려면 선택을 해제하세요.');
+    }
+    final scope = _selectedPositions.isEmpty ? 'Plate' : '선택 범위';
+    return FilledButton.tonalIcon(
+      key: const ValueKey('plate-fill-missing'),
+      onPressed:
+          _locked ? null : () => _openSequentialResults(missingOnly: true),
+      icon: const Icon(Icons.playlist_add_check, size: 18),
+      label: Text('$scope 미입력 ${targets.length}칸 채우기'),
+    );
+  }
+
+  Future<void> _openSequentialResults({bool missingOnly = false}) async {
     final plate = _plate;
-    if (widget.readOnly || plate == null || _isSaving || _failedPlate != null) {
+    if (widget.readOnly || plate == null || _isLoading || _locked) return;
+    final selectedForEntry = Set<WellPosition>.unmodifiable(missingOnly
+        ? _missingTargets(plate).map((w) => w.position)
+        : _selectedPositions);
+    if (missingOnly && selectedForEntry.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('현재 미입력 칸이 없습니다.')));
       return;
     }
-    final selectedForEntry = Set<WellPosition>.unmodifiable(_selectedPositions);
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     await _showTool<void>(
       context: context,
@@ -1515,13 +1557,16 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         desktop: _desktop,
         plate: plate,
         selectedPositions: selectedForEntry,
+        missingOnly: missingOnly,
         recentUnits: [..._recentResultUnits],
         onFinished: (saved, skipped) {
           if (!mounted || (saved == 0 && skipped == 0)) return;
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
             ..showSnackBar(SnackBar(
-              content: Text('이번 입력 · 저장 $saved개 · 건너뜀 $skipped개'),
+              content: Text(missingOnly
+                  ? '저장 $saved칸 · 미입력 ${selectedForEntry.length - saved}칸 남음'
+                  : '이번 입력 · 저장 $saved개 · 건너뜀 $skipped개'),
               showCloseIcon: true,
             ));
         },
@@ -1537,11 +1582,18 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         start: _selectedPosition ??
             const WellPosition(rowIndex: 0, columnIndex: 0),
         onPositionChanged: (position) {
+          // Keep the original range available for revisiting skipped results.
+          if (missingOnly) return;
           _editorController.clearSelection();
           _editorController.selectWell(position);
         },
         onSave: (updated) async {
           final current = _plate!;
+          if (missingOnly &&
+              (!selectedForEntry.contains(updated.position) ||
+                  !current.wellAt(updated.position).needsResult)) {
+            return false;
+          }
           return _savePlate(
             current.copyWith(wells: [
               for (final well in current.wells)

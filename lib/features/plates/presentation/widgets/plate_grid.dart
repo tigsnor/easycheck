@@ -30,6 +30,7 @@ class PlateGrid extends StatefulWidget {
     required this.onRangeSelected,
     required this.onRectangleSelected,
     this.initialResultsView = false,
+    this.missingResultAction,
     this.desktop = false,
     this.selectionLocked = false,
     this.onEnter,
@@ -51,6 +52,7 @@ class PlateGrid extends StatefulWidget {
   final ValueChanged<WellPosition> onRangeSelected;
   final void Function(WellPosition start, WellPosition end) onRectangleSelected;
   final bool initialResultsView;
+  final Widget? missingResultAction;
 
   /// Uses a bounded workspace and keeps the grid and header controls visible.
   final bool desktop;
@@ -395,6 +397,7 @@ class _PlateGridState extends State<PlateGrid> {
                 '입력 대상 ${progress.target}개 중 ${progress.entered}개 완료 · ${progress.target - progress.entered}개 남음',
                 key: const ValueKey('plate-results-progress')),
             Text('분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개'),
+            if (widget.missingResultAction case final action?) action,
             if (fit) const Text('전체 보기: ● 입력됨 / — 미입력 / × 제외 / · 빈 well'),
             if (units.isNotEmpty) Text('결과 단위: ${units.join(' · ')}'),
             const Text('표시값은 반올림됩니다. 정확한 값과 단위는 well 상세에서 확인하세요.'),

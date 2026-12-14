@@ -398,13 +398,19 @@ extension _DesktopNote on _ExperimentDetailScreenState {
   }
 
   Widget _missingResults(Plate plate) {
-    final missing = plate.wells
-        .where((w) => w.isUsed && !w.excluded && w.resultValue == null);
+    final missing = plate.missingResults();
     return _NoteCard(children: [
       const Text('미입력 위치', style: _noteHeading),
       if (missing.isEmpty)
         const Text('미입력 위치가 없습니다.')
       else ...[
+        if (!_isLocked)
+          FilledButton.tonalIcon(
+            key: const ValueKey('note-fill-missing'),
+            onPressed: _isSaving ? null : _fillMissingResults,
+            icon: const Icon(Icons.playlist_add_check),
+            label: Text('미입력 ${missing.length}칸 채우기'),
+          ),
         const Text('좌표를 누르면 해당 칸으로 이동합니다.'),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final w in missing)

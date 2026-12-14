@@ -75,6 +75,8 @@ class Well {
       excluded ||
       replicateIndex != null;
 
+  bool get needsResult => isUsed && !excluded && resultValue == null;
+
   String get label => position.label;
 
   Map<String, Object?> toJson() {

@@ -663,6 +663,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         ExperimentResultSummary(
           plate: _readSummary,
           onRefresh: _refreshSummary,
+          onFillMissing: _isLocked || _isSaving ? null : _fillMissingResults,
         ),
         const SizedBox(height: 12),
         FilledButton.icon(
@@ -860,8 +861,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     return await _save(showMessage: false) && mounted && !_hasUnsavedChanges;
   }
 
+  Future<void> _fillMissingResults() =>
+      _saveAndOpenPlate(results: true, missingOnly: true);
+
   Future<void> _saveAndOpenPlate(
       {bool results = false,
+      bool missingOnly = false,
       bool analysis = false,
       WellPosition? initialPosition}) async {
     if (_isSaving || _isReloading || _desktopPlate != null) return;
@@ -878,6 +883,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         initialPosition: initialPosition,
         readOnly: _persistedExperiment.isReadOnly,
         results: results,
+        missingOnly: missingOnly,
         analysis: analysis);
   }
 
@@ -918,6 +924,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       {required bool readOnly,
       WellPosition? initialPosition,
       bool results = false,
+      bool missingOnly = false,
       bool analysis = false}) async {
     final desktop = widget.exitGuard != null;
     final plateEditor = PlateEditorScreen(
@@ -928,6 +935,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       cloudSync: _cloudSync,
       initialPosition: initialPosition,
       initialResultsView: results,
+      openMissingResultsOnLoad: missingOnly,
       openAnalysisOnLoad: analysis,
       repository: widget.plateRepository,
       templateRepository: widget.plateTemplateRepository,

@@ -211,6 +211,8 @@ extension _DesktopPlate on _PlateEditorScreenState {
           key: key,
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (view == PlateView.results && !widget.readOnly)
+              if (_missingResultAction(plate) case final action?) action,
             if (single) ...[
               _details(plate, wells.single),
               if (editable) _resultEntry(plate, wells.single),
@@ -369,14 +371,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
         : WellPosition(
             rowIndex: (index + 1) ~/ plate.columnCount,
             columnIndex: (index + 1) % plate.columnCount);
-    final missing = plate.wells
-        .where((w) =>
-            w.isUsed && !w.excluded && w.resultValue == null && w != well)
-        .toList()
-      ..sort((a, b) =>
-          (a.position.rowIndex * plate.columnCount + a.position.columnIndex)
-              .compareTo(b.position.rowIndex * plate.columnCount +
-                  b.position.columnIndex));
+    final missing = plate.missingResults().where((w) => w.position != position);
     final nextMissing = missing
             .where((w) =>
                 w.position.rowIndex * plate.columnCount +

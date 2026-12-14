@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../../plates/domain/plate.dart';
+import '../../../plates/domain/well.dart';
 
 class ExperimentResultSummary extends StatelessWidget {
   const ExperimentResultSummary(
-      {super.key, required this.plate, required this.onRefresh});
+      {super.key,
+      required this.plate,
+      required this.onRefresh,
+      this.onFillMissing});
+  final VoidCallback? onFillMissing;
   final Future<Plate?> plate;
   final VoidCallback onRefresh;
 
@@ -30,6 +35,7 @@ class ExperimentResultSummary extends StatelessWidget {
               }
               final plate = snapshot.data;
               final progress = plate?.resultProgress;
+              final missing = plate?.missingResults() ?? const <Well>[];
               return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -51,7 +57,37 @@ class ExperimentResultSummary extends StatelessWidget {
                       Text(
                           '분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개'),
                       const SizedBox(height: 8),
-                      const Text('입력 대상은 사용 중인 well에서 분석 제외 자리를 뺀 수입니다.'),
+                      if (progress.target > 0)
+                        LinearProgressIndicator(
+                          value: progress.entered / progress.target,
+                          minHeight: 6,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      if (missing.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        if (missing.length <= 6)
+                          Text(
+                              '미입력 위치 · ${missing.map((w) => w.label).join(', ')}')
+                        else
+                          ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            title: Text('미입력 위치 ${missing.length}칸'),
+                            children: [
+                              Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                      missing.map((w) => w.label).join(', '))),
+                            ],
+                          ),
+                        if (onFillMissing != null)
+                          FilledButton.tonalIcon(
+                            key: const ValueKey('note-fill-missing'),
+                            onPressed: onFillMissing,
+                            icon: const Icon(Icons.playlist_add_check),
+                            label: Text('미입력 ${missing.length}칸 채우기'),
+                          ),
+                      ] else if (progress.target == 0)
+                        const Text('입력 대상은 사용 중인 well에서 분석 제외 자리를 뺀 수입니다.'),
                     ],
                   ]);
             }),

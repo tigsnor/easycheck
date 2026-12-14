@@ -258,6 +258,18 @@ class Plate {
   final List<PlateRevision> revisions;
   final List<PlateExclusionEvent> exclusionEvents;
 
+  /// A null scope means the whole Plate. An empty scope has no targets.
+  List<Well> missingResults({Set<WellPosition>? within}) => wells
+      .where((w) =>
+          w.needsResult && (within == null || within.contains(w.position)))
+      .toList()
+    ..sort((a, b) {
+      final row = a.position.rowIndex.compareTo(b.position.rowIndex);
+      return row != 0
+          ? row
+          : a.position.columnIndex.compareTo(b.position.columnIndex);
+    });
+
   ({int target, int entered, int excluded, int unused}) get resultProgress {
     final used = wells.where((well) => well.isUsed).length;
     final excluded = wells.where((well) => well.excluded).length;

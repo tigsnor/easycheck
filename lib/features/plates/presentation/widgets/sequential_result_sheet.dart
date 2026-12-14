@@ -14,6 +14,7 @@ class SequentialResultSheet extends StatefulWidget {
     required this.onSave,
     required this.onPositionChanged,
     this.selectedPositions = const {},
+    this.missingOnly = false,
     this.recentUnits = const [],
     this.onUnitSaved,
     this.onFinished,
@@ -26,7 +27,9 @@ class SequentialResultSheet extends StatefulWidget {
   final bool desktop;
   final bool reviewUnitChangesOnSave;
 
+  /// In missing-only mode these are the exact eligible targets frozen at open.
   final Set<WellPosition> selectedPositions;
+  final bool missingOnly;
   final List<String> recentUnits;
   final ValueChanged<String>? onUnitSaved;
   final void Function(int saved, int skipped)? onFinished;
@@ -105,15 +108,19 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   @override
   void initState() {
     super.initState();
-    final valid = widget.plate.wells.map((w) => w.position).toSet();
+    final valid = widget.plate.wells
+        .where((w) => !widget.missingOnly || w.needsResult)
+        .map((w) => w.position)
+        .toSet();
     _selection =
         Set.unmodifiable(widget.selectedPositions.where(valid.contains));
-    _selectionOnly = _selection.length > 1;
+    _selectionOnly = widget.missingOnly || _selection.length > 1;
     _recentUnits = widget.recentUnits
         .map((u) => u.trim())
         .where((u) => u.isNotEmpty)
         .toSet()
         .toList();
+    if (widget.missingOnly && _selection.isEmpty) return;
     final start = _selectionOnly ? _ordered(_selection).first : widget.start;
     _load(start);
     _value.addListener(_changed);
@@ -179,7 +186,10 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   }
 
   void _advance(WellPosition next) {
-    _back.add(_well.position);
+    // Missing-only entry must never navigate back into a saved result.
+    if (!widget.missingOnly || !_savedWells.containsKey(_well.position)) {
+      _back.add(_well.position);
+    }
     if (_forward.isNotEmpty) _forward.removeLast();
     _load(next);
   }
@@ -193,7 +203,12 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     if (!mounted) return;
     setState(() {
       _forward.add(_well.position);
-      _load(_back.removeLast());
+      final previous = _back.removeLast();
+      if (widget.missingOnly) {
+        _visited.remove(previous);
+        _skipped.remove(previous);
+      }
+      _load(previous);
       _savedLabel = null;
       _skippedLabel = null;
     });
@@ -381,6 +396,11 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.missingOnly && _selection.isEmpty) {
+      return SafeArea(
+          child: TextButton(
+              onPressed: _pop, child: const Text('미입력 칸이 없습니다 · 닫기')));
+    }
     final next = _next;
     return PopScope(
       // Esc can arrive before the first edit has rebuilt the dialog.
@@ -412,28 +432,51 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
           onPressed: _saving ? null : _close,
           icon: const Icon(Icons.close)),
     ]);
+    final remaining = widget.missingOnly
+        ? _ordered(_selection.where((p) => !_savedWells.containsKey(p)))
+        : const <WellPosition>[];
+    final progress = widget.missingOnly
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(
+                '미입력 ${_selection.length}칸 중 ${_savedWells.length}칸 저장 · ${remaining.length}칸 남음',
+                key: const ValueKey('sequential-progress'),
+                style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(
+                value: _savedWells.length / _selection.length,
+                minHeight: 5,
+                borderRadius: BorderRadius.circular(4)),
+            const SizedBox(height: 6),
+            Text(
+                '남은 위치 · ${remaining.take(5).map((p) => p.label).join(', ')}${remaining.length > 5 ? ' 외 ${remaining.length - 5}칸' : ''}',
+                key: const ValueKey('sequential-remaining')),
+          ])
+        : Text('이번 입력: 저장 ${_savedWells.length}개 · 건너뜀 ${_skipped.length}개',
+            key: const ValueKey('sequential-progress'));
     final scope = <Widget>[
-      Text(_selectionOnly
-          ? '선택한 ${_selection.length}개 well만 입력합니다. 선택하지 않은 well은 이동·저장 대상에 포함되지 않습니다.'
-          : '현재 well부터 Plate 끝까지 순서대로 입력합니다. 빈 well과 분석 제외 well도 포함됩니다.'),
-      if (_selection.isNotEmpty)
-        Wrap(spacing: 8, children: [
-          ChoiceChip(
-              key: const ValueKey('sequential-scope-all'),
-              label: const Text('현재부터 끝까지'),
-              selected: !_selectionOnly,
-              onSelected: _saving ? null : (_) => _selectScope(false)),
-          ChoiceChip(
-              key: const ValueKey('sequential-scope-selection'),
-              label: Text('선택한 ${_selection.length}개만'),
-              selected: _selectionOnly,
-              onSelected: _saving ? null : (_) => _selectScope(true)),
-        ]),
-      if (_selectionOnly)
-        Text(_ordered(_selection).map((p) => p.label).join(', '),
-            maxLines: 2, overflow: TextOverflow.ellipsis),
-      Text('이번 입력: 저장 ${_savedWells.length}개 · 건너뜀 ${_skipped.length}개',
-          key: const ValueKey('sequential-progress')),
+      if (widget.missingOnly)
+        const Text('사용 중인 미입력 칸만 이동합니다. 기존 결과와 분석 제외 칸은 건너뜁니다.')
+      else ...[
+        Text(_selectionOnly
+            ? '선택한 ${_selection.length}개 well만 입력합니다. 선택하지 않은 well은 이동·저장 대상에 포함되지 않습니다.'
+            : '현재 well부터 Plate 끝까지 순서대로 입력합니다. 빈 well과 분석 제외 well도 포함됩니다.'),
+        if (_selection.isNotEmpty)
+          Wrap(spacing: 8, children: [
+            ChoiceChip(
+                key: const ValueKey('sequential-scope-all'),
+                label: const Text('현재부터 끝까지'),
+                selected: !_selectionOnly,
+                onSelected: _saving ? null : (_) => _selectScope(false)),
+            ChoiceChip(
+                key: const ValueKey('sequential-scope-selection'),
+                label: Text('선택한 ${_selection.length}개만'),
+                selected: _selectionOnly,
+                onSelected: _saving ? null : (_) => _selectScope(true)),
+          ]),
+        if (_selectionOnly)
+          Text(_ordered(_selection).map((p) => p.label).join(', '),
+              maxLines: 2, overflow: TextOverflow.ellipsis),
+      ],
       const SizedBox(height: 12),
       DropdownButtonFormField<bool>(
         key: const ValueKey('sequential-direction'),
@@ -448,7 +491,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
             ? null
             : (value) => setState(() {
                   _byColumn = value!;
-                  _back.clear();
+                  if (!widget.missingOnly) _back.clear();
                   _forward.clear();
                 }),
       ),
@@ -463,6 +506,14 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
       if (_skippedLabel != null) Text('$_skippedLabel 저장 없이 건너뜀'),
     ];
     final entry = <Widget>[
+      if (_failed)
+        Semantics(
+            liveRegion: true,
+            child: Text(
+                widget.failureMessage?.call() ??
+                    '저장되지 않았습니다. 입력을 유지했습니다. 다시 확인하고 저장해주세요.',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+                key: const ValueKey('sequential-save-error'))),
       if (_well.resultValue != null)
         Padding(
           padding: const EdgeInsets.only(top: 8),
@@ -477,7 +528,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
             key: const ValueKey('sequential-value'),
             controller: _value,
             focusNode: _focus,
-            autofocus: widget.desktop,
+            autofocus: widget.desktop || widget.missingOnly,
             enabled: !_saving,
             textInputAction:
                 next == null ? TextInputAction.done : TextInputAction.next,
@@ -538,20 +589,21 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
                 onPressed: _saving ? null : () => _unit.text = unit),
         ]),
       ],
-      if (_failed)
-        Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Text(
-              widget.failureMessage?.call() ??
-                  '저장되지 않았습니다. 입력을 유지했습니다. 다시 확인하고 저장해주세요.',
-              key: const ValueKey('sequential-save-error')),
-        ),
     ];
+    final pinSkip = !widget.desktop &&
+        next != null &&
+        MediaQuery.sizeOf(context).width >=
+            MediaQuery.textScalerOf(context).scale(300);
+    final skip = TextButton(
+        key: const ValueKey('sequential-skip'),
+        onPressed: _saving ? null : _skip,
+        child: Text(pinSkip
+            ? '건너뛰기'
+            : next == null
+                ? '저장 없이 마치기'
+                : '저장 없이 건너뛰기'));
     final secondary = <Widget>[
-      TextButton(
-          key: const ValueKey('sequential-skip'),
-          onPressed: _saving ? null : _skip,
-          child: Text(next == null ? '저장 없이 마치기' : '저장 없이 건너뛰기')),
+      if (!pinSkip) skip,
       TextButton(
         key: const ValueKey('sequential-save-close'),
         onPressed: _saving ? null : () => _save(advance: false),
@@ -577,7 +629,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
               key: const ValueKey('sequential-previous'),
               onPressed: _back.isEmpty || _saving ? null : _previous,
               icon: const Icon(Icons.arrow_back, size: 18),
-              label: const Text('이전 well')),
+              label: Text(widget.missingOnly ? '건너뛴 칸' : '이전 well')),
           ...secondary,
           save,
         ],
@@ -585,6 +637,8 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
           DesktopPlateColumns(
             left: [
               Text('입력 범위와 방향', style: title),
+              const SizedBox(height: 12),
+              progress,
               const SizedBox(height: 12),
               ...scope,
             ],
@@ -610,9 +664,17 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   header,
-                  ...scope,
+                  progress,
+                  if (!widget.missingOnly)
+                    Text(
+                        _selectionOnly
+                            ? '선택한 ${_selection.length}칸만 입력'
+                            : '현재부터 끝까지 · 미사용 및 제외 칸 포함',
+                        style: Theme.of(context).textTheme.bodySmall),
                   ...entry,
-                  const SizedBox(height: 16),
+                  const Divider(height: 24),
+                  ...scope,
+                  const SizedBox(height: 8),
                   ...secondary,
                 ],
               ),
@@ -623,9 +685,10 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
               child: Row(children: [
                 IconButton(
                     key: const ValueKey('sequential-previous'),
-                    tooltip: '이전 well',
+                    tooltip: widget.missingOnly ? '건너뛴 칸으로 돌아가기' : '이전 well',
                     onPressed: _back.isEmpty || _saving ? null : _previous,
                     icon: const Icon(Icons.arrow_back)),
+                if (pinSkip) skip,
                 Expanded(child: save),
               ])),
         ]),
