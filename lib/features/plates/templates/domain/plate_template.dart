@@ -133,6 +133,7 @@ class PlateTemplate {
 
   static Well _withoutResult(Well well, {bool includeNotes = true}) {
     return well.copyWith(
+        observations: const [],
         note: includeNotes ? well.note : '',
         resultValue: null,
         resultUnit: null,

@@ -79,7 +79,11 @@ class PlateExportService {
       well.resultValue == null ? '' : _formatNumber(well.resultValue!),
       well.resultUnit ?? '',
       well.excluded.toString(),
-      well.note,
+      [
+        if (well.note.isNotEmpty) well.note,
+        for (final entry in well.observations)
+          '[${entry.recordedAt.toIso8601String()}] ${entry.text}',
+      ].join(' | '),
       well.cellCondition?.name ?? '',
       well.cellCondition?.density == null
           ? ''
@@ -101,6 +105,10 @@ class PlateExportService {
   }
 
   String _escape(String value) {
-    return value.replaceAll('\t', ' ').replaceAll('\n', ' ').trim();
+    return value
+        .replaceAll('\t', ' ')
+        .replaceAll('\r', ' ')
+        .replaceAll('\n', ' ')
+        .trim();
   }
 }

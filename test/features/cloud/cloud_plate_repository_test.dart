@@ -7,6 +7,7 @@ import 'package:easycheck/features/plates/data/plate_repository.dart';
 import 'package:easycheck/features/plates/domain/assay_condition.dart';
 import 'package:easycheck/features/plates/domain/cell_condition.dart';
 import 'package:easycheck/features/plates/domain/plate.dart';
+import 'package:easycheck/shared/models/observation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -174,15 +175,23 @@ void main() {
     final second = repository(await client(serve));
     final original = await first.loadPlate(_experimentId);
     final stale = await second.loadPlate(_experimentId);
-    await first.savePlate(original.copyWith(notes: '휴대폰에서 기록'));
+    final entry =
+        Observation(recordedAt: DateTime.utc(2026, 12, 14), text: 'well 메모');
+    await first.savePlate(original.copyWith(notes: '휴대폰에서 기록', wells: [
+      original.wells.first.copyWith(observations: [entry]),
+      ...original.wells.skip(1),
+    ]));
     for (var retry = 0; retry < 2; retry++) {
       await expectLater(second.savePlate(stale.copyWith(notes: 'PC의 이전 기록')),
           throwsA(isA<PlateWriteConflict>()));
     }
     final fresh = await second.loadPlate(_experimentId);
     expect(fresh.notes, '휴대폰에서 기록');
+    expect(fresh.wells.first.observations.single.toJson(), entry.toJson());
     await second.savePlate(fresh.copyWith(notes: 'PC에서 이어 기록'));
-    expect((await first.loadPlate(_experimentId)).notes, 'PC에서 이어 기록');
+    final reread = await first.loadPlate(_experimentId);
+    expect(reread.notes, 'PC에서 이어 기록');
+    expect(reread.wells.first.observations.single.toJson(), entry.toJson());
     expect(attempts, [0, 0, 0, 1]);
   });
 

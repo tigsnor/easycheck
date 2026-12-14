@@ -5,6 +5,7 @@ import 'package:easycheck/features/cloud/cloud_note_repository.dart';
 import 'package:easycheck/features/cloud/plate_cloud_client.dart';
 import 'package:easycheck/features/experiments/data/experiment_repository.dart';
 import 'package:easycheck/features/experiments/domain/experiment.dart';
+import 'package:easycheck/shared/models/observation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -153,7 +154,11 @@ void main() {
       notes: '휴대폰 관찰 메모',
       status: ExperimentStatus.inProgress,
       updatedAt: now,
-      tasks: [updatedTask, ...before.tasks.skip(1)],
+      tasks: [
+        updatedTask.copyWith(
+            observations: [Observation(recordedAt: now, text: '단계 메모')]),
+        ...before.tasks.skip(1)
+      ],
       revisions: [
         ExperimentRevision(
             id: 'first-change',
@@ -168,6 +173,7 @@ void main() {
         throwsA(isA<ExperimentWriteConflict>()));
     final fresh = await second.reloadExperiment();
     expect(fresh.title, '이름을 바꾼 노트');
+    expect(fresh.tasks.first.observations.single.text, '단계 메모');
     expect(fresh.tasks.first.isCompleted, true);
     expect(fresh.tasks.first.startedAt, startedAt);
     expect(fresh.tasks.first.completedAt, completedAt);
@@ -181,6 +187,7 @@ void main() {
         .saveExperiment(fresh.copyWith(notes: '${fresh.notes}\nPC에서 이어 쓴 메모'));
     final reread = await first.reloadExperiment();
     expect(reread.notes, '휴대폰 관찰 메모\nPC에서 이어 쓴 메모');
+    expect(reread.tasks.first.observations.single.recordedAt, now.toUtc());
     expect(reread.tasks.first.completedAt, completedAt);
     expect(attempts, [0, 0, 0, 1]);
   });

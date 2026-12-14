@@ -1,3 +1,4 @@
+import '../../../shared/models/observation.dart';
 import 'assay_condition.dart';
 import 'cell_condition.dart';
 import '../../../shared/models/well_position.dart';
@@ -17,6 +18,7 @@ class Well {
     this.volumeValue,
     this.volumeUnit = 'µL',
     this.replicateIndex,
+    this.observations = const [],
     this.note = '',
     this.resultValue,
     this.resultUnit,
@@ -42,6 +44,7 @@ class Well {
       volumeValue: (json['volumeValue'] as num?)?.toDouble(),
       volumeUnit: json['volumeUnit'] as String? ?? 'µL',
       replicateIndex: json['replicateIndex'] as int?,
+      observations: Observation.readList(json['observations']),
       note: json['note'] as String? ?? '',
       resultValue: (json['resultValue'] as num?)?.toDouble(),
       resultUnit: json['resultUnit'] as String?,
@@ -59,6 +62,7 @@ class Well {
   final double? volumeValue;
   final String volumeUnit;
   final int? replicateIndex;
+  final List<Observation> observations;
   final String note;
   final double? resultValue;
   final String? resultUnit;
@@ -74,6 +78,8 @@ class Well {
       resultValue != null ||
       excluded ||
       replicateIndex != null;
+
+  bool get hasMemo => observations.isNotEmpty || note.trim().isNotEmpty;
 
   bool get needsResult => isUsed && !excluded && resultValue == null;
 
@@ -92,6 +98,8 @@ class Well {
       'volumeValue': volumeValue,
       'volumeUnit': volumeUnit,
       'replicateIndex': replicateIndex,
+      if (observations.isNotEmpty)
+        'observations': observations.map((o) => o.toJson()).toList(),
       'note': note,
       'resultValue': resultValue,
       'resultUnit': resultUnit,
@@ -109,6 +117,7 @@ class Well {
     Object? volumeValue = _unset,
     String? volumeUnit,
     Object? replicateIndex = _unset,
+    List<Observation>? observations,
     String? note,
     Object? resultValue = _unset,
     Object? resultUnit = _unset,
@@ -137,6 +146,7 @@ class Well {
       replicateIndex: identical(replicateIndex, _unset)
           ? this.replicateIndex
           : replicateIndex as int?,
+      observations: observations ?? this.observations,
       note: note ?? this.note,
       resultValue: identical(resultValue, _unset)
           ? this.resultValue

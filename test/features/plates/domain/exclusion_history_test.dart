@@ -172,7 +172,7 @@ void main() {
       p
     ]);
     final backup = codec.decode(encoded);
-    expect(backup.schemaVersion, 12);
+    expect(backup.schemaVersion, 13);
     await FileBackupRecoveryService(rootDirectory: recovery.path)
         .recover(backup);
     final restored = (await FilePlateRepository(rootDirectory: recovery.path)

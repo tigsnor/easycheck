@@ -269,6 +269,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
                         color: primary,
                         fontSize: 19,
                         fontWeight: FontWeight.w700)))),
+        if (_wellObservationAction() case final action?) action,
         if (_editorController.canRestoreSelection)
           IconButton(
               onPressed: _locked ? null : _editorController.restoreSelection,

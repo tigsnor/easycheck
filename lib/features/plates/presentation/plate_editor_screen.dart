@@ -14,6 +14,7 @@ import 'widgets/desktop_result_form.dart';
 import 'widgets/desktop_plate_editor_body.dart';
 import '../../../shared/presentation/workspace_exit_guard.dart';
 import '../../../shared/presentation/workspace_dialog.dart';
+import '../../../shared/presentation/observation_editor.dart';
 import '../../../shared/presentation/workspace_form.dart';
 import 'widgets/sequential_result_sheet.dart';
 import 'widgets/result_import_preview_sheet.dart';
@@ -144,6 +145,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   static const _conflictMessage =
       '다른 기기에서 이 Plate가 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정해 주세요.';
   DateTime? _lastSavedAt;
+  final _mobileScroll = ScrollController();
   Object? _saveError;
   Plate? _failedPlate;
   WellResultDraft? _failedResult;
@@ -176,6 +178,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   @override
   void dispose() {
+    _mobileScroll.dispose();
     widget.exitGuard?.onExit = null;
     _resultFocus.dispose();
     _editorController
@@ -468,6 +471,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                     : () => _editorController.selectMatchingCondition(plate),
                 selectedPositions: _selectedPositions,
                 hasSingleSelection: _selectedPositions.length == 1,
+                observationAction: _wellObservationAction(),
                 isSaving: _isSaving || _failedPlate != null || _hasConflict,
                 onEdit: _editSelectedWell,
                 onAssignGroup: _assignGroupToSelection,
@@ -491,6 +495,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                   : plate == null
                       ? const Center(child: CircularProgressIndicator())
                       : ListView(
+                          controller: _mobileScroll,
                           padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
                           children: [
                             ..._notices(),
@@ -545,6 +550,19 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             onRetry: _hasConflict ? null : _retryPlateSave,
             serverBacked: widget.cloudSync,
           ),
+          if (_failedPlate case final draft?)
+            for (final well in draft.wells)
+              if (well.observations.isNotEmpty &&
+                  _plate != null &&
+                  well.observations.length >
+                      (_plate!.wells
+                              .where((w) => w.position == well.position)
+                              .firstOrNull
+                              ?.observations
+                              .length ??
+                          0))
+                SelectableText(
+                    '${well.label} 미저장 관찰 메모 · ${well.observations.last.text}'),
           if (_saveFailureMessage case final message?)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -952,6 +970,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           children: [
             const Text(
                 '현재 Plate의 배치와 조건이 교체됩니다. 측정 결과와 분석 제외 상태는 템플릿에 포함되지 않습니다.'),
+            if (plate.wells.any((w) => w.observations.isNotEmpty))
+              const Text('기존 관찰 메모는 같은 좌표에 유지됩니다.'),
             if (selected.hasNotes || _plateHasNotes(plate)) ...[
               const SizedBox(height: 12),
               Text(
@@ -975,7 +995,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         ],
       ),
     );
-    if (confirmed != true) {
+    if (confirmed != true || !mounted) {
       return;
     }
 
@@ -984,8 +1004,23 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       experimentId: plate.experimentId,
       plateName: plate.name,
     );
+    final observations = {
+      for (final w in plate.wells)
+        if (w.observations.isNotEmpty) w.position: w.observations,
+    };
+    if (!updated.wells
+        .map((w) => w.position)
+        .toSet()
+        .containsAll(observations.keys)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('관찰 메모가 있는 좌표를 포함하는 템플릿을 선택해 주세요.')));
+      return;
+    }
     final saved = await _savePlate(
-      updated,
+      updated.copyWith(wells: [
+        for (final well in updated.wells)
+          well.copyWith(observations: observations[well.position] ?? const []),
+      ]),
       successMessage: '“${selected.name}” 템플릿을 적용했습니다.',
       changeSummary: '템플릿 적용: ${selected.name}',
       exclusionSource: ExclusionChangeSource.template,
@@ -1258,6 +1293,49 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         ));
       }),
     );
+  }
+
+  Widget? _wellObservationAction() {
+    if (_selectedPositions.length != 1) return null;
+    final well = _selectedWell;
+    if (well == null || (widget.readOnly && !well.hasMemo)) return null;
+    final count = well.observations.length;
+    return TextButton.icon(
+      key: const ValueKey('well-observation'),
+      style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 6)),
+      onPressed: _locked ? null : () => _observeWell(well),
+      icon:
+          Icon(well.hasMemo ? Icons.comment : Icons.comment_outlined, size: 17),
+      label: Text(count == 0 ? '메모' : '메모 $count'),
+    );
+  }
+
+  Future<void> _observeWell(Well well) async {
+    final plate = _plate;
+    if (plate == null || _locked) return;
+    final entry = await showObservationEditor(context,
+        target: '${well.label} well',
+        entries: well.observations,
+        legacyNote: well.note,
+        desktop: _desktop,
+        readOnly: widget.readOnly);
+    if (!mounted ||
+        entry == null ||
+        widget.readOnly ||
+        _locked ||
+        !identical(plate, _plate)) {
+      return;
+    }
+    final updated = well.copyWith(
+        observations: List.unmodifiable([...well.observations, entry]));
+    await _savePlate(
+        plate.copyWith(wells: [
+          for (final item in plate.wells)
+            item.position == well.position ? updated : item,
+        ]),
+        changeSummary: '관찰 메모 추가 · ${well.label}',
+        successMessage: '${well.label} 관찰 메모 저장됨');
   }
 
   Future<void> _showSelectedWellDetails() async {
@@ -1954,6 +2032,13 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         _failedSuccessMessage = successMessage;
         _failedChangeSummary = changeSummary;
         _failedRecordHistory = recordHistory;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _failedPlate != null && _mobileScroll.hasClients) {
+          _mobileScroll.animateTo(0,
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOut);
+        }
       });
       return false;
     }
@@ -3664,6 +3749,7 @@ class _PlateContextActionBar extends StatelessWidget {
     required this.onSelectMatching,
     required this.selectedPositions,
     required this.hasSingleSelection,
+    required this.observationAction,
     required this.isSaving,
     required this.onEdit,
     required this.onAssignGroup,
@@ -3684,6 +3770,7 @@ class _PlateContextActionBar extends StatelessWidget {
 
   int get selectedCount => selectedPositions.length;
   final bool hasSingleSelection;
+  final Widget? observationAction;
   final bool isSaving;
   final VoidCallback onEdit;
   final VoidCallback onAssignGroup;
@@ -3824,6 +3911,7 @@ class _PlateContextActionBar extends StatelessWidget {
                           .labelLarge
                           ?.copyWith(fontWeight: FontWeight.w700),
                     )),
+                    if (observationAction case final action?) action,
                     if (onRestoreSelection != null)
                       IconButton(
                           tooltip: '직전 선택 복구',
@@ -4385,10 +4473,10 @@ class _WellDetailCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   '메모 · ${selected.note}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ],
+              if (selected.observations.isNotEmpty)
+                ObservationHistory(entries: selected.observations),
               if (selected.excluded) ...[
                 const SizedBox(height: 8),
                 const Chip(

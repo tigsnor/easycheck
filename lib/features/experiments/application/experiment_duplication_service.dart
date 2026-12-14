@@ -59,6 +59,7 @@ class ExperimentDuplicationService {
       tasks: source.tasks
           .map((task) => task.copyWith(
               isCompleted: false,
+              observations: const [],
               executionHistory: [],
               executionMetadata: const TaskExecutionMetadata(),
               startedAt: null,
@@ -82,6 +83,7 @@ class ExperimentDuplicationService {
                     resultValue: null,
                     resultUnit: null,
                     excluded: false,
+                    observations: const [],
                     note: ''))
                 .toList(),
           ).toJson());

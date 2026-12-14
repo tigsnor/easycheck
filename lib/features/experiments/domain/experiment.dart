@@ -1,3 +1,4 @@
+import '../../../shared/models/observation.dart';
 import '../../attachments/domain/experiment_attachment.dart';
 import 'task_execution_record.dart';
 
@@ -25,6 +26,7 @@ class ExperimentTask {
     this.completedAt,
     this.plannedMinutes,
     this.reminderEnabled = false,
+    this.observations = const [],
     this.executionHistory = const [],
     this.executionMetadata = const TaskExecutionMetadata(),
   });
@@ -46,6 +48,7 @@ class ExperimentTask {
     final task = ExperimentTask(
       executionMetadata:
           TaskExecutionMetadata.fromJson(json['executionMetadata']),
+      observations: Observation.readList(json['observations']),
       executionHistory: List.unmodifiable(
           (history as List? ?? const []).map(TaskExecutionRecord.fromJson)),
       id: json['id'] as String,
@@ -74,6 +77,7 @@ class ExperimentTask {
   final DateTime? completedAt;
   final int? plannedMinutes;
   final bool reminderEnabled;
+  final List<Observation> observations;
   final List<TaskExecutionRecord> executionHistory;
   final TaskExecutionMetadata executionMetadata;
   bool get isSkipped => executionMetadata.skippedAt != null;
@@ -92,6 +96,8 @@ class ExperimentTask {
         'reminderEnabled': reminderEnabled,
         'startedAt': startedAt?.toUtc().toIso8601String(),
         'completedAt': completedAt?.toUtc().toIso8601String(),
+        if (observations.isNotEmpty)
+          'observations': observations.map((o) => o.toJson()).toList(),
         'executionHistory': executionHistory.map((r) => r.toJson()).toList(),
         'executionMetadata': executionMetadata.toJson(),
       };
@@ -193,6 +199,7 @@ class ExperimentTask {
     Object? completedAt = _unset,
     Object? plannedMinutes = _unset,
     bool? reminderEnabled,
+    List<Observation>? observations,
     List<TaskExecutionRecord>? executionHistory,
     TaskExecutionMetadata? executionMetadata,
   }) {
@@ -204,6 +211,7 @@ class ExperimentTask {
           ? this.plannedMinutes
           : plannedMinutes as int?,
       reminderEnabled: reminderEnabled ?? this.reminderEnabled,
+      observations: observations ?? this.observations,
       executionHistory: executionHistory ?? this.executionHistory,
       executionMetadata: executionMetadata ?? this.executionMetadata,
       startedAt: identical(startedAt, _unset)

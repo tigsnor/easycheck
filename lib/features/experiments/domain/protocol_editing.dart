@@ -7,6 +7,7 @@ abstract final class ProtocolEditing {
       task.isCompleted ||
       task.startedAt != null ||
       task.completedAt != null ||
+      task.observations.isNotEmpty ||
       task.executionHistory.isNotEmpty ||
       task.executionMetadata.toJson().values.any((value) => value != null);
 

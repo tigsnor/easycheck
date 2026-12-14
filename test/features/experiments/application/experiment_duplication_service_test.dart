@@ -12,6 +12,7 @@ import 'package:easycheck/features/plates/domain/plate.dart';
 import 'package:easycheck/features/plates/domain/well_group.dart';
 import 'package:easycheck/features/plates/domain/well_role.dart';
 import 'package:flutter/material.dart';
+import 'package:easycheck/shared/models/observation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -45,6 +46,9 @@ void main() {
         ExperimentTask(
                 id: 'task',
                 title: 'Incubate',
+                observations: [
+                  Observation(recordedAt: oldTime, text: 'private task')
+                ],
                 isCompleted: true,
                 startedAt: oldTime,
                 completedAt: oldTime)
@@ -89,6 +93,9 @@ void main() {
           resultValue: 0.5,
           resultUnit: 'OD',
           excluded: true,
+          observations: [
+            Observation(recordedAt: oldTime, text: 'private well')
+          ],
           note: 'Previous well observation'),
       ...base.wells.skip(1),
     ], importHistory: [
@@ -148,6 +155,7 @@ void main() {
     expect(copy.tasks.single.isCompleted, isFalse);
     expect(copy.tasks.single.startedAt, isNull);
     expect(copy.tasks.single.completedAt, isNull);
+    expect(copy.tasks.single.observations, isEmpty);
     expect(copy.tasks.single.executionHistory, isEmpty);
     expect(source.tasks.single.executionHistory, hasLength(2));
     expect(copy.tasks.single.executionMetadata.startRecordedAt, isNull);
@@ -158,6 +166,7 @@ void main() {
     expect(restartedPlate!.id, 'plate-copy');
     expect(restartedPlate.name, 'Layout');
     expect(restartedPlate.groups.single.id, 'group');
+    expect(restartedPlate.wells.first.observations, isEmpty);
     expect(restartedPlate.rowCount, sourcePlate.rowCount);
     expect(restartedPlate.columnCount, sourcePlate.columnCount);
     expect(restartedPlate.wells.first.concentrationValue, 10);

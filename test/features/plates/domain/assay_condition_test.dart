@@ -238,7 +238,7 @@ void main() {
     expect(
         jsonDecode(await File('${root.path}/plates/e.json').readAsString())[
             'schemaVersion'],
-        5);
+        6);
     expect(
         (await FilePlateRepository(rootDirectory: root.path).loadPlate('e'))!
             .toJson(),
@@ -260,7 +260,7 @@ void main() {
     final encoded = codec.encode(
         experiments: [experiment()], plates: [p], templates: [template]);
     final backup = codec.decode(encoded);
-    expect(backup.schemaVersion, 12);
+    expect(backup.schemaVersion, 13);
     await FileBackupRecoveryService(rootDirectory: restored.path)
         .recover(backup);
     expect(

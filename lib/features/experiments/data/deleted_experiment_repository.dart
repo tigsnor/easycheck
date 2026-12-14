@@ -44,7 +44,7 @@ class FileDeletedExperimentRepository implements DeletedExperimentRepository {
   List<DeletedExperiment> _decode(Object? value) {
     if (value == null) return [];
     final json = Map<String, Object?>.from(value as Map);
-    if (json['schemaVersion'] != 1) {
+    if (json['schemaVersion'] != 1 && json['schemaVersion'] != 2) {
       throw const FormatException('Unsupported deleted records version');
     }
     return (json['data'] as List)
@@ -75,7 +75,7 @@ class FileDeletedExperimentRepository implements DeletedExperimentRepository {
             final entries = _decode(current);
             mutate(entries);
             return {
-              'schemaVersion': 1,
+              'schemaVersion': 2,
               'data': entries.map((e) => e.toJson()).toList()
             };
           }, validator: _valid));

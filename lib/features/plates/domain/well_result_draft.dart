@@ -39,7 +39,13 @@ class WellResultDraft {
         plate.id,
         plate.rowCount,
         plate.columnCount,
-        well.copyWith(note: '', resultValue: null, resultUnit: null).toJson(),
+        well
+            .copyWith(
+                note: '',
+                observations: const [],
+                resultValue: null,
+                resultUnit: null)
+            .toJson(),
         plate.groups.where((g) => g.id == well.groupId).firstOrNull?.toJson()
           ?..remove('notes'),
       ]);

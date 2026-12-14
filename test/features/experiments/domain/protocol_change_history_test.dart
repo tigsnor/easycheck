@@ -121,11 +121,11 @@ void main() {
     expect(
         jsonDecode(await File('${root.path}/experiments.json').readAsString())[
             'schemaVersion'],
-        7);
+        8);
     const codec = EasyCheckBackupService();
     final backup =
         codec.decode(codec.encode(experiments: [loaded], plates: []));
-    expect(backup.schemaVersion, 12);
+    expect(backup.schemaVersion, 13);
     await FileBackupRecoveryService(rootDirectory: recovery.path)
         .recover(backup);
     expect(

@@ -58,6 +58,9 @@ class ExperimentRevisionScreen extends StatelessWidget {
               '예정: ${task.plannedMinutes == null ? '미지정' : '${task.plannedMinutes}분'} / 알림 설정: ${task.reminderEnabled ? '켜짐' : '꺼짐'}',
         '',
         for (final task in before.tasks)
+          for (final entry in task.observations)
+            '${task.title} · 관찰 메모 · ${date(entry.recordedAt)}\n${entry.text}',
+        for (final task in before.tasks)
           for (final record in task.executionHistory)
             '${task.title}의 이전 수행: ${record.title} · ${record.action.label}\n'
                 '기록: ${date(record.recordedAt)} · 사유: ${record.reason}\n'

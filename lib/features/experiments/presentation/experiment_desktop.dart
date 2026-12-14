@@ -272,7 +272,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
       ]);
 
   Widget _memoCard() => _NoteCard(children: [
-        const Text('관찰 메모', style: _noteHeading),
+        const Text('실험 노트 본문', style: _noteHeading),
         TextField(
           controller: _notesController,
           enabled: _editingEnabled,
@@ -514,6 +514,8 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
                 SizedBox(width: 76, child: Text('상태')),
                 SizedBox(width: 58, child: Text('시작')),
                 SizedBox(width: 58, child: Text('완료')),
+                SizedBox(
+                    width: 48, child: Text('메모', textAlign: TextAlign.center)),
                 SizedBox(width: 100),
               ]),
             ),
@@ -535,7 +537,7 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
         Padding(
             padding: const EdgeInsets.all(14),
             child: Text(
-                '시작·완료 시각은 바로 저장됩니다. 메모와 다른 단계 설정은 노트 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.',
+                '시작·완료 시각과 단계 관찰 메모는 바로 저장됩니다. 노트 본문과 다른 단계 설정은 노트 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.',
                 style: Theme.of(context).textTheme.bodySmall)),
       ]),
     );
@@ -583,6 +585,7 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
               child: Align(alignment: Alignment.centerLeft, child: status)),
           time(task.startedAt),
           time(task.completedAt),
+          SizedBox(width: 48, child: _observationAction(index, 'task')),
           SizedBox(
               width: 60,
               child: task.isFinished

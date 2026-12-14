@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../shared/models/well_position.dart';
+import '../../../../shared/presentation/observation_editor.dart'
+    show observationMarkerColor;
 import '../../../../shared/presentation/readable_foreground.dart';
 import '../../../../shared/presentation/workspace_dialog.dart';
 import '../../../../shared/presentation/workspace_form.dart';
@@ -429,11 +431,21 @@ class _PlateGridState extends State<PlateGrid> {
           if (fit)
             Text('전체 배치를 확인하는 보기입니다. 정확한 선택은 확대 후 진행하세요.',
                 style: Theme.of(context).textTheme.bodySmall),
+          if (widget.plate.wells.any((w) => w.hasMemo)) _memoLegend(),
           if (!_showResults) _conditionLegend(),
         ]),
       ),
     );
   }
+
+  Widget _memoLegend() => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 6),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.circle, color: observationMarkerColor, size: 9),
+        const SizedBox(width: 5),
+        Text('메모 ${widget.plate.wells.where((w) => w.hasMemo).length}칸',
+            style: Theme.of(context).textTheme.bodySmall),
+      ]));
 
   List<Widget> _zoomButtons() => [
         IconButton(
@@ -539,6 +551,7 @@ class _PlateGridState extends State<PlateGrid> {
           ),
           const Divider(height: 14),
           Row(children: [
+            if (widget.plate.wells.any((w) => w.hasMemo)) _memoLegend(),
             if (_showResults) ...[
               Expanded(
                 flex: 3,
@@ -1052,7 +1065,24 @@ class _PlateGridState extends State<PlateGrid> {
         onLongPressMoveUpdate: (details) => _moveDrag(details.globalPosition),
         onLongPressEnd: (_) => _stopDrag(),
         onLongPressCancel: _stopDrag,
-        child: cell);
+        child: !well.hasMemo
+            ? cell
+            : Stack(fit: StackFit.passthrough, children: [
+                cell,
+                Positioned(
+                    right: 0,
+                    top: 0,
+                    child: IgnorePointer(
+                      child: Container(
+                          key: ValueKey('well-memo-marker-${well.label}'),
+                          width: size >= 36 ? 9 : 6,
+                          height: size >= 36 ? 9 : 6,
+                          decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: observationMarkerColor,
+                              border: Border.all(color: Colors.white))),
+                    )),
+              ]));
     if (!widget.desktop) return touch;
     // Select on primary button down, even for a drag shorter than the normal
     // gesture threshold. Touch can still pan before a long press.
@@ -1218,7 +1248,8 @@ class _WellCell extends StatelessWidget {
         '${well.assayCondition == null ? '' : ', 배지·용매 ${well.assayCondition!.label}'}'
         '${group == null ? '' : ', 그룹 ${group!.name}'}'
         '${well.concentrationValue == null ? '' : ', 농도 ${well.concentrationValue} ${well.concentrationUnit ?? ''}'}'
-        '${hasResult ? ', 결과 ${well.resultValue} ${well.resultUnit ?? ''}' : ''}, $status';
+        '${hasResult ? ', 결과 ${well.resultValue} ${well.resultUnit ?? ''}' : ''}, $status'
+        '${well.hasMemo ? ', 메모 있음' : ''}';
     final rawBackground = !results
         ? conditionColor ?? Theme.of(context).colorScheme.surfaceContainerLow
         : well.excluded

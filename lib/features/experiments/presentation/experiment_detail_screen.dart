@@ -4,6 +4,7 @@ import 'widgets/protocol_change_review_screen.dart';
 import '../domain/protocol_editing.dart';
 import 'widgets/protocol_editor_screen.dart';
 import 'widgets/task_actual_times_dialog.dart';
+import '../../../shared/presentation/observation_editor.dart';
 import '../../../shared/presentation/workspace_form.dart';
 import 'widgets/task_execution_dialog.dart';
 import '../../reminders/application/task_reminder_coordinator.dart';
@@ -138,6 +139,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   bool _confirmingExit = false;
   bool _allowPop = false;
   DateTime? _lastSavedAt;
+  final _mobileScroll = ScrollController();
   Object? _saveError;
   String? _titleError;
   String _completionReviewNote = '';
@@ -204,6 +206,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   @override
   void dispose() {
+    _mobileScroll.dispose();
     widget.exitGuard?.onExit = null;
     for (final controller in [
       _titleController,
@@ -308,6 +311,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
               ? const Center(child: CircularProgressIndicator())
               : ListView(
                   key: PageStorageKey('experiment-section-$_section'),
+                  controller: _mobileScroll,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.all(20),
@@ -339,7 +343,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('${_pendingTask!.task.title}: 단계 기록을 저장하지 못했습니다.'),
-                        if (_pendingTask!.task.isCompleted)
+                        if (_pendingTask!.task.observations.length >
+                            _pendingTask!.before.observations.length)
+                          SelectableText(
+                              '미저장 관찰 메모 · ${_pendingTask!.task.observations.last.text}')
+                        else if (_pendingTask!.task.isCompleted)
                           Text(
                               '미저장 기록 · ${_completedLabel(_pendingTask!.task)}'),
                         if (!_hasServerConflict)
@@ -1028,6 +1036,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             ExperimentTask.fromJson(Map<String, Object?>.from(item as Map)))
         .toList();
     final index = savedTasks.indexWhere((item) => item.id == task.id);
+    final observing = task.observations.length > before.observations.length;
     if (index >= 0 &&
         task.executionHistory.length ==
             savedTasks[index].executionHistory.length + 1) {
@@ -1049,10 +1058,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           .length;
       savedTasks.insert(insertAt, task);
     } else {
-      savedTasks[index] = task;
+      // A quick observation does not commit pending timer settings.
+      savedTasks[index] = observing
+          ? savedTasks[index].copyWith(observations: task.observations)
+          : task;
     }
     final now = DateTime.now();
-    final shouldProgress = task.startedAt != null &&
+    final shouldProgress = !observing &&
+        task.startedAt != null &&
         !task.isFinished &&
         (_persistedExperiment.status == ExperimentStatus.draft ||
             _persistedExperiment.status == ExperimentStatus.planned);
@@ -1068,7 +1081,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             ExperimentRevision(
                 id: 'revision-${now.microsecondsSinceEpoch}-task',
                 changedAt: now,
-                summary: '정정 단계 기록 저장: ${task.title}',
+                summary: observing
+                    ? '정정 단계 관찰 메모 · ${task.title}'
+                    : '정정 단계 기록 저장: ${task.title}',
                 before: _persistedExperiment.copyWith(revisions: [])),
         ]);
     setState(() {
@@ -1095,6 +1110,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           _isSaving = false;
           _saveError = error;
         });
+        // Inserting the error card can shift the list during layout.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _saveError != null && _mobileScroll.hasClients) {
+            _mobileScroll.animateTo(0,
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOut);
+          }
+        });
       }
       return false;
     }
@@ -1111,7 +1134,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       _persistedExperiment = pending.experiment;
       final task = pending.task;
       _tasks = [for (final item in _tasks) item.id == task.id ? task : item];
-      if (!pending.before.isFinished && task.isFinished) {
+      if (task.observations.length > pending.before.observations.length) {
+        _lastFinishedTaskMessage = '${task.title} · 관찰 메모 저장됨';
+      } else if (!pending.before.isFinished && task.isFinished) {
         _lastFinishedTaskMessage =
             '${task.title} · ${task.isSkipped ? '생략' : '완료'} 기록 저장됨';
       }
@@ -1957,11 +1982,16 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
       title: Text(task.title,
           key: ValueKey('task-title-${task.id}'),
           style: const TextStyle(fontWeight: FontWeight.w700)),
-      subtitle: task.isCompleted
-          ? Text(_completedLabel(task))
-          : running
-              ? _runningLabel(task)!
-              : Text(task.isSkipped ? '생략' : '대기'),
+      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (task.isCompleted)
+          Text(_completedLabel(task))
+        else if (running)
+          _runningLabel(task)!
+        else
+          Text(task.isSkipped ? '생략' : '대기'),
+        if (task.observations.isNotEmpty)
+          Text('관찰 메모 ${task.observations.length}건'),
+      ]),
       children: [
         _deadlineLabel(task),
         _executionMetadataLabel(task),
@@ -2080,14 +2110,51 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
       Padding(
           padding: const EdgeInsets.all(8),
           child: Text(widget.canScheduleReminders
-              ? '시작·완료는 이 단계의 시간·알림 설정과 함께 바로 저장합니다. 다른 단계 설정·추가한 단계·메모는 상단 저장이 필요합니다. 완료 해제는 확인 후 저장합니다.'
-              : '시작·완료 시각과 이 단계의 예정 시간은 서버에 바로 저장됩니다. 다른 단계 설정과 메모는 상단 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.')),
+              ? '시작·완료 시각과 이 단계의 시간·알림 설정은 함께 저장됩니다. 단계 관찰 메모는 즉시 저장됩니다. 노트 본문과 다른 변경 사항은 상단 저장을 눌러 주세요. 완료 해제는 확인 후 저장합니다.'
+              : '시작·완료 시각과 단계 관찰 메모는 서버에 바로 저장됩니다. 노트 본문과 다른 단계 설정은 상단 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.')),
     ];
+  }
+
+  Widget _observationAction(int index, String prefix) {
+    final task = widget.tasks[index];
+    final count = task.observations.length;
+    final label = count == 0 ? '관찰 메모' : '관찰 메모 $count건';
+    final key = ValueKey('$prefix-observation-${task.id}');
+    final canOpen = _executionEnabled || (count > 0 && widget.historyEnabled);
+    Future<void> open() async {
+      final entry = await showObservationEditor(context,
+          target: task.title,
+          entries: task.observations,
+          desktop: widget.desktop,
+          readOnly: !_executionEnabled);
+      if (!mounted || !_executionEnabled || entry == null) return;
+      await widget.onRecord(task.copyWith(
+          observations: List.unmodifiable([...task.observations, entry])));
+    }
+
+    if (widget.desktop) {
+      return IconButton(
+          key: key,
+          tooltip: label,
+          onPressed: canOpen ? open : null,
+          icon: Badge.count(
+              backgroundColor: observationMarkerColor,
+              textColor: Colors.white,
+              count: count,
+              isLabelVisible: count > 0,
+              child: const Icon(Icons.comment_outlined, size: 18)));
+    }
+    return TextButton.icon(
+        key: key,
+        onPressed: canOpen ? open : null,
+        icon: const Icon(Icons.comment_outlined, size: 18),
+        label: Text(label));
   }
 
   Widget _executionActions(int index, String prefix) {
     final task = widget.tasks[index];
     return Wrap(spacing: 8, children: [
+      if (!widget.desktop) _observationAction(index, prefix),
       if (!task.isSkipped)
         TextButton(
             key: ValueKey('$prefix-actual-times-${task.id}'),
