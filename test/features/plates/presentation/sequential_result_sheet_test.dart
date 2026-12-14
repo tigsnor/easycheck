@@ -68,6 +68,82 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('recent units are suggestions and clearing stops the carry over',
+      (tester) async {
+    final saved = <Well>[];
+    await show(tester, recentUnits: [' RFU ', 'RFU'], save: (w) async {
+      saved.add(w);
+      return true;
+    });
+    expect(field(tester, 'sequential-unit'), isEmpty);
+    expect(key('sequential-unit-RFU'), findsOneWidget);
+    await tap(tester, 'sequential-unit-RFU');
+    await tester.enterText(key('sequential-value'), '1');
+    await tap(tester, 'sequential-save-next');
+    expect(field(tester, 'sequential-unit'), 'RFU');
+    await tap(tester, 'sequential-clear-unit');
+    await tester.enterText(key('sequential-value'), '0');
+    await tap(tester, 'sequential-save-next');
+    expect(saved.map((w) => w.resultUnit), ['RFU', null]);
+    expect(field(tester, 'sequential-unit'), isEmpty);
+  });
+
+  testWidgets('cancel and dismiss keep the draft and never advance or write',
+      (tester) async {
+    final base = Plate(id: 'p', experimentId: 'e', name: 'Plate');
+    final saved = <Well>[];
+    final positions = <WellPosition>[];
+    await show(tester,
+        plate: base.copyWith(wells: [
+          base.wells.first.copyWith(resultValue: 0, resultUnit: 'OD'),
+          ...base.wells.skip(1),
+        ]),
+        recentUnits: ['RFU'],
+        changed: positions.add, save: (w) async {
+      saved.add(w);
+      return true;
+    });
+    expect(field(tester, 'sequential-unit'), 'OD');
+    await tester.enterText(key('sequential-value'), '0.5');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pumpAndSettle();
+    expect(find.text('A1 결과를 변경할까요?'), findsOneWidget);
+    expect(find.textContaining('기존 값  0.0 OD'), findsOneWidget);
+    expect(find.textContaining('새 값  0.5 OD'), findsOneWidget);
+    await tester.tap(find.text('계속 편집'));
+    await tester.pumpAndSettle();
+    await tap(tester, 'sequential-save-close');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(saved, isEmpty);
+    expect(positions, isEmpty);
+    expect(field(tester, 'sequential-value'), '0.5');
+    expect(field(tester, 'sequential-unit'), 'OD');
+    await tap(tester, 'sequential-save-next');
+    await tap(tester, 'confirm-sequential-overwrite');
+    expect(saved.single.resultValue, .5);
+    expect(positions.single.label, 'A2');
+  });
+
+  testWidgets('invalid units stay editable before saving', (tester) async {
+    final saved = <Well>[];
+    await show(tester, save: (w) async {
+      saved.add(w);
+      return true;
+    });
+    expect(field(tester, 'sequential-unit'), isEmpty);
+    await tester.enterText(key('sequential-value'), '4');
+    await tester.enterText(key('sequential-unit'), 'x' * 65);
+    await tap(tester, 'sequential-save-next');
+    expect(find.text('단위는 64자까지 입력할 수 있습니다.'), findsOneWidget);
+    expect(saved, isEmpty);
+    await tester.enterText(key('sequential-unit'), ' new ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(saved.single.resultUnit, 'new');
+    expect(field(tester, 'sequential-unit'), 'new');
+  });
+
   testWidgets('back reports distinct saved wells even after a revisit and skip',
       (tester) async {
     final totals = <(int, int)>[];
@@ -103,6 +179,10 @@ void main() {
         '2.0');
     await tester.enterText(key('sequential-value'), '3');
     await tap(tester, 'sequential-save-next');
+    expect(find.textContaining('기존 값  2.0 (단위 없음)'), findsOneWidget);
+    expect(find.textContaining('새 값  3.0 (단위 없음)'), findsOneWidget);
+    expect(saved, hasLength(1));
+    await tap(tester, 'confirm-sequential-overwrite');
     expect(find.text('B2 · 결과 연속 입력'), findsOneWidget);
     expect(saved.map((w) => w.resultValue), [2, 3]);
   });
@@ -157,6 +237,7 @@ void main() {
     await tester.enterText(key('sequential-value'), '9');
     await tester.enterText(key('sequential-unit'), 'discarded');
     await tap(tester, 'sequential-save-next');
+    await tap(tester, 'confirm-sequential-overwrite');
     await tap(tester, 'sequential-skip');
     await tester.tap(find.text('계속 입력'));
     await tester.pumpAndSettle();
@@ -166,7 +247,8 @@ void main() {
     await tester.tap(key('confirm-sequential-discard-move'));
     await tester.pumpAndSettle();
     expect(find.text('B2 · 결과 연속 입력'), findsOneWidget);
-    expect(field(tester, 'sequential-unit'), 'RFU');
+    expect(field(tester, 'sequential-unit'), isEmpty);
+    expect(key('sequential-unit-RFU'), findsOneWidget);
     expect(plate.wells.first.toJson(), original.toJson());
     expect(units, isEmpty);
     await tap(tester, 'sequential-skip');
@@ -224,6 +306,7 @@ void main() {
     await tap(tester, 'sequential-unit-RFU');
     expect(saved, isEmpty);
     await tap(tester, 'sequential-save-next');
+    await tap(tester, 'confirm-sequential-overwrite');
     expect(saved.single.resultValue, 0.0012);
     expect(saved.single.resultUnit, 'RFU');
     expect(units, ['RFU']);
@@ -251,6 +334,7 @@ void main() {
     await tester.tap(key('sequential-save-next'));
     await tester.pumpAndSettle();
     expect(saved.single.resultValue, 1.25);
+    expect(saved.single.resultUnit, isNull);
     expect(find.text('A2 · 결과 연속 입력'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

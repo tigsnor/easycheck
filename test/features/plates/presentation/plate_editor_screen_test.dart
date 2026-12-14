@@ -104,9 +104,9 @@ void main() {
           tester.widget<TextField>(matrix).controller!.text, 'A\t0.82\t0.79');
       final wavelength = tester.widget<TextField>(
           find.byKey(const ValueKey('bulk-result-wavelength-field')));
-      expect(wavelength.controller!.text, '450');
+      expect(wavelength.controller!.text, isEmpty);
       expect(wavelength.enabled, isFalse);
-      expect(find.text('적용 단위: ${unit.isEmpty ? '없음' : unit}'), findsOneWidget);
+      expect(find.text(unit.isEmpty ? '단위 없음' : '적용 단위: $unit'), findsWidgets);
       final open = find.byKey(const ValueKey('open-full-import-preview'));
       await tester.ensureVisible(open);
       await tester.tap(open);
@@ -142,11 +142,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const ValueKey('bulk-result-matrix-field')), 'A\t0.82');
+    final unit = find.byKey(const ValueKey('bulk-result-unit-field'));
+    await tester.enterText(unit, 'OD');
+    await tester.pumpAndSettle();
+    expect(find.text('적용 단위: OD'), findsOneWidget);
     final wavelength =
         find.byKey(const ValueKey('bulk-result-wavelength-field'));
     await tester.ensureVisible(wavelength);
     await tester.enterText(wavelength, '570');
-    final unit = find.byKey(const ValueKey('bulk-result-unit-field'));
     await tester.enterText(unit, 'RFU');
     await tester.pumpAndSettle();
     expect(find.text('적용 단위: RFU'), findsOneWidget);
@@ -185,6 +188,13 @@ void main() {
     await tester.enterText(
         find.byKey(const ValueKey('bulk-result-matrix-field')),
         'A\t0.5\nH\t${List.filled(11, '').join('\t')}\t0.82');
+    await tester.pumpAndSettle();
+    final unit = find.byKey(const ValueKey('bulk-result-unit-field'));
+    expect(tester.widget<TextField>(unit).controller!.text, isEmpty);
+    await tester.enterText(unit, 'OD');
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const ValueKey('bulk-result-wavelength-field')), '450');
     await tester.pumpAndSettle();
     final open = find.byKey(const ValueKey('open-full-import-preview'));
     await tester.ensureVisible(open);
@@ -270,7 +280,7 @@ void main() {
     await tester.ensureVisible(open);
     await tester.tap(open);
     await tester.pumpAndSettle();
-    expect(find.text('적용 후: 1.0 OD450'), findsOneWidget);
+    expect(find.text('적용 후: 1.0 (단위 없음)'), findsOneWidget);
     expect(repository.saveCount, 1); // Only the initial empty Plate creation.
   });
 
@@ -315,7 +325,7 @@ void main() {
   });
 
   testWidgets(
-      'selected entry keeps its targets and reuses saved units on reopen',
+      'selected entry keeps its targets and suggests saved units on reopen',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -381,12 +391,13 @@ void main() {
     await tester.tap(action);
     await tester.pumpAndSettle();
     expect(find.text('A3 · 결과 연속 입력'), findsOneWidget);
-    expect(
-        tester
-            .widget<TextField>(find.byKey(const ValueKey('sequential-unit')))
-            .controller!
-            .text,
-        'RFU');
+    final unit = find.byKey(const ValueKey('sequential-unit'));
+    expect(tester.widget<TextField>(unit).controller!.text, isEmpty);
+    final recent = find.byKey(const ValueKey('sequential-unit-RFU'));
+    await tester.ensureVisible(recent);
+    await tester.tap(recent);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(unit).controller!.text, 'RFU');
     expect(repository.saveCount, 3);
   });
 
@@ -756,6 +767,78 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('phone pins two context actions and opens other actions by name',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repo = FakePlateRepository();
+    await tester.pumpWidget(MaterialApp(
+        home: PlateEditorScreen(experimentId: 'e', repository: repo)));
+    await tester.pumpAndSettle();
+    Finder action(String name) => find.byKey(ValueKey(name)).hitTestable();
+    Future<void> press(Finder target) async {
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await press(action('well-C4'));
+    expect(action('assign-cell-condition-action'), findsOneWidget);
+    expect(action('edit-selected-well-action'), findsOneWidget);
+    await press(action('plate-selection-more'));
+    await press(find.text('배지·용매').last);
+    expect(find.byKey(const ValueKey('assay-medium-input')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await press(action('row-header-A'));
+    expect(action('assign-selected-group-action'), findsOneWidget);
+    await press(action('plate-results-view'));
+    expect(action('sequential-results-action'), findsOneWidget);
+    expect(action('bulk-result-import-button'), findsOneWidget);
+    expect(action('plate-selection-more'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'phone moves a sequential conflict to review with no silent overwrite',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final base = Plate(id: 'p', experimentId: 'e', name: 'Plate');
+    final repo = _ConflictingPlateRepository()..plate = base;
+    await tester.pumpWidget(MaterialApp(
+        home: PlateEditorScreen(
+            experimentId: 'e',
+            repository: repo,
+            cloudSync: true,
+            initialResultsView: true)));
+    await tester.pumpAndSettle();
+    Finder key(String name) => find.byKey(ValueKey(name));
+    Future<void> press(String name) async {
+      await tester.ensureVisible(key(name));
+      await tester.pumpAndSettle();
+      await tester.tap(key(name));
+      await tester.pumpAndSettle();
+    }
+
+    await press('well-A1');
+    await press('sequential-results-action');
+    await tester.enterText(key('sequential-value'), '2');
+    repo.plate = base.copyWith(wells: [
+      base.wells.first.copyWith(resultValue: 0),
+      ...base.wells.skip(1)
+    ]);
+    await press('sequential-save-next');
+    expect(find.text('A1 결과 비교'), findsOneWidget);
+    expect(find.textContaining('내 입력  ·  2.0', findRichText: true),
+        findsOneWidget);
+    expect(repo.saveCount, 1);
+    await press('keep-server-result');
+    expect(repo.plate!.wells.first.resultValue, 0);
+    expect(repo.saveCount, 1);
+    expect(key('compare-plate-result'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('selects a row and opens group assignment sheet', (tester) async {
     final repository = FakePlateRepository();
 
@@ -976,7 +1059,7 @@ void main() {
     expect(repository.plate!.wells[1].resultValue, 0.79);
     expect(repository.plate!.wells[12].resultValue, 0.75);
     expect(repository.plate!.wells[13].resultValue, 0.77);
-    expect(repository.plate!.wells[0].resultUnit, 'OD450');
+    expect(repository.plate!.wells[0].resultUnit, isNull);
     expect(repository.plate!.importHistory.single.sourceName, '클립보드');
     expect(repository.plate!.importHistory.single.valueCount, 4);
   });
@@ -1016,7 +1099,10 @@ void main() {
     expect(exchange.pickedExtensions, ['csv', 'tsv', 'txt']);
     expect(find.textContaining('reader-results.tsv'), findsOneWidget);
     expect(find.textContaining('숫자 4개 인식'), findsOneWidget);
-    expect(find.text('적용 단위: OD450'), findsOneWidget);
+    final unit = find.byKey(const ValueKey('bulk-result-unit-field'));
+    expect(tester.widget<TextField>(unit).controller!.text, isEmpty);
+    await tester.enterText(unit, 'OD');
+    await tester.pumpAndSettle();
 
     await tester.enterText(
       find.byKey(const ValueKey('bulk-result-wavelength-field')),
@@ -1106,6 +1192,12 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('기존 결과 2개를 덮어씁니다.'), findsOneWidget);
+      final useExisting =
+          find.byKey(const ValueKey('bulk-result-suggested-unit'));
+      await tester.ensureVisible(useExisting);
+      await tester.tap(useExisting);
+      await tester.pumpAndSettle();
+      expect(find.text('적용 단위: OD450'), findsOneWidget);
 
       await tester.ensureVisible(
         find.byKey(const ValueKey('apply-bulk-results-button')),
@@ -1387,6 +1479,7 @@ void main() {
 
     repository.conflict = false;
     await record('4.56');
+    await tap(const ValueKey('confirm-well-result-overwrite'));
     expect(repository.plate!.wells.first.resultValue, 4.56);
     expect(find.textContaining('서버 저장 완료'), findsOneWidget);
   });

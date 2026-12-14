@@ -52,7 +52,14 @@ void main() {
             experimentId: 'e', repository: repo, readOnly: readOnly)));
     await tester.pumpAndSettle();
     await tap(tester, 'well-A1');
-    if (!readOnly) await tap(tester, 'medium-change-action');
+    if (readOnly) return repo;
+    if (tester.view.physicalSize.width / tester.view.devicePixelRatio < 600) {
+      await tap(tester, 'plate-selection-more');
+      await tester.tap(find.text('추가·교체 계산'));
+      await tester.pumpAndSettle();
+    } else {
+      await tap(tester, 'medium-change-action');
+    }
     return repo;
   }
 

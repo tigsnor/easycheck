@@ -20,6 +20,26 @@ void main() {
     }
   });
 
+  test(
+      'unowned records, account A and account B stay separate even with the same id',
+      () async {
+    FilePlateTemplateRepository scoped(String user) =>
+        FilePlateTemplateRepository.forAccount(user * 64,
+            rootDirectory: directory.path);
+    final a = scoped('a'), b = scoped('b');
+    await repository
+        .saveTemplate(_template('same', 'previous', DateTime.utc(2026)));
+    expect(await a.loadTemplates(), isEmpty);
+    await a.saveTemplate(_template('same', 'A', DateTime.utc(2026)));
+    expect(await b.loadTemplates(), isEmpty);
+    await b.saveTemplate(_template('same', 'B', DateTime.utc(2026)));
+    await b.deleteTemplate('same');
+    expect((await scoped('a').loadTemplates()).single.name, 'A');
+    expect((await repository.loadTemplates()).single.name, 'previous');
+    expect(() => FilePlateTemplateRepository.forAccount('../'),
+        throwsArgumentError);
+  });
+
   test('persists, updates, sorts, and deletes templates', () async {
     final older = _template('older', 'Older', DateTime.utc(2026, 6, 10));
     final newer = _template('newer', 'Newer', DateTime.utc(2026, 6, 12));

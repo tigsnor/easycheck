@@ -61,6 +61,60 @@ void main() {
     expect(tester.widget<Text>(hint).data, contains('길게'));
   });
 
+  testWidgets('fit view marks a selected empty well and both axes on a phone',
+      (tester) async {
+    final controller =
+        await showGrid(tester, fit: true, size: const Size(390, 844));
+    final selected = well('C4');
+    final before = tester.getRect(selected);
+    final colors = Theme.of(tester.element(selected)).colorScheme;
+    Color? headerColor(String key) {
+      final inkWell = tester.widget<InkWell>(find.byKey(ValueKey(key)));
+      return ((inkWell.child! as DecoratedBox).decoration as BoxDecoration)
+          .color;
+    }
+
+    await tester.tap(selected);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(selected), before);
+    expect(well('A1').hitTestable(), findsOneWidget);
+    expect(well('H12').hitTestable(), findsOneWidget);
+    expect(
+        find.descendant(
+            of: selected, matching: find.byIcon(Icons.check_rounded)),
+        findsOneWidget);
+    expect(headerColor('row-header-C'), colors.primary);
+    expect(headerColor('column-header-4'), colors.primary);
+    expect(headerColor('row-header-B'), isNot(colors.primary));
+    expect(headerColor('column-header-5'), isNot(colors.primary));
+    controller.clearSelection();
+    await tester.pumpAndSettle();
+    expect(headerColor('row-header-C'), isNot(colors.primary));
+    expect(headerColor('column-header-4'), isNot(colors.primary));
+    expect(find.byIcon(Icons.check_rounded), findsNothing);
+  });
+
+  testWidgets(
+      'phone drag preview follows the finger without masking the target',
+      (tester) async {
+    await showGrid(tester, fit: true, size: const Size(390, 844));
+    final preview = find.byKey(const ValueKey('plate-drag-preview'));
+    final start = tester.getCenter(well('D5'));
+    final gesture = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(tester.widget<Text>(preview).data, 'D5');
+    expect(tester.getRect(preview).contains(start), isFalse);
+    final end = tester.getCenter(well('B2'));
+    await gesture.moveTo(end);
+    await tester.pump();
+    expect(tester.widget<Text>(preview).data, 'D5 → B2 · 12개');
+    expect(tester.getRect(preview).contains(end), isFalse);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final fit in [false, true]) {
     testWidgets(
         'long-press drag updates and shrinks a rectangle from a fixed anchor, fit=$fit',
@@ -155,8 +209,10 @@ void main() {
     }
     expect(controller.selectedPositions, hasLength(96));
     expect(controller.selectedPosition, WellPosition.fromLabel('H12'));
+    expect(find.text('A1 → H12 · 96개'), findsOneWidget);
     await gesture.cancel();
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('plate-drag-preview')), findsNothing);
     final before = tester.getTopLeft(well('A1'));
     await tester.pump(const Duration(seconds: 1));
     expect(tester.getTopLeft(well('A1')), before);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../domain/well.dart';
+import 'result_overwrite_dialog.dart';
 
 /// The editor keys this draft by the selected well and confirmed Plate snapshot.
 /// Only the editor may move the selection, after [onSave] succeeds.
@@ -13,6 +14,7 @@ class DesktopResultForm extends StatefulWidget {
     required this.valueFocus,
     required this.defaultUnit,
     required this.hasNext,
+    this.reviewUnitChangesOnSave = false,
     super.key,
   });
 
@@ -22,6 +24,7 @@ class DesktopResultForm extends StatefulWidget {
   final FocusNode valueFocus;
   final String defaultUnit;
   final bool hasNext;
+  final bool reviewUnitChangesOnSave;
 
   @override
   State<DesktopResultForm> createState() => _DesktopResultFormState();
@@ -71,30 +74,6 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
     widget.valueFocus.requestFocus();
   }
 
-  Future<bool> _confirmOverwrite(Well before, Well after) async {
-    String format(Well well) =>
-        '${well.resultValue} ${well.resultUnit ?? '(단위 없음)'}';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('${before.label} 결과를 변경할까요?'),
-        content: Text('기존 값  ${format(before)}\n새 값  ${format(after)}'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('계속 편집'),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm-desktop-overwrite'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('변경 후 저장'),
-          ),
-        ],
-      ),
-    );
-    return confirmed == true;
-  }
-
   Future<void> _save() async {
     if (_saving) return;
     final value = double.tryParse(_value.text.trim());
@@ -110,15 +89,24 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
     }
     final before = widget.well;
     final after = before.copyWith(
-        resultValue: value, resultUnit: unit.isEmpty ? null : unit);
+        resultValue: value,
+        resultUnit: unit == (before.resultUnit ?? '')
+            ? before.resultUnit
+            : unit.isEmpty
+                ? null
+                : unit);
     setState(() {
       _saving = true;
       _valueError = _unitError = null;
     });
     try {
-      if (before.resultValue != null &&
-          (before.resultValue != value || (before.resultUnit ?? '') != unit)) {
-        if (!await _confirmOverwrite(before, after) || !mounted) return;
+      if (needsResultConfirmation(before, after,
+          reviewUnitChangesOnSave: widget.reviewUnitChangesOnSave)) {
+        final confirmed = await confirmResultOverwrite(context,
+            before: before,
+            after: after,
+            confirmKey: const ValueKey('confirm-desktop-overwrite'));
+        if (!confirmed || !mounted) return;
       }
       final saved = await widget.onSave(after);
       if (!mounted) return;
@@ -173,7 +161,8 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
               onSubmitted: (_) => _save(),
               decoration: InputDecoration(
                 labelText: '단위',
-                hintText: '선택 입력',
+                hintText: '단위 없음',
+                floatingLabelBehavior: FloatingLabelBehavior.always,
                 errorText: _unitError,
                 errorMaxLines: 2,
               ),

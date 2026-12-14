@@ -355,13 +355,23 @@ void main() {
     expect(find.text('실험 실행 체크리스트'), findsOneWidget);
     expect(find.text('0/7 완료'), findsOneWidget);
 
-    await tester
-        .ensureVisible(find.byKey(const ValueKey('experiment-task-default-0')));
+    final taskTitle = find.byKey(const ValueKey('task-title-default-0'));
+    await tester.ensureVisible(taskTitle);
     await tester.pumpAndSettle();
-    await tester.tap(find.descendant(
-        of: find.byKey(const ValueKey('experiment-task-default-0')),
-        matching: find.byType(Checkbox)));
-    await tester.pump();
+    await tester.tap(taskTitle);
+    await tester.pumpAndSettle();
+    expect(saved, isNull);
+    expect(find.text('0/7 완료'), findsOneWidget);
+    final complete =
+        find.byKey(const ValueKey('task-complete-without-start-default-0'));
+    await tester.ensureVisible(complete);
+    await tester.pumpAndSettle();
+    await tester.tap(complete);
+    await tester.pumpAndSettle();
+    expect(saved, isNull);
+    await tester
+        .tap(find.byKey(const ValueKey('confirm-complete-without-start')));
+    await tester.pumpAndSettle();
     expect(find.text('1/7 완료'), findsOneWidget);
 
     await tester.ensureVisible(find.text('단계 추가'));
@@ -421,6 +431,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const PageStorageKey('all-experiment-tasks')));
     await tester.pumpAndSettle();
+    final taskTitle = find.byKey(const ValueKey('task-title-default-0'));
+    await tester.ensureVisible(taskTitle);
+    await tester.pumpAndSettle();
+    await tester.tap(taskTitle);
+    await tester.pumpAndSettle();
     final timerButton = find.byKey(
       const ValueKey('experiment-task-timer-default-0'),
     );
@@ -429,7 +444,8 @@ void main() {
     await tester.tap(timerButton);
     await tester.pump(const Duration(seconds: 2));
     expect(find.textContaining('경과'), findsWidgets);
-    expect(find.widgetWithText(TextButton, '완료·저장'), findsOneWidget);
+    expect(find.descendant(of: timerButton, matching: find.text('완료하고 저장')),
+        findsOneWidget);
 
     await tester.ensureVisible(timerButton);
     await tester.pumpAndSettle();

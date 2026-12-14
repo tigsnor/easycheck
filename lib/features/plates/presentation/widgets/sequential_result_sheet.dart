@@ -4,6 +4,7 @@ import '../../../../shared/models/well_position.dart';
 import '../../domain/plate.dart';
 import '../../domain/well.dart';
 import 'desktop_plate_editor_body.dart';
+import 'result_overwrite_dialog.dart';
 
 /// Saves one result at a time; persistence must succeed before advancing.
 class SequentialResultSheet extends StatefulWidget {
@@ -17,16 +18,21 @@ class SequentialResultSheet extends StatefulWidget {
     this.onUnitSaved,
     this.onFinished,
     this.failureMessage,
+    this.exitForConflict,
     this.desktop = false,
+    this.reviewUnitChangesOnSave = false,
     super.key,
   });
   final bool desktop;
+  final bool reviewUnitChangesOnSave;
 
   final Set<WellPosition> selectedPositions;
   final List<String> recentUnits;
   final ValueChanged<String>? onUnitSaved;
   final void Function(int saved, int skipped)? onFinished;
   final String? Function()? failureMessage;
+  // The Plate editor takes ownership of a conflicting draft for comparison.
+  final bool Function()? exitForConflict;
   final Plate plate;
   final WellPosition start;
   final Future<bool> Function(Well) onSave;
@@ -40,6 +46,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   final _value = TextEditingController();
   final _unit = TextEditingController();
   final _focus = FocusNode();
+  final _unitFocus = FocusNode();
   final _valueKey = GlobalKey();
   late final Set<WellPosition> _selection;
   final _back = <WellPosition>[];
@@ -47,7 +54,8 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   final _visited = <WellPosition>{};
   final _skipped = <WellPosition>{};
   late final List<String> _recentUnits;
-  late String _lastUnit;
+  // A prior session can suggest units, but never determines a new result.
+  String _lastUnit = '';
   late bool _selectionOnly;
   String? _skippedLabel;
 
@@ -61,6 +69,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   bool _allowPop = false;
   bool _confirming = false;
   String? _error;
+  String? _unitError;
   String? _savedLabel;
 
   bool get _dirty =>
@@ -100,11 +109,13 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     _selection =
         Set.unmodifiable(widget.selectedPositions.where(valid.contains));
     _selectionOnly = _selection.length > 1;
-    _recentUnits =
-        widget.recentUnits.where((u) => u.trim().isNotEmpty).toSet().toList();
-    _lastUnit = _recentUnits.firstOrNull ?? 'OD450';
+    _recentUnits = widget.recentUnits
+        .map((u) => u.trim())
+        .where((u) => u.isNotEmpty)
+        .toSet()
+        .toList();
     final start = _selectionOnly ? _ordered(_selection).first : widget.start;
-    _load(start, fallbackUnit: _lastUnit);
+    _load(start);
     _value.addListener(_changed);
     _unit.addListener(_changed);
     if (start != widget.start) {
@@ -162,7 +173,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
       _back.clear();
       _forward.clear();
       _selectionOnly = selectionOnly;
-      if (target != _well.position) _load(target!, fallbackUnit: _lastUnit);
+      if (target != _well.position) _load(target!);
     });
     widget.onPositionChanged(target);
   }
@@ -170,7 +181,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   void _advance(WellPosition next) {
     _back.add(_well.position);
     if (_forward.isNotEmpty) _forward.removeLast();
-    _load(next, fallbackUnit: _lastUnit);
+    _load(next);
   }
 
   Future<void> _previous() async {
@@ -182,7 +193,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     if (!mounted) return;
     setState(() {
       _forward.add(_well.position);
-      _load(_back.removeLast(), fallbackUnit: _lastUnit);
+      _load(_back.removeLast());
       _savedLabel = null;
       _skippedLabel = null;
     });
@@ -227,14 +238,16 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     _focus.requestFocus();
   }
 
-  void _changed() => setState(() {});
+  void _changed() => setState(() {
+        _error = _unitError = null;
+      });
 
-  void _load(WellPosition position, {String fallbackUnit = 'OD450'}) {
+  void _load(WellPosition position) {
     _well = _savedWells[position] ?? widget.plate.wellAt(position);
     _initialValue = _well.resultValue?.toString() ?? '';
     // An existing measurement with no unit must remain visibly unitless.
     _initialUnit =
-        _well.resultUnit ?? (_well.resultValue == null ? fallbackUnit : '');
+        _well.resultUnit ?? (_well.resultValue == null ? _lastUnit : '');
     _value.text = _initialValue;
     _unit.text = _initialUnit;
     _error = null;
@@ -246,6 +259,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     _value.dispose();
     _unit.dispose();
     _focus.dispose();
+    _unitFocus.dispose();
     super.dispose();
   }
 
@@ -296,8 +310,28 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
       return;
     }
     final unit = _unit.text.trim();
+    if (unit.runes.length > 64) {
+      setState(() => _unitError = '단위는 64자까지 입력할 수 있습니다.');
+      _unitFocus.requestFocus();
+      return;
+    }
     final updated = _well.copyWith(
-        resultValue: value, resultUnit: unit.isEmpty ? null : unit);
+        resultValue: value,
+        resultUnit: unit == (_well.resultUnit ?? '')
+            ? _well.resultUnit
+            : unit.isEmpty
+                ? null
+                : unit);
+    if (needsResultConfirmation(_well, updated,
+        reviewUnitChangesOnSave: widget.reviewUnitChangesOnSave)) {
+      _confirming = true;
+      final confirmed = await confirmResultOverwrite(context,
+          before: _well,
+          after: updated,
+          confirmKey: const ValueKey('confirm-sequential-overwrite'));
+      _confirming = false;
+      if (!mounted || !confirmed) return;
+    }
     final next = _next;
     setState(() {
       _saving = true;
@@ -312,6 +346,10 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     }
     if (!mounted) return;
     if (!saved) {
+      if (widget.exitForConflict?.call() == true) {
+        await _pop();
+        return;
+      }
       setState(() {
         _saving = false;
         _failed = true;
@@ -464,17 +502,31 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
       TextField(
         key: const ValueKey('sequential-unit'),
         controller: _unit,
+        focusNode: _unitFocus,
         enabled: !_saving,
-        decoration: const InputDecoration(
+        onSubmitted: (_) => _save(advance: true),
+        decoration: InputDecoration(
             labelText: '결과 단위',
+            hintText: '단위 없음',
+            floatingLabelBehavior: FloatingLabelBehavior.always,
+            errorText: _unitError,
+            errorMaxLines: 2,
+            suffixIcon: _unit.text.isEmpty
+                ? null
+                : IconButton(
+                    key: const ValueKey('sequential-clear-unit'),
+                    tooltip: '단위 지우기',
+                    icon: const Icon(Icons.close),
+                    onPressed: _saving ? null : _unit.clear,
+                  ),
             helperMaxLines: 3,
-            helperText: '미입력 well로 이동할 때 이 단위를 이어 씁니다.'),
+            helperText: '저장한 단위는 이번 연속 입력의 미입력 칸에만 이어집니다.'),
       ),
       if ([
         ..._recentUnits,
         ...widget.plate.wells.map((w) => w.resultUnit).nonNulls
       ].any((u) => u.trim().isNotEmpty)) ...[
-        const Text('단위 다시 쓰기 · 선택하면 현재 입력칸에만 적용합니다.'),
+        const Text('단위 선택'),
         Wrap(spacing: 6, children: [
           for (final unit in {
             ..._recentUnits,

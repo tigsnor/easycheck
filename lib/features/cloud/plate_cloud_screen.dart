@@ -9,6 +9,7 @@ import '../../shared/presentation/workspace_form.dart';
 import '../../shared/presentation/workspace_dialog.dart';
 import '../experiments/presentation/experiment_detail_screen.dart';
 import '../plates/presentation/plate_editor_screen.dart';
+import 'account_templates.dart';
 import 'cloud_note_repository.dart';
 import 'cloud_plate_repository.dart';
 import 'plate_cloud_client.dart';
@@ -37,6 +38,7 @@ class PlateCloudScreen extends StatefulWidget {
 class _PlateCloudScreenState extends State<PlateCloudScreen>
     with WidgetsBindingObserver {
   bool _backgrounded = false;
+  bool _publicDevice = false;
   PlateCloudClient? _client;
   final _email = TextEditingController();
   final _password = TextEditingController();
@@ -270,6 +272,8 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
     final hasSharedPlate = note != null || await plateRepository.prepare();
     if (!mounted) return;
     final guard = desktop && hasSharedPlate ? WorkspaceExitGuard() : null;
+    final templates =
+        AccountTemplates.forSession(client, publicDevice: _publicDevice);
     final Widget editor;
     if (note != null) {
       editor = ExperimentDetailScreen(
@@ -297,6 +301,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
         },
         reloadFromServer: noteRepository.reloadExperiment,
         plateRepository: plateRepository,
+        plateTemplateRepository: templates,
       );
     } else if (hasSharedPlate) {
       editor = PlateEditorScreen(
@@ -305,6 +310,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
         experimentId: experiment.id,
         experimentTitle: experiment.title,
         repository: plateRepository,
+        templateRepository: templates,
         cloudSync: true,
       );
     } else {
@@ -348,6 +354,18 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
               decoration: const InputDecoration(labelText: '비밀번호'),
               onSubmitted: (_) => _signIn()),
         ])),
+        const SizedBox(height: 8),
+        CheckboxListTile(
+          key: const ValueKey('public-device'),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
+          value: _publicDevice,
+          onChanged: _busy
+              ? null
+              : (value) => setState(() => _publicDevice = value == true),
+          title: const Text('공용 기기'),
+          subtitle: const Text('개인 템플릿을 불러오거나 저장하지 않습니다.'),
+        ),
         const SizedBox(height: 12),
         FilledButton(
             onPressed: _client == null || _busy ? null : _signIn,

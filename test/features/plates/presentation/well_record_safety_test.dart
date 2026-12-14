@@ -205,8 +205,31 @@ void main() {
     await tester.enterText(field('result-unit'), 'RLU');
     await tester.enterText(field('result-value'), '');
     await save(tester);
+    expect(repo.plate!.wells.first.resultValue, 0);
+    await tap(
+        tester, find.byKey(const ValueKey('confirm-well-result-overwrite')));
     expect(repo.plate!.wells.first.resultValue, isNull);
     expect(repo.plate!.wells.first.resultUnit, isNull);
+  });
+
+  testWidgets(
+      'editing a stored zero shows both values and keeps a cancelled draft',
+      (tester) async {
+    final repo =
+        await open(tester, const Well(position: position, resultValue: 0));
+    await tester.enterText(field('result-value'), '-2.5');
+    await save(tester);
+    expect(find.textContaining('0.0 (단위 없음)'), findsOneWidget);
+    expect(find.textContaining('-2.5 (단위 없음)'), findsOneWidget);
+    await tap(tester, find.text('계속 편집'));
+    expect(repo.saveCount, 0);
+    expect(tester.widget<TextField>(field('result-value')).controller!.text,
+        '-2.5');
+    await save(tester);
+    await tap(
+        tester, find.byKey(const ValueKey('confirm-well-result-overwrite')));
+    expect(repo.plate!.wells.first.resultValue, -2.5);
+    expect(repo.saveCount, 1);
   });
 
   testWidgets('new measurements do not silently assume units', (tester) async {

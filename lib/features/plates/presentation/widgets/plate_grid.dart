@@ -90,6 +90,7 @@ class _PlateGridState extends State<PlateGrid> {
   final _horizontalScroll = ScrollController();
   final _verticalScroll = ScrollController();
   final _scrollMetrics = ValueNotifier(0);
+  final _dragPreview = ValueNotifier<({Offset target, String label})?>(null);
   final _wellKeys = <WellPosition, GlobalKey>{};
   Timer? _autoScroll;
   WellPosition? _dragStart;
@@ -116,13 +117,15 @@ class _PlateGridState extends State<PlateGrid> {
     _horizontalScroll.dispose();
     _verticalScroll.dispose();
     _scrollMetrics.dispose();
+    _dragPreview.dispose();
     super.dispose();
   }
 
   @override
   void didUpdateWidget(covariant PlateGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.plate.id != widget.plate.id ||
+    if (oldWidget.desktop != widget.desktop ||
+        oldWidget.plate.id != widget.plate.id ||
         oldWidget.requestedCellSize != widget.requestedCellSize ||
         oldWidget.view != widget.view ||
         widget.selectionLocked) {
@@ -273,12 +276,26 @@ class _PlateGridState extends State<PlateGrid> {
       columnIndex: (local.dx ~/ (_cellSize + _spacing))
           .clamp(0, widget.plate.columnCount - 1),
     );
+    if (!widget.desktop) {
+      final table = _tableKey.currentContext?.findRenderObject();
+      if (table is RenderBox && table.hasSize) {
+        final rows = (start.rowIndex - end.rowIndex).abs() + 1;
+        final columns = (start.columnIndex - end.columnIndex).abs() + 1;
+        _dragPreview.value = (
+          target: table.globalToLocal(pointer),
+          label: start == end
+              ? start.label
+              : '${start.label} → ${end.label} · ${rows * columns}개',
+        );
+      }
+    }
     if (end == _dragEnd) return;
     _cursor = _dragEnd = end;
     widget.onRectangleSelected(start, end);
   }
 
   void _stopDrag() {
+    _dragPreview.value = null;
     _autoScroll?.cancel();
     _autoScroll = null;
     _dragStart = null;
@@ -678,7 +695,44 @@ class _PlateGridState extends State<PlateGrid> {
                     fit: fit)),
           ])),
     ]);
-    if (!widget.desktop) return table;
+    if (!widget.desktop) {
+      return Stack(children: [
+        table,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: ValueListenableBuilder(
+                valueListenable: _dragPreview,
+                builder: (context, preview, _) {
+                  if (preview == null) return const SizedBox.shrink();
+                  final theme = Theme.of(context);
+                  return CustomSingleChildLayout(
+                    delegate: _DragLabelLayout(preview.target),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Material(
+                        color: theme.colorScheme.inverseSurface,
+                        elevation: 4,
+                        borderRadius: BorderRadius.circular(10),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          child: Text(preview.label,
+                              key: const ValueKey('plate-drag-preview'),
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                  color: theme.colorScheme.onInverseSurface,
+                                  fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ]);
+    }
     // Center the header strips and wells together. At higher zoom levels each
     // axis scrolls only when it has outgrown the available viewport.
     return Center(
@@ -892,9 +946,8 @@ class _PlateGridState extends State<PlateGrid> {
     if (row == 0 && column == 0) return const SizedBox.shrink();
     if (row == 0 || column == 0) {
       final label = row == 0 ? '$column' : String.fromCharCode(64 + row);
-      final selected = widget.desktop &&
-          widget.selectedPositions.any((p) =>
-              row == 0 ? p.columnNumber == column : p.rowIndex == row - 1);
+      final selected = widget.selectedPositions.any(
+          (p) => row == 0 ? p.columnNumber == column : p.rowIndex == row - 1);
       final colors = Theme.of(context).colorScheme;
       return Semantics(
         label: '$label${row == 0 ? '열' : '행'} 전체 선택',
@@ -918,9 +971,11 @@ class _PlateGridState extends State<PlateGrid> {
           borderRadius: BorderRadius.circular(8),
           child: DecoratedBox(
               decoration: BoxDecoration(
-                color: widget.desktop
-                    ? (selected ? colors.primaryContainer : null)
-                    : colors.surfaceContainerHighest,
+                color: selected
+                    ? (widget.desktop
+                        ? colors.primaryContainer
+                        : colors.primary)
+                    : (widget.desktop ? null : colors.surfaceContainerHighest),
                 borderRadius: widget.desktop ? BorderRadius.circular(7) : null,
               ),
               child: Center(
@@ -928,11 +983,13 @@ class _PlateGridState extends State<PlateGrid> {
                       fit: BoxFit.scaleDown,
                       child: Text(label,
                           style: TextStyle(
-                              color: widget.desktop
-                                  ? (selected
+                              color: selected
+                                  ? (widget.desktop
                                       ? colors.primary
-                                      : colors.onSurfaceVariant)
-                                  : null,
+                                      : colors.onPrimary)
+                                  : (widget.desktop
+                                      ? colors.onSurfaceVariant
+                                      : null),
                               fontSize: widget.desktop
                                   ? 13
                                   : size < 40
@@ -1016,6 +1073,25 @@ class _PlateGridState extends State<PlateGrid> {
       ),
     );
   }
+}
+
+class _DragLabelLayout extends SingleChildLayoutDelegate {
+  const _DragLabelLayout(this.target);
+
+  final Offset target;
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => positionDependentBox(
+        size: size,
+        childSize: childSize,
+        target: target,
+        verticalOffset: 48,
+        preferBelow: false,
+      );
+
+  @override
+  bool shouldRelayout(_DragLabelLayout oldDelegate) =>
+      oldDelegate.target != target;
 }
 
 class _CoordinateDialog extends StatefulWidget {
@@ -1122,6 +1198,8 @@ class _WellCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final large = size >= 40;
+    final colors = Theme.of(context).colorScheme;
+    final markEmpty = selected && !large && !assigned;
     final hasResult = well.resultValue != null;
     final status = well.excluded
         ? '분석 제외'
@@ -1196,11 +1274,13 @@ class _WellCell extends StatelessWidget {
                     alignment: Alignment.center,
                     padding: EdgeInsets.all(large ? 3 : 0),
                     decoration: BoxDecoration(
-                        color: background,
-                        borderRadius: BorderRadius.circular(10),
+                        color: markEmpty ? colors.primary : background,
+                        borderRadius:
+                            BorderRadius.circular(selected && !large ? 5 : 10),
                         border: Border.all(
-                            color: selected ? foreground : Colors.transparent,
-                            width: selected ? 3 : 1)),
+                            color:
+                                selected ? colors.primary : Colors.transparent,
+                            width: selected ? (large ? 3 : 2) : 1)),
                     child: DefaultTextStyle(
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1215,7 +1295,10 @@ class _WellCell extends StatelessWidget {
                                 Text(coordinate),
                                 if (value.isNotEmpty) Text(value),
                               ])
-                            : Text(content)),
+                            : markEmpty
+                                ? Icon(Icons.check_rounded,
+                                    color: colors.onPrimary, size: size - 4)
+                                : Text(content)),
                   ),
                 )),
     );

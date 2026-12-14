@@ -19,6 +19,8 @@ class _AccountClient extends Fake implements PlateCloudClient {
   bool signedIn = false;
   @override
   int get sessionGeneration => 0;
+  @override
+  String? get templateScope => 'a' * 64;
   bool expireOnSave = false;
   CloudFailure loadPlateError = const CloudPlateUnavailable();
   CloudFailure loadNoteError = const CloudNoteUnavailable();
@@ -522,6 +524,78 @@ void main() {
   }, variant: desktop);
 
   testWidgets(
+      'desktop compares one conflicting result before saving onto the latest Plate',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    await tapTarget(tester, key('experiment-section-plate'));
+    await tapTarget(tester, key('plate-results-view'));
+    await tapTarget(tester, key('well-H12'));
+    await tester.enterText(key('desktop-result-value'), '0');
+    notebook.revision++;
+    notebook.results['A1'] = (value: 3, unit: 'RFU', revision: 1);
+    notebook.results['H12'] = (value: 4, unit: '', revision: 1);
+    await tapTarget(tester, key('desktop-result-save'));
+    // Dart web renders whole doubles without a trailing decimal.
+    final compare = key('compare-plate-result');
+    await tapTarget(tester, compare);
+    expect(
+        find.textContaining(RegExp(r'^최신 서버 값  ·  4(?:\.0)? \(단위 없음\)$'),
+            findRichText: true),
+        findsOneWidget);
+    expect(
+        find.textContaining(RegExp(r'^내 입력  ·  0(?:\.0)? \(단위 없음\)$'),
+            findRichText: true),
+        findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(compare, findsOneWidget);
+    expect(notebook.revision, 1);
+    await tapTarget(tester, compare);
+    // Another device saved while the comparison was open.
+    notebook.results['H12'] = (value: 5, unit: '', revision: 2);
+    notebook.revision++;
+    await tapTarget(tester, key('apply-draft-result'));
+    expect(notebook.revision, 2);
+    expect(notebook.results['H12']!.value, 5);
+    await tapTarget(tester, compare);
+    expect(
+        find.textContaining(RegExp(r'^최신 서버 값  ·  5(?:\.0)? \(단위 없음\)$'),
+            findRichText: true),
+        findsOneWidget);
+    await tapTarget(tester, key('apply-draft-result'));
+    expect(compare, findsNothing);
+    expect(notebook.revision, 3);
+    expect(notebook.results['H12']!.value, 0);
+    expect(notebook.results['A1']!.value, 3);
+    final plate = Plate.fromJson(notebook.plate!);
+    expect(plate.revisions.single.snapshot!.wells.last.resultValue, 5);
+  }, variant: desktop);
+
+  testWidgets(
+      'public device access is limited to built-in templates in the notebook',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final notebook = _NotebookStore()..experiments['a'] = 'Alpha';
+    await tester.pumpWidget(MaterialApp(
+        home: PlateCloudScreen(
+            createClient: () => _SharedNotebookClient(notebook))));
+    await tapTarget(tester, key('public-device'));
+    await tester.enterText(field('이메일'), 'member@example.org');
+    await tester.enterText(field('비밀번호'), 'password');
+    await tap(tester, '로그인');
+    await tapTarget(tester, key('workspace-open-a'));
+    await tapTarget(tester, key('experiment-section-plate'));
+    await tapTarget(tester, key('plate-more-menu'));
+    expect(find.text('기본 템플릿 적용'), findsOneWidget);
+    expect(find.text('템플릿 관리'), findsNothing);
+    expect(find.text('현재 Plate를 템플릿으로 저장'), findsNothing);
+  }, variant: desktop);
+
+  testWidgets(
       'desktop discards a failed edit only after confirmation, never saves over a conflict',
       (tester) async {
     final notebook = _NotebookStore();
@@ -785,6 +859,169 @@ void main() {
     expect(tester.widget<TextButton>(save).onPressed, isNotNull);
     expect(notebook.noteRevision, 1);
   });
+
+  testWidgets(
+      'note comparison keeps only selected text, and checks the new revision on save',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    final displayed = tester
+        .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen))
+        .experiment;
+    final other = _SharedNotebookClient(notebook);
+    final title = key('desktop-note-title');
+    final save = find.widgetWithText(TextButton, '저장');
+    final project = field('프로젝트');
+    await tester.enterText(title, '이 기기의 제목');
+    await tester.enterText(project, '이 기기의 프로젝트');
+    await other.saveNote(
+        displayed.id,
+        0,
+        displayed
+            .copyWith(
+              title: '새 서버 제목',
+              notes: '서버 메모',
+              researcher: '새 담당자',
+              status: ExperimentStatus.inProgress,
+            )
+            .toJson());
+
+    await tapTarget(tester, save);
+    await tapTarget(tester, key('resolve-note-conflict'));
+    await tapTarget(tester, key('compare-reload-cloud-note'));
+    expect(find.text('다른 기기에서도 변경됨'), findsOneWidget);
+    expect(find.text('최신 서버 값  ·  새 서버 제목'), findsOneWidget);
+    expect(find.text('내 입력  ·  이 기기의 제목'), findsOneWidget);
+    expect(tester.widget<FilledButton>(key('restore-note-selected')).onPressed,
+        isNull);
+
+    await tapTarget(tester, key('restore-note-project'));
+    await tapTarget(tester, key('restore-note-selected'));
+    expect(tester.widget<TextField>(title).controller!.text, '새 서버 제목');
+    expect(tester.widget<TextField>(project).controller!.text, '이 기기의 프로젝트');
+    expect(notebook.noteRevision, 1);
+    expect(notebook.note!.projectName, isNull);
+
+    // A second external change while the recovered draft is open must win
+    // until the user compares again.
+    await other.saveNote(
+        displayed.id, 1, notebook.note!.copyWith(notes: '최신 서버 메모').toJson());
+    await tapTarget(tester, save);
+    expect(notebook.noteRevision, 2);
+    await tapTarget(tester, key('resolve-note-conflict'));
+    await tapTarget(tester, key('compare-reload-cloud-note'));
+    await tapTarget(tester, key('restore-note-project'));
+    await tapTarget(tester, key('restore-note-selected'));
+    expect(notebook.noteRevision, 2);
+    await tapTarget(tester, save);
+    expect(notebook.noteRevision, 3);
+    expect(notebook.note!.projectName, '이 기기의 프로젝트');
+    expect(notebook.note!.title, '새 서버 제목');
+    expect(notebook.note!.researcher, '새 담당자');
+    expect(notebook.note!.notes, '최신 서버 메모');
+    expect(notebook.note!.status, ExperimentStatus.inProgress);
+  }, variant: desktop);
+
+  testWidgets(
+      'note comparison Esc keeps a manual refresh draft and blocks stale saves',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    final displayed = tester
+        .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen))
+        .experiment;
+    final title = key('desktop-note-title');
+    final save = find.widgetWithText(TextButton, '저장');
+    await tester.enterText(title, '수정 중');
+    await _SharedNotebookClient(notebook).saveNote(displayed.id, 0,
+        displayed.copyWith(title: '변경된 제목', notes: '서버 메모').toJson());
+    await tapTarget(tester, key('reload-cloud-note'));
+    await tapTarget(tester, key('compare-reload-cloud-note'));
+    await tapTarget(tester, key('restore-note-title'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(title).controller!.text, '수정 중');
+    expect(tester.widget<TextButton>(save).onPressed, isNull);
+    await tester.enterText(title, '계속 수정 중');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(notebook.noteRevision, 1);
+    expect(notebook.note!.title, '변경된 제목');
+    await tapTarget(tester, key('resolve-note-conflict'));
+    await tapTarget(tester, key('compare-reload-cloud-note'));
+    expect(find.text('내 입력  ·  계속 수정 중'), findsOneWidget);
+    await tapTarget(tester, key('restore-note-server-only'));
+    expect(tester.widget<TextField>(title).controller!.text, '변경된 제목');
+    expect(tester.widget<TextButton>(save).onPressed, isNotNull);
+    expect(notebook.noteRevision, 1);
+  }, variant: desktop);
+
+  testWidgets(
+      'mobile note comparison survives a failed refresh and restores a memo',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final notebook = _NotebookStore();
+    await signIn(tester, _SharedNotebookClient(notebook));
+    await createExperiment(tester);
+    final displayed = tester
+        .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen))
+        .experiment;
+    await tapTarget(tester, key('experiment-section-execution'));
+    final input = field('실행·관찰 메모');
+    Future<void> findInput() async {
+      if (input.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(input, 240,
+            scrollable: find.byType(Scrollable).first);
+      }
+      await tester.ensureVisible(input);
+      await tester.pumpAndSettle();
+    }
+
+    await findInput();
+    await tester.enterText(input, '복구할 메모');
+    final save = find.widgetWithText(TextButton, '저장');
+    notebook.note = displayed.copyWith(title: '잘못된 기록');
+    notebook.noteRevision++;
+    await tapTarget(tester, save);
+    await tapTarget(tester, key('reload-cloud-note'));
+    await tapTarget(tester, key('compare-reload-cloud-note'));
+    expect(find.text('서버 실험 노트 기록을 읽을 수 없습니다.'), findsOneWidget);
+    await findInput();
+    expect(tester.widget<TextField>(input).controller!.text, '복구할 메모');
+    expect(tester.widget<TextButton>(save).onPressed, isNull);
+    notebook.note = displayed.copyWith(notes: '다른 기기의 메모');
+    await tapTarget(tester, key('reload-cloud-note'));
+    await tapTarget(tester, key('compare-reload-cloud-note'));
+    await tapTarget(tester, key('restore-note-notes'));
+    await tapTarget(tester, key('restore-note-selected'));
+    expect(notebook.note!.notes, '다른 기기의 메모');
+    await findInput();
+    expect(tester.widget<TextField>(input).controller!.text, '복구할 메모');
+    await tapTarget(tester, save);
+    expect(notebook.noteRevision, 2);
+    expect(notebook.note!.notes, '복구할 메모');
+  });
+
+  testWidgets('note comparison never silently discards a pending status change',
+      (tester) async {
+    final notebook = _NotebookStore();
+    await openWorkspace(tester, notebook);
+    final title = key('desktop-note-title');
+    await tester.enterText(title, '변경 중인 제목');
+    await tapTarget(tester, key('experiment-status-draft'));
+    await tester.tap(find.text('계획됨').last);
+    await tester.pumpAndSettle();
+    await tapTarget(tester, key('reload-cloud-note'));
+    expect(key('compare-reload-cloud-note'), findsNothing);
+    expect(key('confirm-reload-cloud-note'), findsOneWidget);
+    await tap(tester, '계속 편집');
+    expect(tester.widget<TextField>(title).controller!.text, '변경 중인 제목');
+    expect(key('experiment-status-planned'), findsOneWidget);
+    expect(notebook.noteRevision, 0);
+  }, variant: desktop);
 
   testWidgets(
       'conflicting writes preserve the draft and require review before retry',

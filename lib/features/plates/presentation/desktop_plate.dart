@@ -386,6 +386,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
         missing.firstOrNull;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       DesktopResultForm(
+        reviewUnitChangesOnSave: true,
         well: well,
         hasNext: next != null,
         defaultUnit: _nextUnit?.unit ?? '',

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 typedef CloudExperiment = ({
@@ -80,6 +81,11 @@ class PlateCloudClient {
   final String _key;
   final http.Client _transport;
   String? _access, _refresh;
+  String? _templateScope;
+
+  /// Stable across email changes and token renewals. Never use user-entered
+  /// email or an unverified previous login to choose a local store.
+  String? get templateScope => signedIn ? _templateScope : null;
   int _sessionId = 0;
   Future<void>? _refreshing;
   bool get signedIn => _access != null;
@@ -87,7 +93,7 @@ class PlateCloudClient {
 
   void _clearSession() {
     _sessionId++;
-    _access = _refresh = null;
+    _access = _refresh = _templateScope = null;
     _refreshing = null;
   }
 
@@ -151,6 +157,22 @@ class PlateCloudClient {
         access.isEmpty ||
         refresh.isEmpty) {
       throw const CloudFailure('로그인 세션을 확인할 수 없습니다.');
+    }
+    final user = data['user'];
+    final id = user is Map ? user['id'] : null;
+    if (id is String && id.trim().isNotEmpty) {
+      final scope = sha256
+          .convert(utf8.encode(jsonEncode([
+            _base.origin,
+            _base.path.replaceFirst(RegExp(r'/+$'), ''),
+            id,
+          ])))
+          .toString();
+      if (_templateScope != null && _templateScope != scope) {
+        _clearSession();
+        throw const CloudFailure('로그인 계정이 변경되었습니다. 다시 로그인해 주세요.');
+      }
+      _templateScope = scope;
     }
     _access = access;
     _refresh = refresh;

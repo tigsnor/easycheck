@@ -39,6 +39,31 @@ void main() {
         }
       }));
 
+  test('private templates never mix with the unowned store or another login',
+      () async {
+    final a = BrowserPlateTemplateRepository.forAccount('a' * 64);
+    final b = BrowserPlateTemplateRepository.forAccount('b' * 64);
+    final template = PlateTemplate.fromPlate(
+        id: 'same',
+        name: 'old',
+        plate: Plate(id: 'plate', experimentId: 'e', name: 'p'));
+    await a.deleteTemplate('same');
+    await b.deleteTemplate('same');
+    await templates.saveTemplate(template);
+    expect(await a.loadTemplates(), isEmpty);
+    await a.saveTemplate(template.copyWith(name: 'A'));
+    expect(await b.loadTemplates(), isEmpty);
+    await b.saveTemplate(template.copyWith(name: 'B'));
+    await b.deleteTemplate('same');
+    expect((await templates.loadTemplates()).single.name, 'old');
+    await BrowserStore.write([BrowserStore.templates],
+        (tx) => tx.objectStore(BrowserStore.templates).clear());
+    final reopened = BrowserPlateTemplateRepository.forAccount('a' * 64);
+    expect((await reopened.loadTemplates()).single.name, 'A');
+    expect(await b.loadTemplates(), isEmpty);
+    await a.deleteTemplate('same');
+  });
+
   test('concurrent saves preserve each experiment and order by latest edit',
       () async {
     final a = experiment('first', 1);

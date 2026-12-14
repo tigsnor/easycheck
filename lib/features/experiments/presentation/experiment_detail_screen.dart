@@ -37,6 +37,7 @@ import '../data/experiment_repository.dart';
 import '../domain/experiment.dart';
 
 part 'experiment_desktop.dart';
+part 'note_draft_review.dart';
 
 Future<T?> _openNoteScreen<T>(BuildContext context,
         {required bool desktop,
@@ -118,8 +119,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   bool get _cloudSync => widget.reloadFromServer != null;
   bool get _hasServerConflict => _saveError is ExperimentWriteConflict;
 
-  static const _conflictMessage =
-      '다른 기기에서 이 실험 노트가 변경됐습니다. 최신 기록을 불러온 뒤 다시 수정해 주세요.';
+  String get _conflictMessage => _saveError is _UnresolvedNoteReview
+      ? '내 입력을 유지했습니다. 저장하려면 최신 기록과 다시 비교해 주세요.'
+      : '다른 기기에서 이 실험 노트가 변경됐습니다. 최신 기록을 불러와 변경 내용을 확인해 주세요.';
   ({
     Experiment experiment,
     ExperimentTask before,
@@ -368,7 +370,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           const SizedBox(height: 12),
         ],
         if (_hasServerConflict) ...[
-          const Text(_conflictMessage),
+          Text(_conflictMessage),
           TextButton(
               key: const ValueKey('resolve-note-conflict'),
               onPressed: _reloadCloudNote,
@@ -478,11 +480,12 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             ),
           ],
         ],
-        onChanged: (_isLocked || _isSaving || _isCorrecting)
-            ? null
-            : (value) => setState(
-                  () => _status = value ?? ExperimentStatus.draft,
-                ),
+        onChanged:
+            (_isLocked || _isSaving || _isCorrecting || _hasServerConflict)
+                ? null
+                : (value) => setState(
+                      () => _status = value ?? ExperimentStatus.draft,
+                    ),
       );
 
   Widget _projectField() => TextField(
@@ -515,7 +518,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   Widget _resourceCard() => _ExperimentResourcesCard(
         desktop: widget.exitGuard != null,
         resources: _resources,
-        enabled: _editingEnabled,
+        enabled: _editingEnabled && !_hasServerConflict,
         onChanged: (resources) => setState(() => _resources = resources),
       );
 
@@ -700,6 +703,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   SaveStatus get _saveStatus {
     if (_isSaving) return SaveStatus.saving;
+    if (_saveError is _UnresolvedNoteReview) return SaveStatus.unsaved;
     if (_saveError != null) return SaveStatus.failed;
     if (_hasUnsavedChanges) return SaveStatus.unsaved;
     return SaveStatus.saved;
@@ -730,34 +734,41 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     if (reload == null || _isSaving || _isReloading || _confirmingReload) {
       return;
     }
+    var compare = false;
     if (_hasUnsavedChanges) {
       _confirmingReload = true;
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('최신 실험 노트를 불러올까요?'),
-          content: const Text('서버 기록을 불러오면 이번 미저장 변경을 폐기합니다.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('계속 편집')),
-            FilledButton(
-                key: const ValueKey('confirm-reload-cloud-note'),
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('폐기하고 불러오기')),
-          ],
-        ),
-      );
-      _confirmingReload = false;
-      if (!mounted || discard != true) return;
+      try {
+        final action = await _confirmNoteReload();
+        if (!mounted || action == null) return;
+        compare = action == _NoteReload.compare;
+      } finally {
+        _confirmingReload = false;
+      }
     }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _isReloading = true);
     try {
       final experiment = await reload();
       if (!mounted) return;
+      Map<TextEditingController, String>? restored;
+      if (compare) {
+        // The repository has advanced its expected revision. Esc or back
+        // keeps the old draft visible but must not allow it to overwrite
+        // the rest of that newer snapshot.
+        setState(() {
+          _isReloading = false;
+          _confirmingReload = true;
+          _saveError = const _UnresolvedNoteReview();
+        });
+        restored = await _reviewNoteDraft(experiment);
+        if (!mounted || restored == null) return;
+      }
       setState(() {
+        _isReloading = true;
         _applyExperiment(experiment);
+        // Keep the server fingerprint as the saved baseline. Restored input
+        // is an ordinary unsaved edit until the user chooses Save.
+        restored?.forEach((field, value) => field.text = value);
         _saveError = null;
         _titleError = null;
         _pendingTask = null;
@@ -776,6 +787,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     } finally {
+      _confirmingReload = false;
       if (mounted) setState(() => _isReloading = false);
     }
   }
@@ -800,7 +812,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       builder: (context) => AlertDialog(
         title: const Text('저장하지 않은 변경이 있습니다'),
         content: Text(_hasServerConflict
-            ? '다른 기기에서 노트가 변경되었습니다. 편집 화면에서 최신 기록을 불러오거나 이번 변경을 버리고 나갈 수 있습니다.'
+            ? '편집 화면에서 최신 기록과 비교하거나 이번 변경을 버리고 나갈 수 있습니다.'
             : '저장한 뒤 나가거나, 변경 내용을 버리고 나갈 수 있습니다.'),
         actions: [
           TextButton(
@@ -1886,46 +1898,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
               title: const Text('전체 단계 확인'),
               children: [
                 for (var index = 0; index < tasks.length; index++)
-                  CheckboxListTile(
-                    key: ValueKey('experiment-task-${tasks[index].id}'),
-                    dense: true,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(
-                      tasks[index].title,
-                      style: TextStyle(
-                        decoration: tasks[index].isCompleted
-                            ? TextDecoration.lineThrough
-                            : null,
-                      ),
-                    ),
-                    subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (tasks[index].isCompleted)
-                            Text(_completedLabel(tasks[index]))
-                          else if (tasks[index].startedAt != null)
-                            _runningLabel(tasks[index])!,
-                          _deadlineLabel(tasks[index]),
-                          _executionMetadataLabel(tasks[index]),
-                          widget.recordStatus(tasks[index]),
-                          _executionActions(index, 'task'),
-                          TextButton(
-                              key: ValueKey('task-time-${tasks[index].id}'),
-                              onPressed: widget.enabled
-                                  ? () => _configureTimer(index)
-                                  : null,
-                              child: const Text('예정 시간 설정')),
-                        ]),
-                    secondary: _TaskTimerButton(
-                      task: tasks[index],
-                      onPressed:
-                          _executionEnabled ? () => _toggleTimer(index) : null,
-                    ),
-                    value: tasks[index].isCompleted,
-                    onChanged: _executionEnabled && !tasks[index].isSkipped
-                        ? (value) => _setCompleted(index, value ?? false)
-                        : null,
-                  ),
+                  _mobileTask(index),
               ],
             ),
             Align(
@@ -1939,6 +1912,57 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _mobileTask(int index) {
+    final task = widget.tasks[index];
+    final running = task.startedAt != null && !task.isFinished;
+    return ExpansionTile(
+      key: PageStorageKey('experiment-task-${task.id}'),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+      childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      title: Text(task.title,
+          key: ValueKey('task-title-${task.id}'),
+          style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: task.isCompleted
+          ? Text(_completedLabel(task))
+          : running
+              ? _runningLabel(task)!
+              : Text(task.isSkipped ? '생략' : '대기'),
+      children: [
+        _deadlineLabel(task),
+        _executionMetadataLabel(task),
+        widget.recordStatus(task),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, children: [
+          if (!task.isFinished)
+            FilledButton.tonalIcon(
+              key: ValueKey('experiment-task-timer-${task.id}'),
+              onPressed: _executionEnabled ? () => _toggleTimer(index) : null,
+              icon: Icon(running ? Icons.check : Icons.play_arrow),
+              label: Text(running ? '완료하고 저장' : '시작하고 저장'),
+            ),
+          if (!task.isSkipped && !running)
+            TextButton(
+              key: ValueKey(task.isCompleted
+                  ? 'task-reopen-${task.id}'
+                  : 'task-complete-without-start-${task.id}'),
+              onPressed: _executionEnabled
+                  ? () => _setCompleted(index, !task.isCompleted)
+                  : null,
+              child: Text(task.isCompleted ? '완료 해제' : '시작 시각 없이 완료'),
+            ),
+        ]),
+        _executionActions(index, 'task'),
+        TextButton(
+            key: ValueKey('task-time-${task.id}'),
+            onPressed: widget.enabled ? () => _configureTimer(index) : null,
+            child: const Text('예정 시간 설정')),
+      ],
     );
   }
 
@@ -2027,7 +2051,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
       Padding(
           padding: const EdgeInsets.all(8),
           child: Text(widget.canScheduleReminders
-              ? '시작·완료는 이 단계의 시간·알림 설정과 함께 바로 저장합니다. 다른 단계 설정·추가한 단계·메모는 상단 저장이 필요합니다. 완료 체크를 해제할 때도 확인 후 저장합니다.'
+              ? '시작·완료는 이 단계의 시간·알림 설정과 함께 바로 저장합니다. 다른 단계 설정·추가한 단계·메모는 상단 저장이 필요합니다. 완료 해제는 확인 후 저장합니다.'
               : '시작·완료 시각과 이 단계의 예정 시간은 서버에 바로 저장됩니다. 다른 단계 설정과 메모는 상단 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.')),
     ];
   }
@@ -2207,41 +2231,47 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
     ]);
   }
 
-  void _toggleTimer(int index) {
+  Future<void> _toggleTimer(int index) async {
     if (!_executionEnabled) return;
     final task = widget.tasks[index];
     if (task.isFinished) return;
-    final now = DateTime.now();
-    widget.onRecord(task.startedAt == null
-        ? task.copyWith(startedAt: now)
-        : task.copyWith(
-            isCompleted: true,
-            completedAt: now,
-            executionMetadata: TaskExecutionMetadata(
-                startRecordedAt: task.executionMetadata.startRecordedAt)));
+    if (task.startedAt == null) {
+      await widget.onRecord(task.copyWith(startedAt: DateTime.now()));
+    } else {
+      await _setCompleted(index, true);
+    }
   }
 
   Future<void> _setCompleted(int index, bool completed) async {
     if (!_executionEnabled) return;
     final task = widget.tasks[index];
-    if (task.isSkipped) return;
-    if (!completed) {
-      final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-                  title: const Text('완료를 해제하고 저장할까요?'),
-                  content: Text(
-                      '기존 완료 기록은 이력에 남기고 시작 시각은 유지합니다. 새로 실험하려면 다시 시작을 사용하세요.'
-                      '${widget.canScheduleReminders ? ' 미래 예정 시각과 알림 설정이 있으면 다시 예약될 수 있습니다.' : ''}'),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('취소')),
-                    FilledButton(
-                        key: const ValueKey('confirm-reopen-task'),
-                        onPressed: () => Navigator.pop(context, true),
-                        child: const Text('완료 해제하고 저장'))
-                  ]));
+    if (task.isSkipped || task.isCompleted == completed) return;
+    if (!completed || task.startedAt == null) {
+      final title = completed ? '시작 시각 없이 완료할까요?' : '완료를 해제하고 저장할까요?';
+      final confirmed = await showWorkspaceForm<bool>(
+        context,
+        desktop: widget.desktop,
+        title: title,
+        builder: (context) => WorkspaceForm(
+          desktop: widget.desktop,
+          title: title,
+          content: Text(completed
+              ? '“${task.title}” 단계의 완료 시각만 현재 시각으로 저장합니다. 시작 시각과 소요 시간은 기록하지 않습니다.'
+              : '기존 완료 기록은 이력에 남기고 시작 시각은 유지합니다. 새로 실험하려면 다시 시작을 사용하세요.'
+                  '${widget.canScheduleReminders ? ' 미래 예정 시각과 알림 설정이 있으면 다시 예약될 수 있습니다.' : ''}'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('취소')),
+            FilledButton(
+                key: ValueKey(completed
+                    ? 'confirm-complete-without-start'
+                    : 'confirm-reopen-task'),
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(completed ? '완료 시각만 저장' : '완료 해제하고 저장')),
+          ],
+        ),
+      );
       if (confirmed != true || !mounted || !_executionEnabled) return;
     }
     await widget.onRecord(completed
@@ -2251,7 +2281,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
             executionMetadata: TaskExecutionMetadata(
                 startRecordedAt: task.executionMetadata.startRecordedAt))
         : task.resetExecution(
-            TaskExecutionAction.reopen, '완료 체크 해제', DateTime.now()));
+            TaskExecutionAction.reopen, '완료 해제', DateTime.now()));
   }
 
   Widget? _runningLabel(ExperimentTask task) {
@@ -2290,26 +2320,4 @@ String _durationLabel(Duration duration) {
   return hours > 0
       ? '$hours:${twoDigits(minutes)}:${twoDigits(seconds)}'
       : '${twoDigits(minutes)}:${twoDigits(seconds)}';
-}
-
-class _TaskTimerButton extends StatelessWidget {
-  const _TaskTimerButton({required this.task, required this.onPressed});
-
-  final ExperimentTask task;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    if (task.isSkipped) {
-      return const Icon(Icons.skip_next, semanticLabel: '생략된 단계');
-    }
-    if (task.isCompleted) {
-      return const Icon(Icons.check_circle, color: Color(0xFF17643B));
-    }
-    return TextButton(
-      key: ValueKey('experiment-task-timer-${task.id}'),
-      onPressed: onPressed,
-      child: Text(task.startedAt == null ? '시작·저장' : '완료·저장'),
-    );
-  }
 }

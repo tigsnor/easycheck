@@ -29,6 +29,8 @@ void main() {
 
   Future<void> showGrid(WidgetTester tester,
       {double textScale = 1,
+      double? cellSize = 48,
+      Set<WellPosition> selection = const {},
       ValueChanged<WellPosition>? onSelect,
       ValueChanged<WellPosition>? onRangeSelect}) async {
     await tester.pumpWidget(MaterialApp(
@@ -38,8 +40,8 @@ void main() {
           body: SingleChildScrollView(
               child: PlateGrid(
         plate: sample(),
-        selectedPositions: const {},
-        requestedCellSize: 48,
+        selectedPositions: selection,
+        requestedCellSize: cellSize,
         onZoomOut: null,
         onFit: () {},
         onZoomIn: () {},
@@ -52,6 +54,33 @@ void main() {
     )));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+      'compact selection preserves measured, pending and excluded marks',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await showGrid(tester, cellSize: null, selection: {
+      for (var i = 1; i <= 5; i++) WellPosition.fromLabel('A$i'),
+    });
+    await tester.tap(find.byKey(const ValueKey('plate-results-view')));
+    await tester.pumpAndSettle();
+    for (final (label, marker) in [
+      ('A1', '●'),
+      ('A2', '—'),
+      ('A3', '×'),
+      ('A4', '×'),
+      ('A6', '·'),
+    ]) {
+      expect(
+          find.descendant(
+              of: find.byKey(ValueKey('well-$label')),
+              matching: find.text(marker)),
+          findsOneWidget);
+    }
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('A5 well.*빈 well')), findsOneWidget);
+  });
 
   testWidgets(
       'distinguishes zero results, missing planned wells and exclusions',

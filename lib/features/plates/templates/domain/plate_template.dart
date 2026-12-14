@@ -21,6 +21,7 @@ class PlateTemplate {
     required String id,
     required String name,
     required Plate plate,
+    bool includeNotes = false,
     DateTime? createdAt,
   }) {
     final now = (createdAt ?? DateTime.now()).toUtc();
@@ -31,9 +32,17 @@ class PlateTemplate {
       updatedAt: now,
       rowCount: plate.rowCount,
       columnCount: plate.columnCount,
-      wells: plate.wells.map(_withoutResult).toList(),
-      groups: [...plate.groups],
-      notes: plate.notes,
+      wells: plate.wells
+          .map((well) => _withoutResult(well, includeNotes: includeNotes))
+          .toList(),
+      groups: [
+        for (final group in plate.groups)
+          if (includeNotes || group.notes.isEmpty)
+            group
+          else
+            WellGroup.fromJson({...group.toJson(), 'notes': ''}),
+      ],
+      notes: includeNotes ? plate.notes : '',
     );
   }
 
@@ -71,6 +80,11 @@ class PlateTemplate {
   final List<Well> wells;
   final List<WellGroup> groups;
   final String notes;
+
+  bool get hasNotes =>
+      notes.trim().isNotEmpty ||
+      groups.any((group) => group.notes.trim().isNotEmpty) ||
+      wells.any((well) => well.note.trim().isNotEmpty);
 
   Plate instantiate({
     required String plateId,
@@ -117,7 +131,11 @@ class PlateTemplate {
     };
   }
 
-  static Well _withoutResult(Well well) {
-    return well.copyWith(resultValue: null, resultUnit: null, excluded: false);
+  static Well _withoutResult(Well well, {bool includeNotes = true}) {
+    return well.copyWith(
+        note: includeNotes ? well.note : '',
+        resultValue: null,
+        resultUnit: null,
+        excluded: false);
   }
 }

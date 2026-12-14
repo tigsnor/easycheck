@@ -14,17 +14,20 @@ Map<String, Object?> _decode(JSAny? value) =>
     jsonDecode((value as JSString).toDart) as Map<String, Object?>;
 
 Future<void> _put<T>(String store, String id, Map<String, Object?> json,
-    T Function(Map<String, Object?>) validate) async {
+    T Function(Map<String, Object?>) validate,
+    {String? templateScope}) async {
   // Enforce the same domain validation as the native repositories before commit.
   final encoded = jsonEncode(json);
   validate(jsonDecode(encoded) as Map<String, Object?>);
   await BrowserStore.write(
-      [store], (tx) => tx.objectStore(store).put(encoded.toJS, id.toJS));
+      [store], (tx) => tx.objectStore(store).put(encoded.toJS, id.toJS),
+      templateScope: templateScope);
 }
 
 Future<List<T>> _load<T>(String store, T Function(Map<String, Object?>) decode,
-    DateTime Function(T) date) async {
-  final values = await BrowserStore.all(store);
+    DateTime Function(T) date,
+    {String? templateScope}) async {
+  final values = await BrowserStore.all(store, templateScope: templateScope);
   return values.map((value) => decode(_decode(value))).toList()
     ..sort((a, b) => date(b).compareTo(date(a)));
 }
@@ -67,22 +70,30 @@ class BrowserPlateRepository implements PlateRepository {
 }
 
 class BrowserPlateTemplateRepository implements PlateTemplateRepository {
-  const BrowserPlateTemplateRepository();
+  const BrowserPlateTemplateRepository() : _scope = null;
+  BrowserPlateTemplateRepository.forAccount(String scope) : _scope = scope {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(scope)) {
+      throw ArgumentError('Invalid template storage scope.');
+    }
+  }
+  final String? _scope;
 
   @override
   Future<List<PlateTemplate>> loadTemplates() => _load(BrowserStore.templates,
-      PlateTemplate.fromJson, (template) => template.updatedAt);
+      PlateTemplate.fromJson, (template) => template.updatedAt,
+      templateScope: _scope);
 
   @override
   Future<void> saveTemplate(PlateTemplate template) => _put(
       BrowserStore.templates,
       template.id,
       template.toJson(),
-      PlateTemplate.fromJson);
+      PlateTemplate.fromJson,
+      templateScope: _scope);
 
   @override
   Future<void> deleteTemplate(String id) =>
-      BrowserStore.remove(BrowserStore.templates, id);
+      BrowserStore.remove(BrowserStore.templates, id, templateScope: _scope);
 }
 
 class BrowserDeletedExperimentRepository

@@ -114,6 +114,33 @@ void main() {
   }
 
   testWidgets(
+      'opening a task and cancelling an unstarted completion do not save',
+      (tester) async {
+    reminders = TaskReminderCoordinator(
+        loadExperiments: () async => [stored], service: os);
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await open(tester, narrow: true);
+    await tap(tester, find.byKey(const PageStorageKey('all-experiment-tasks')));
+    expect(find.byKey(const ValueKey('task-actual-times-b')), findsNothing);
+    await key(tester, 'task-title-b');
+    expect(find.byKey(const ValueKey('task-actual-times-b')), findsOneWidget);
+    expect(find.byKey(const ValueKey('task-actual-times-a')), findsNothing);
+    expect(attempts, isEmpty);
+    await key(tester, 'task-complete-without-start-b');
+    expect(find.textContaining('반응 B'), findsWidgets);
+    await tap(tester, find.text('취소'));
+    expect(attempts, isEmpty);
+    expect(stored.tasks.last.isFinished, isFalse);
+    await key(tester, 'task-title-b');
+    expect(find.byKey(const ValueKey('task-actual-times-b')), findsNothing);
+    expect(attempts, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'start saves only target settings, advances planned status and preserves other drafts even invalid title',
       (tester) async {
     reminders = TaskReminderCoordinator(
@@ -124,6 +151,7 @@ void main() {
     await section(tester, 'execution');
     await notes(tester, 'Draft notes');
     await tap(tester, find.byKey(const PageStorageKey('all-experiment-tasks')));
+    await key(tester, 'task-title-b');
     await configure(tester, 'task-time-b', '45');
     await configure(tester, 'focused-task-time-a', '60');
     await key(tester, 'focused-task-a');
@@ -335,12 +363,9 @@ void main() {
     expect(stored.revisions.single.reason, '추가 관찰 필요');
     await tap(tester, find.byKey(const PageStorageKey('all-experiment-tasks')));
     for (final title in ['추가 관찰 Y', '추가 관찰 X']) {
-      final row = find.widgetWithText(CheckboxListTile, title);
-      await reveal(tester, row);
-      await tap(
-          tester,
-          find.descendant(
-              of: row, matching: find.widgetWithText(TextButton, '시작·저장')));
+      final task = stored.tasks.singleWhere((item) => item.title == title);
+      await key(tester, 'task-title-${task.id}');
+      await key(tester, 'experiment-task-timer-${task.id}');
     }
     expect(stored.tasks.map((task) => task.title),
         ['반응 A', '반응 B', '추가 관찰 X', '추가 관찰 Y']);
@@ -474,18 +499,14 @@ void main() {
     ]);
     await open(tester);
     await tap(tester, find.byKey(const PageStorageKey('all-experiment-tasks')));
+    await key(tester, 'task-title-a');
     await resetTask(tester, 'task-restart-a', '추가 반복');
     expect(stored.tasks.first.isCompleted, false);
     expect(stored.tasks.first.executionHistory.single.completedAt, end.toUtc());
     final newStart = stored.tasks.first.startedAt;
     await key(tester, 'focused-task-a');
     final newEnd = stored.tasks.first.completedAt;
-    await reveal(tester, find.byKey(const ValueKey('experiment-task-a')));
-    await tap(
-        tester,
-        find.descendant(
-            of: find.byKey(const ValueKey('experiment-task-a')),
-            matching: find.byType(Checkbox)));
+    await key(tester, 'task-reopen-a');
     await key(tester, 'confirm-reopen-task');
     expect(stored.tasks.first.startedAt, newStart);
     expect(stored.tasks.first.executionHistory, hasLength(2));
@@ -622,6 +643,7 @@ void main() {
     expect(stored.notes, 'Saved notes');
     expect(os.entries, isEmpty);
     await tap(tester, find.byKey(const PageStorageKey('all-experiment-tasks')));
+    await key(tester, 'task-title-a');
     await key(tester, 'task-history-a');
     expect(find.textContaining('완료 시각 사후 입력:'), findsWidgets);
     expect(find.textContaining('사유: 작업 메모 확인'), findsOneWidget);
@@ -670,11 +692,11 @@ void main() {
     expect(os.entries, isEmpty);
     expect(find.byKey(const ValueKey('focused-task-b')), findsOneWidget);
     await tap(tester, find.byKey(const PageStorageKey('all-experiment-tasks')));
-    await reveal(tester, find.byKey(const ValueKey('experiment-task-a')));
-    final checkbox = find.descendant(
-        of: find.byKey(const ValueKey('experiment-task-a')),
-        matching: find.byType(Checkbox));
-    expect(tester.widget<Checkbox>(checkbox).onChanged, isNull);
+    await key(tester, 'task-title-a');
+    expect(find.byKey(const ValueKey('experiment-task-timer-a')), findsNothing);
+    expect(find.byKey(const ValueKey('task-complete-without-start-a')),
+        findsNothing);
+    expect(find.byKey(const ValueKey('task-reopen-a')), findsNothing);
     await resetTask(tester, 'task-unskip-a', '시료 확보');
     expect(stored.tasks.first.isFinished, false);
     expect(stored.tasks.first.startedAt, isNull);

@@ -158,6 +158,25 @@ void main() {
     expect(find.textContaining('사유 입력'), findsWidgets);
   });
 
+  testWidgets('desktop requires confirmation to finish without a start',
+      (tester) async {
+    await open(tester);
+    await tab(tester, 'execution');
+    await tap(tester, find.text('첫 번째 단계'));
+    await tap(tester, find.text('완료로 기록'));
+    expect(saved, isEmpty);
+    expect(find.text('시작 시각 없이 완료할까요?'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(saved, isEmpty);
+    await tap(tester, find.text('완료로 기록'));
+    await tap(tester, key('confirm-complete-without-start'));
+    final task = saved.single.tasks.single;
+    expect(task.isCompleted, isTrue);
+    expect(task.startedAt, isNull);
+    expect(task.completedAt, isNotNull);
+  });
+
   testWidgets(
       'step dialogs share one close button, Escape and input protection',
       (tester) async {

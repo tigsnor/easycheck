@@ -103,16 +103,19 @@ void main() {
   }
 
   Future<void> toggleTask(WidgetTester tester) async {
-    final checkbox = find.descendant(
-        of: find.byKey(const ValueKey('experiment-task-t')),
-        matching: find.byType(Checkbox));
-    await reveal(tester, checkbox);
-    await tester.tap(checkbox);
-    await tester.pumpAndSettle();
-    final confirm = find.byKey(const ValueKey('confirm-reopen-task'));
-    if (confirm.evaluate().isNotEmpty) {
-      await tester.tap(confirm);
-      await tester.pumpAndSettle();
+    final task = repo.experiments.single.tasks.single;
+    await reveal(tester, find.byKey(const ValueKey('task-title-t')));
+    if (find.byKey(const ValueKey('task-time-t')).evaluate().isEmpty) {
+      await tap(tester, 'task-title-t');
+    }
+    if (task.isCompleted) {
+      await tap(tester, 'task-reopen-t');
+      await tap(tester, 'confirm-reopen-task');
+    } else if (task.startedAt == null) {
+      await tap(tester, 'task-complete-without-start-t');
+      await tap(tester, 'confirm-complete-without-start');
+    } else {
+      await tap(tester, 'experiment-task-timer-t');
     }
   }
 
@@ -162,7 +165,7 @@ void main() {
     expect(os.entries.length, 1);
   });
 
-  testWidgets('checkbox completion and undo retain an actual recorded start',
+  testWidgets('completion and undo retain an actual recorded start',
       (tester) async {
     await open(tester);
     await configure(tester);

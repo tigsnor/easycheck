@@ -10,7 +10,17 @@ class FilePlateTemplateRepository implements PlateTemplateRepository {
   const FilePlateTemplateRepository({
     this.rootDirectory,
     this.fileStore = const SafeJsonFileStore(),
-  });
+  }) : _scope = null;
+
+  FilePlateTemplateRepository.forAccount(String scope, {this.rootDirectory})
+      : _scope = scope,
+        fileStore = const SafeJsonFileStore() {
+    if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(scope)) {
+      throw ArgumentError('Invalid template storage scope.');
+    }
+  }
+
+  final String? _scope;
 
   static const schemaVersion = 3;
 
@@ -47,11 +57,21 @@ class FilePlateTemplateRepository implements PlateTemplateRepository {
     );
   }
 
-  Future<T> _withFile<T>(Future<T> Function(File file) action) =>
-      LocalDataDirectory.access(
+  Future<T> _withFile<T>(Future<T> Function(File file) action) {
+    // Local backup restore switches active generations. Account templates are
+    // deliberately outside that dataset and must survive a local restore.
+    final scope = _scope;
+    if (scope != null) {
+      return LocalDataDirectory.exclusive(
           rootDirectory,
-          (directory) =>
-              action(File('${directory.path}/plate_templates.json')));
+          (root) => action(
+                File(
+                    '${root.path}/.platenote-accounts/$scope/plate_templates.json'),
+              ));
+    }
+    return LocalDataDirectory.access(rootDirectory,
+        (directory) => action(File('${directory.path}/plate_templates.json')));
+  }
 
   bool _isValidFile(Object? decoded) {
     try {

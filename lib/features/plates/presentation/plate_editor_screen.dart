@@ -17,7 +17,9 @@ import '../../../shared/presentation/workspace_dialog.dart';
 import '../../../shared/presentation/workspace_form.dart';
 import 'widgets/sequential_result_sheet.dart';
 import 'widgets/result_import_preview_sheet.dart';
+import 'widgets/result_overwrite_dialog.dart';
 import 'widgets/measured_condition_review_screen.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -43,6 +45,7 @@ import '../domain/plate_export_service.dart';
 import '../domain/plate_result_import_service.dart';
 import '../domain/plate_validation_service.dart';
 import '../domain/well.dart';
+import '../domain/well_result_draft.dart';
 import '../domain/well_group.dart';
 import '../domain/well_role.dart';
 import '../templates/data/platform_plate_template_repository.dart';
@@ -50,6 +53,7 @@ import '../templates/data/plate_template_repository.dart';
 import '../templates/domain/default_plate_templates.dart';
 import '../templates/domain/plate_template.dart';
 
+part 'plate_conflict_review.dart';
 part 'desktop_plate.dart';
 part 'desktop_plate_reports.dart';
 part 'desktop_plate_records.dart';
@@ -81,8 +85,10 @@ class PlateEditorScreen extends StatefulWidget {
     PlateTemplateRepository? templateRepository,
     super.key,
   })  : repository = repository ?? const FilePlateRepository(),
-        templateRepository =
-            templateRepository ?? defaultPlateTemplateRepository,
+        templateRepository = templateRepository ??
+            (cloudSync
+                ? const BuiltInTemplatesOnly()
+                : defaultPlateTemplateRepository),
         documentExchangeService =
             documentExchangeService ?? const PlatformDocumentExchangeService();
 
@@ -127,7 +133,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   bool get _hasConflict => _saveError is PlateWriteConflict;
 
   String? get _saveFailureMessage => switch (_saveError) {
-        PlateWriteConflict() => _conflictMessage,
+        PlateWriteConflict() => _failedResult == null
+            ? _conflictMessage
+            : '다른 기기에서 Plate가 변경됐습니다. ${_failedResult!.mine.label} 입력을 보관 중입니다.',
         PlateRepositoryFailure(:final message) => message,
         _ => null,
       };
@@ -136,6 +144,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   DateTime? _lastSavedAt;
   Object? _saveError;
   Plate? _failedPlate;
+  WellResultDraft? _failedResult;
   String? _failedSuccessMessage;
   String? _failedChangeSummary;
   bool _failedRecordHistory = true;
@@ -313,7 +322,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             ),
           ),
           if (!widget.readOnly) const PopupMenuDivider(),
-          if (!widget.readOnly)
+          if (!widget.readOnly &&
+              widget.templateRepository is! BuiltInTemplatesOnly)
             const PopupMenuItem(
               value: _PlateMoreAction.saveTemplate,
               child: ListTile(
@@ -323,15 +333,18 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               ),
             ),
           if (!widget.readOnly)
-            const PopupMenuItem(
+            PopupMenuItem(
               value: _PlateMoreAction.applyTemplate,
               child: ListTile(
-                leading: Icon(Icons.library_add_check_outlined),
-                title: Text('저장된 템플릿 적용'),
+                leading: const Icon(Icons.library_add_check_outlined),
+                title: Text(widget.templateRepository is BuiltInTemplatesOnly
+                    ? '기본 템플릿 적용'
+                    : '저장된 템플릿 적용'),
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-          if (!widget.readOnly)
+          if (!widget.readOnly &&
+              widget.templateRepository is! BuiltInTemplatesOnly)
             const PopupMenuItem(
               value: _PlateMoreAction.manageTemplates,
               child: ListTile(
@@ -389,6 +402,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         for (final w in current.wells)
           w.position == updated.position ? updated : w,
       ]),
+      resultEdit: updated,
       changeSummary: '결과 입력: ${updated.label}',
       showSuccessMessage: false,
     );
@@ -529,11 +543,19 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               child: Text(message),
             ),
           if (_hasConflict)
-            TextButton(
-              key: const ValueKey('resolve-plate-conflict'),
-              onPressed: _isSaving ? null : _reloadCloudPlate,
-              child: const Text('최신 Plate 불러오기'),
-            )
+            Wrap(spacing: 8, children: [
+              if (_failedResult != null)
+                FilledButton.tonal(
+                  key: const ValueKey('compare-plate-result'),
+                  onPressed: _isSaving ? null : _compareCloudResult,
+                  child: const Text('내 입력과 비교'),
+                ),
+              TextButton(
+                key: const ValueKey('resolve-plate-conflict'),
+                onPressed: _isSaving ? null : _reloadCloudPlate,
+                child: const Text('최신 Plate 불러오기'),
+              ),
+            ])
           else
             TextButton(
               onPressed: _isSaving
@@ -548,6 +570,54 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           const SizedBox(height: 18),
         ],
       ];
+
+  Future<void> _compareCloudResult() async {
+    final draft = _failedResult;
+    if (draft == null ||
+        !_hasConflict ||
+        _isLoading ||
+        _isSaving ||
+        _confirmingExit) {
+      return;
+    }
+    _confirmingExit = true;
+    try {
+      // A successful read advances the repository's revision. Keep its matching
+      // snapshot as the editor base, even if Esc dismisses the comparison.
+      await _loadPlate(refresh: true, keepConflict: true);
+      if (!mounted || _loadError != null) return;
+      final latest = _plate!;
+      final server = latest.wells
+          .where((well) => well.position == draft.mine.position)
+          .firstOrNull;
+      final merged = draft.applyTo(latest);
+      final choice = await _reviewResult(context,
+          desktop: _desktop,
+          draft: draft,
+          server: server,
+          canApply: merged != null);
+      if (!mounted || choice == null) return;
+      final failed = _failedPlate;
+      setState(_clearFailedDraft);
+      if (choice == _ResultChoice.server || merged == null || server == null) {
+        return;
+      }
+      final saved = await _savePlate(
+        merged,
+        resultEdit: merged.wellAt(draft.mine.position),
+        changeSummary: '서버 기록 비교 후 결과 수정: ${server.label}',
+      );
+      if (!mounted || saved || _saveError != null) return;
+      // Cancelling the required unit correction review isn't a discard.
+      setState(() {
+        _failedPlate = failed;
+        _failedResult = draft;
+        _saveError = const PlateWriteConflict();
+      });
+    } finally {
+      _confirmingExit = false;
+    }
+  }
 
   Future<void> _reloadCloudPlate() async {
     if (_isLoading || _isSaving || _confirmingExit) return;
@@ -607,15 +677,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       await _retryPlateSave();
       if (!mounted || _failedPlate != null) return;
     } else {
-      setState(() {
-        _failedPlate = null;
-        _panelDirty = false;
-        _formEpoch++;
-        _saveError = null;
-        _failedSuccessMessage = null;
-        _failedChangeSummary = null;
-        _reviewedConditionDraft = null;
-      });
+      setState(_clearFailedDraft);
     }
     if (exitAfter && mounted) {
       setState(() => _allowPop = true);
@@ -650,7 +712,19 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         );
   }
 
-  Future<void> _loadPlate({bool refresh = false}) async {
+  void _clearFailedDraft() {
+    _failedPlate = null;
+    _failedResult = null;
+    _panelDirty = false;
+    _formEpoch++;
+    _saveError = null;
+    _failedSuccessMessage = null;
+    _failedChangeSummary = null;
+    _reviewedConditionDraft = null;
+  }
+
+  Future<void> _loadPlate(
+      {bool refresh = false, bool keepConflict = false}) async {
     setState(() {
       _isLoading = true;
       _loadError = null;
@@ -673,12 +747,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         if (refresh) {
           _undoHistory.clear();
           _nextUnit = null;
-          _panelDirty = false;
-          _failedPlate = null;
-          _saveError = null;
-          _failedSuccessMessage = null;
-          _failedChangeSummary = null;
-          _reviewedConditionDraft = null;
+          if (!keepConflict) _clearFailedDraft();
         }
       });
       if (refresh) return;
@@ -757,17 +826,21 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     if (plate == null) {
       return;
     }
-    final name = await _editTemplateName(context,
-        desktop: _desktop, initialName: '${plate.name} 템플릿');
-    if (!mounted || name == null || name.isEmpty) {
+    final draft = await _editTemplateName(context,
+        desktop: _desktop,
+        cloudSync: widget.cloudSync,
+        initialName: '${plate.name} 템플릿',
+        offerNotes: _plateHasNotes(plate));
+    if (!mounted || draft == null) {
       return;
     }
 
     final now = DateTime.now().toUtc();
     final template = PlateTemplate.fromPlate(
       id: 'template-${now.microsecondsSinceEpoch}',
-      name: name,
+      name: draft.name,
       plate: plate,
+      includeNotes: draft.includeNotes,
       createdAt: now,
     );
     try {
@@ -783,7 +856,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     if (mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('“$name” 템플릿을 저장했습니다.')));
+      ).showSnackBar(SnackBar(content: Text('“${draft.name}” 템플릿을 저장했습니다.')));
     }
   }
 
@@ -829,8 +902,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               onTap: () => Navigator.of(context).pop(template),
               leading: const Icon(Icons.view_module_outlined),
               title: Text(template.name),
-              subtitle: Text(
-                  '${template.rowCount} × ${template.columnCount} · 결과값은 포함하지 않음'),
+              subtitle:
+                  Text(_templateSummary(template, cloudSync: widget.cloudSync)),
               trailing: _desktop ? const Text('선택') : null,
             ),
         ];
@@ -857,8 +930,22 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text('“${selected.name}”을 적용할까요?'),
-        content: const Text(
-          '현재 Plate의 그룹, 처리 농도, 세포·배지·용매 조건, 역할, 부피와 메모가 템플릿 내용으로 교체됩니다. 측정 결과와 분석 제외 상태는 템플릿에 포함되지 않습니다.',
+        scrollable: true,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                '현재 Plate의 배치와 조건이 교체됩니다. 측정 결과와 분석 제외 상태는 템플릿에 포함되지 않습니다.'),
+            if (selected.hasNotes || _plateHasNotes(plate)) ...[
+              const SizedBox(height: 12),
+              Text(
+                  selected.hasNotes
+                      ? '템플릿의 Plate·그룹·well 메모도 복사됩니다. 기존 메모는 교체됩니다.'
+                      : '이 템플릿에는 메모가 없어 기존 Plate·그룹·well 메모가 지워집니다.',
+                  style: Theme.of(context).textTheme.titleSmall),
+            ],
+          ],
         ),
         actions: [
           TextButton(
@@ -907,6 +994,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
     final management = _PlateTemplateManagementDialog(
         desktop: _desktop,
+        cloudSync: widget.cloudSync,
         initialTemplates: templates,
         repository: widget.templateRepository,
         onMessage: (message) {
@@ -1246,13 +1334,15 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       plate: plate,
       service: _plateResultImportService,
       documentExchangeService: widget.documentExchangeService,
-      selection: desktop ? Set.unmodifiable(_selectedPositions) : null,
+      desktop: desktop,
+      selection: Set.unmodifiable(_selectedPositions),
       pasteClipboard: pasteClipboard,
     );
     final draft = await _showTool<_BulkResultImportDraft>(
       context: context,
       maxWidth: 940,
       expand: false,
+      editing: true,
       builder: (_) => sheet,
     );
     if (!mounted || draft == null || !identical(_plate, plate)) return;
@@ -1420,6 +1510,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       expand: false,
       maxWidth: 860,
       builder: (_) => SequentialResultSheet(
+        reviewUnitChangesOnSave: true,
         desktop: _desktop,
         plate: plate,
         selectedPositions: selectedForEntry,
@@ -1434,6 +1525,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             ));
         },
         failureMessage: () => _saveFailureMessage,
+        // On conflict the editor retains a changed result. A no-op save
+        // has no draft, but must still leave this stale sheet to refresh.
+        exitForConflict: () => _hasConflict,
         onUnitSaved: (unit) {
           _recentResultUnits.remove(unit);
           _recentResultUnits.insert(0, unit);
@@ -1452,6 +1546,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               for (final well in current.wells)
                 well.position == updated.position ? updated : well,
             ]),
+            resultEdit: updated,
             changeSummary: '결과 연속 입력: ${updated.label}',
             retainFailedDraft: false,
             showSuccessMessage: false,
@@ -1459,6 +1554,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         },
       ),
     );
+    if (mounted && _hasConflict && _failedResult != null) {
+      await _compareCloudResult();
+    }
     // Leaving continuous entry discards any failed, unsaved correction approval.
     // A later edit must be reviewed again, even if its values happen to match.
     _reviewedConditionDraft = null;
@@ -1681,6 +1779,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         .toList();
     await _savePlate(
       plate.copyWith(wells: updatedWells),
+      resultEdit: updated,
       exclusionSource: ExclusionChangeSource.wellEdit,
       exclusionReason: draft.exclusionReason,
       changeSummary:
@@ -1696,6 +1795,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     ExclusionChangeSource exclusionSource = ExclusionChangeSource.other,
     String? exclusionReason,
     bool retainFailedDraft = true,
+    Well? resultEdit,
     bool showSuccessMessage = true,
   }) async {
     if (widget.readOnly ||
@@ -1783,14 +1883,21 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       }
       setState(() {
         _isSaving = false;
-        // Continuous entry retains its own draft. Mark cloud conflicts until
-        // the user closes the sheet and refreshes the Plate.
-        if (!retainFailedDraft) {
+        final result = isRetry
+            ? _failedResult
+            : previous != null && resultEdit != null
+                ? WellResultDraft.capture(previous, resultEdit)
+                : null;
+        // The sheet owns ordinary failures. Only transfer a conflict when
+        // the parent has a complete, replayable single-result draft.
+        if (!retainFailedDraft &&
+            !(error is PlateWriteConflict && result != null)) {
           if (widget.cloudSync) _saveError = error;
           return;
         }
         _saveError = error;
         _failedPlate = withEvents;
+        _failedResult = result;
         _failedSuccessMessage = successMessage;
         _failedChangeSummary = changeSummary;
         _failedRecordHistory = recordHistory;
@@ -1809,14 +1916,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       }
       _plate = plateToSave;
       _nextUnit = null;
-      _panelDirty = false;
       _isSaving = false;
       _lastSavedAt = DateTime.now();
-      _saveError = null;
-      _failedPlate = null;
-      _failedSuccessMessage = null;
-      _failedChangeSummary = null;
-      _reviewedConditionDraft = null;
+      _clearFailedDraft();
     });
     if (showSuccessMessage && !_desktop) {
       ScaffoldMessenger.of(context)
@@ -2190,6 +2292,7 @@ class _BulkResultImportSheet extends StatefulWidget {
     required this.plate,
     required this.service,
     required this.documentExchangeService,
+    required this.desktop,
     required this.selection,
     required this.pasteClipboard,
   });
@@ -2197,9 +2300,8 @@ class _BulkResultImportSheet extends StatefulWidget {
   final Plate plate;
   final PlateResultImportService service;
   final DocumentExchangeService documentExchangeService;
-  // Desktop passes the selection at the moment the dialog opens. The
-  // existing mobile sheet keeps its absolute A1-based import contract.
-  final Set<WellPosition>? selection;
+  final bool desktop;
+  final Set<WellPosition> selection;
   final bool pasteClipboard;
 
   @override
@@ -2208,19 +2310,18 @@ class _BulkResultImportSheet extends StatefulWidget {
 
 class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
   final _matrixController = TextEditingController();
-  final _unitController = TextEditingController(text: 'OD');
-  final _wavelengthController = TextEditingController(text: '450');
+  final _unitController = TextEditingController();
+  final _wavelengthController = TextEditingController();
   String _sourceName = '클립보드';
   MatrixHeaderMode _headerMode = MatrixHeaderMode.automatic;
   late PlateResultImportPreview _preview;
   bool _useSelection = true;
   String? _sourceError;
-  bool get _desktop => widget.selection != null;
   late final _anchor = _topLeft();
 
   WellPosition _topLeft() {
     final positions = widget.selection;
-    if (positions == null || positions.isEmpty) {
+    if (positions.isEmpty) {
       return const WellPosition(rowIndex: 0, columnIndex: 0);
     }
     var row = positions.first.rowIndex;
@@ -2234,7 +2335,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
 
   int get _outsideSelection {
     final selection = widget.selection;
-    if (selection == null || selection.length <= 1 || !_preview.canApply) {
+    if (selection.length <= 1 || !_preview.canApply) {
       return 0;
     }
     return _preview.values.keys.where((p) => !selection.contains(p)).length;
@@ -2268,7 +2369,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
         rowCount: widget.plate.rowCount,
         columnCount: widget.plate.columnCount,
         headerMode: _headerMode,
-        startPosition: _desktop && _useSelection ? _anchor : null,
+        startPosition: _useSelection ? _anchor : null,
       );
     });
   }
@@ -2341,7 +2442,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
     FocusManager.instance.primaryFocus?.unfocus();
     final preview = ResultImportPreviewSheet(
         plate: widget.plate, comparison: comparison, sourceName: _sourceName);
-    if (_desktop) {
+    if (widget.desktop) {
       await showWorkspaceDialog<void>(
         context: context,
         maxWidth: 1150,
@@ -2367,7 +2468,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
       );
 
   Future<void> _confirmAndApply() async {
-    if (!_preview.canApply) {
+    if (!_preview.canApply || _unitTooLong) {
       return;
     }
     final draft = _BulkResultImportDraft(
@@ -2381,6 +2482,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
+          scrollable: true,
           title: const Text('결과 가져오기 확인'),
           content: Text(_confirmationMessage()),
           actions: [
@@ -2404,7 +2506,8 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
 
   String _confirmationMessage() {
     final messages = <String>[
-      if (_desktop) '적용 범위 ${_preview.rangeLabel} · ${_preview.valueCount}개',
+      '적용 범위 ${_preview.rangeLabel} · ${_preview.valueCount}개',
+      _unitLabel,
       if (_outsideSelection > 0) '선택 영역 밖의 well $_outsideSelection개에도 입력됩니다.',
     ];
     if (_hasDuplicateSource) {
@@ -2426,15 +2529,33 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
     return _usesWavelength ? 'OD${_wavelengthController.text.trim()}' : unit;
   }
 
+  bool get _unitTooLong => _resolvedResultUnit.runes.length > 64;
+
+  String get _unitLabel =>
+      _resolvedResultUnit.isEmpty ? '단위 없음' : '적용 단위: $_resolvedResultUnit';
+
+  // Suggest a unit only when all measurements being replaced agree.
+  // The user must choose it explicitly before it affects any incoming values.
+  String? get _suggestedUnit {
+    if (!_preview.canApply || _resolvedResultUnit.isNotEmpty) return null;
+    final units = <String>{
+      for (final w in widget.plate.wells)
+        if (_preview.values.containsKey(w.position) && w.resultValue != null)
+          w.resultUnit?.trim() ?? '',
+    };
+    if (units.length != 1 || units.single.isEmpty) return null;
+    return units.single;
+  }
+
   @override
   Widget build(BuildContext context) {
     final inputs = <Widget>[
       TextField(
         key: const ValueKey('bulk-result-matrix-field'),
         controller: _matrixController,
-        autofocus: _desktop,
-        minLines: _desktop ? 4 : 7,
-        maxLines: _desktop ? 6 : 12,
+        autofocus: widget.desktop,
+        minLines: 4,
+        maxLines: widget.desktop ? 6 : 12,
         onChanged: (_) {
           _sourceError = null;
           _updatePreview();
@@ -2494,9 +2615,11 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
             child: TextField(
               key: const ValueKey('bulk-result-unit-field'),
               controller: _unitController,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: '결과 단위',
-                hintText: '예: OD, RFU, RLU, OD570',
+                hintText: '단위 없음',
+                errorText: _unitTooLong ? '단위는 64자까지 입력할 수 있습니다.' : null,
+                errorMaxLines: 3,
               ),
             ),
           ),
@@ -2516,45 +2639,52 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
         ],
       ),
       const SizedBox(height: 8),
-      const Text(
-          '별도 파장은 OD에만 적용합니다. RFU·RLU 또는 OD570처럼 입력한 단위에는 붙이지 않습니다. 단위를 비우면 단위 없이 저장합니다.'),
-      Text(
-        '적용 단위: ${_resolvedResultUnit.isEmpty ? '없음' : _resolvedResultUnit}',
-      ),
+      if (_suggestedUnit case final unit?)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ActionChip(
+            key: const ValueKey('bulk-result-suggested-unit'),
+            label: Text('기존 단위 $unit 사용', overflow: TextOverflow.ellipsis),
+            onPressed: () {
+              _wavelengthController.clear();
+              _unitController.text = unit;
+            },
+          ),
+        ),
+      const Text('단위는 선택 입력입니다. 별도 파장은 OD에만 적용합니다.'),
       const SizedBox(height: 14),
     ];
     final preview = <Widget>[
-      if (_desktop) ...[
-        if (_preview.hasCoordinates)
-          const Text('행 또는 열 제목이 있어 원본 좌표에 적용합니다.')
-        else if (_anchor.label != 'A1')
-          SegmentedButton<bool>(
-            key: const ValueKey('import-start-position'),
-            segments: [
-              ButtonSegment(value: true, label: Text('${_anchor.label}부터')),
-              const ButtonSegment(value: false, label: Text('A1부터')),
-            ],
-            selected: {_useSelection},
-            onSelectionChanged: (selection) {
-              _useSelection = selection.single;
-              _updatePreview();
-            },
-          )
-        else
-          const Text('A1부터 배치합니다.'),
-        const SizedBox(height: 12),
-        if (_preview.canApply)
-          Text('적용 범위 ${_preview.rangeLabel}',
-              key: const ValueKey('bulk-result-destination'),
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.primary,
-                  )),
-        if (_outsideSelection > 0)
-          Text('선택 영역 밖의 well $_outsideSelection개에도 입력됩니다.',
-              style: TextStyle(color: Theme.of(context).colorScheme.error)),
-        const SizedBox(height: 8),
-      ],
+      if (_preview.hasCoordinates)
+        const Text('행 또는 열 제목이 있어 원본 좌표에 적용합니다.')
+      else if (_anchor.label != 'A1')
+        SegmentedButton<bool>(
+          key: const ValueKey('import-start-position'),
+          segments: [
+            ButtonSegment(value: true, label: Text('${_anchor.label}부터')),
+            const ButtonSegment(value: false, label: Text('A1부터')),
+          ],
+          selected: {_useSelection},
+          onSelectionChanged: (selection) {
+            _useSelection = selection.single;
+            _updatePreview();
+          },
+        )
+      else
+        const Text('A1부터 배치합니다.'),
+      const SizedBox(height: 12),
+      if (_preview.canApply)
+        Text('적용 범위 ${_preview.rangeLabel}',
+            key: const ValueKey('bulk-result-destination'),
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  color: Theme.of(context).colorScheme.primary,
+                )),
+      if (_outsideSelection > 0)
+        Text('선택 영역 밖의 well $_outsideSelection개에도 입력됩니다.',
+            style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      Text(_unitLabel),
+      const SizedBox(height: 8),
       _BulkResultImportPreviewCard(
         preview: _preview,
         comparison: _comparison,
@@ -2567,44 +2697,42 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
     ];
     final save = FilledButton.icon(
       key: const ValueKey('apply-bulk-results-button'),
-      onPressed: _preview.canApply ? _confirmAndApply : null,
+      onPressed: _preview.canApply && !_unitTooLong ? _confirmAndApply : null,
       icon: const Icon(Icons.check),
       label: Text('${_preview.valueCount}개 결과 적용'),
     );
     const header = _SheetHeader(title: 'Plate 결과 일괄 입력');
-    const intro = Text(
-        'Excel이나 Plate reader의 행렬을 붙여넣거나 CSV/TSV/TXT 파일을 선택하세요. A–H 행 좌표를 인식하며, 숫자만 있는 첫 행은 측정값인지 열 제목인지 확인해야 합니다.');
-    if (_desktop) {
-      return WorkspaceDraftGuard.track(
-        snapshot: () => (
-          _matrixController.text,
-          _unitController.text,
-          _wavelengthController.text,
-          _useSelection,
-          _headerMode
-        ),
-        child: DesktopPlateEditorBody(
-          header: header,
-          actions: [_cancelEdit(context), save],
-          children: [
-            intro,
-            const SizedBox(height: 16),
-            DesktopPlateColumns(left: inputs, right: preview),
-          ],
-        ),
-      );
-    }
-    return _MobilePlateForm(children: [
-      header,
-      const SizedBox(height: 8),
-      intro,
-      const Text('행 좌표가 없으면 A1부터 배치합니다. 선택한 well 영역과 관계없이 원본 행렬의 좌표에 적용합니다.'),
-      const SizedBox(height: 16),
-      ...inputs,
-      ...preview,
-      const SizedBox(height: 14),
-      SizedBox(width: double.infinity, child: save),
-    ]);
+    const intro =
+        Text('표를 붙여넣거나 CSV/TSV/TXT 파일을 선택하세요. 행·열 좌표가 있으면 해당 위치에 적용합니다.');
+    return WorkspaceDraftGuard.track(
+      snapshot: () => (
+        _matrixController.text,
+        _unitController.text,
+        _wavelengthController.text,
+        _useSelection,
+        _headerMode,
+      ),
+      child: widget.desktop
+          ? DesktopPlateEditorBody(
+              header: header,
+              actions: [_cancelEdit(context), save],
+              children: [
+                intro,
+                const SizedBox(height: 16),
+                DesktopPlateColumns(left: inputs, right: preview),
+              ],
+            )
+          : _MobilePlateForm(children: [
+              header,
+              const SizedBox(height: 8),
+              intro,
+              const SizedBox(height: 16),
+              ...inputs,
+              ...preview,
+              const SizedBox(height: 14),
+              SizedBox(width: double.infinity, child: save),
+            ]),
+    );
   }
 }
 
@@ -3561,19 +3689,21 @@ class _PlateContextActionBar extends StatelessWidget {
           key: const ValueKey('medium-change-action'),
           icon: Icons.calculate_outlined,
           label: '추가·교체 계산',
+          compactLabel: '추가·교체',
           onPressed: isSaving || !hasSelection ? null : onMediumChange),
       _ContextActionButton(
           key: const ValueKey('sequential-results-action'),
           icon: Icons.playlist_add_check,
           label: '결과 연속 입력',
+          compactLabel: '연속 입력',
           primary: view == PlateView.results,
           onPressed: isSaving ? null : onSequentialResults),
-      if (!hasSelection)
-        _ContextActionButton(
-            key: const ValueKey('bulk-result-import-button'),
-            icon: Icons.table_view_outlined,
-            label: '결과 일괄 입력',
-            onPressed: isSaving ? null : onBulkResultImport),
+      _ContextActionButton(
+          key: const ValueKey('bulk-result-import-button'),
+          icon: Icons.table_view_outlined,
+          label: '결과 일괄 입력',
+          compactLabel: '일괄 입력',
+          onPressed: isSaving ? null : onBulkResultImport),
       if (hasSingleSelection) ...[
         _ContextActionButton(
             key: const ValueKey('show-selected-well-action'),
@@ -3584,6 +3714,7 @@ class _PlateContextActionBar extends StatelessWidget {
             key: const ValueKey('edit-selected-well-action'),
             icon: Icons.edit_outlined,
             label: '편집',
+            compactLabel: '상세 편집',
             onPressed: isSaving ? null : onEdit),
       ],
       if (hasSelection)
@@ -3598,29 +3729,17 @@ class _PlateContextActionBar extends StatelessWidget {
           label: '희석 적용',
           onPressed: isSaving ? null : onApplyDilution),
     ];
-    final leadingKeys = switch (view) {
-      PlateView.cells => [
-          'assign-cell-condition-action',
-          'select-matching-condition-action'
-        ],
-      PlateView.medium => [
-          'assign-assay-condition-action',
-          'medium-change-action',
-          'select-matching-condition-action'
-        ],
-      PlateView.results => [
-          'sequential-results-action',
-          hasSingleSelection
-              ? 'edit-selected-well-action'
-              : 'bulk-result-import-button'
-        ],
-    };
-    final ordered = [
-      for (final name in leadingKeys)
-        ...actions.where((a) => a.key == ValueKey(name)),
-      ...actions
-          .where((a) => !leadingKeys.any((name) => a.key == ValueKey(name))),
-    ];
+    final primary = actions.singleWhere((a) => a.primary);
+    final secondKey = view == PlateView.results || !hasSelection
+        ? 'bulk-result-import-button'
+        : hasSingleSelection
+            ? 'edit-selected-well-action'
+            : view == PlateView.medium
+                ? 'medium-change-action'
+                : 'assign-selected-group-action';
+    final secondary = actions.singleWhere((a) => a.key == ValueKey(secondKey));
+    final more = actions.where((a) => a != primary && a != secondary).toList();
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return Material(
       key: const ValueKey('plate-context-action-bar'),
       elevation: 8,
@@ -3665,10 +3784,44 @@ class _PlateContextActionBar extends StatelessWidget {
                           icon: const Icon(Icons.deselect)),
                   ])),
               const SizedBox(height: 6),
-              SingleChildScrollView(
+              Row(
                 key: ValueKey('plate-actions-${view.name}'),
-                scrollDirection: Axis.horizontal,
-                child: Row(children: ordered),
+                children: [
+                  if (compact) ...[
+                    Expanded(child: primary),
+                    Expanded(child: secondary),
+                  ] else
+                    Expanded(
+                        child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: [primary, secondary, ...more]),
+                    )),
+                  PopupMenuButton<_ContextActionButton>(
+                    key: const ValueKey('plate-selection-more'),
+                    tooltip: '선택 작업 더보기',
+                    onSelected: (action) => action.onPressed?.call(),
+                    itemBuilder: (context) => [
+                      for (final action in more)
+                        PopupMenuItem(
+                          value: action,
+                          enabled: action.onPressed != null,
+                          child: Row(children: [
+                            Icon(action.icon, size: 20),
+                            const SizedBox(width: 12),
+                            Flexible(child: Text(action.label)),
+                          ]),
+                        ),
+                    ],
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: ConstrainedBox(
+                          constraints:
+                              const BoxConstraints(minHeight: 48, minWidth: 48),
+                          child:
+                              const Center(widthFactor: 1, child: Text('더보기')),
+                        )),
+                  ),
+                ],
               ),
             ],
           ),
@@ -3684,6 +3837,7 @@ class _ContextActionButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.primary = false,
+    this.compactLabel,
     this.tooltip,
     super.key,
   });
@@ -3692,15 +3846,30 @@ class _ContextActionButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final bool primary;
+  final String? compactLabel;
   final String? tooltip;
 
   @override
   Widget build(BuildContext context) {
-    final button = primary
-        ? FilledButton.icon(
-            onPressed: onPressed, icon: Icon(icon), label: Text(label))
-        : FilledButton.tonalIcon(
-            onPressed: onPressed, icon: Icon(icon), label: Text(label));
+    final compact = MediaQuery.sizeOf(context).width < 600;
+    final shortLabel = compactLabel ?? label;
+    final style = FilledButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8));
+    final button = compact
+        ? (primary
+            ? FilledButton(
+                style: style,
+                onPressed: onPressed,
+                child: Text(shortLabel, textAlign: TextAlign.center))
+            : FilledButton.tonal(
+                style: style,
+                onPressed: onPressed,
+                child: Text(shortLabel, textAlign: TextAlign.center)))
+        : primary
+            ? FilledButton.icon(
+                onPressed: onPressed, icon: Icon(icon), label: Text(label))
+            : FilledButton.tonalIcon(
+                onPressed: onPressed, icon: Icon(icon), label: Text(label));
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child:
@@ -3879,29 +4048,44 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
         ? WellRole.treatment
         : well.role;
 
+    final updated = well.copyWith(
+      concentrationValue: concentration,
+      concentrationUnit:
+          _concentrationUnitController.text == (well.concentrationUnit ?? '')
+              ? well.concentrationUnit
+              : concentrationUnit.isEmpty
+                  ? null
+                  : concentrationUnit,
+      role: nextRole,
+      resultValue: result,
+      resultUnit: result == null && well.resultValue != null
+          ? null
+          : _resultUnitController.text == (well.resultUnit ?? '')
+              ? well.resultUnit
+              : resultUnit.isEmpty
+                  ? null
+                  : resultUnit,
+      note: _noteController.text == well.note
+          ? well.note
+          : _noteController.text.trim(),
+      excluded: _excluded,
+    );
+    final needsConditionReview =
+        well.concentrationValue != updated.concentrationValue ||
+            well.concentrationUnit != updated.concentrationUnit ||
+            well.role != updated.role;
+    if (!needsConditionReview &&
+        needsResultConfirmation(well, updated, reviewUnitChangesOnSave: true)) {
+      _confirming = true;
+      final confirmed = await confirmResultOverwrite(context,
+          before: well,
+          after: updated,
+          confirmKey: const ValueKey('confirm-well-result-overwrite'));
+      _confirming = false;
+      if (!mounted || !confirmed) return;
+    }
     await _pop(_WellRecordDraft(
-      well.copyWith(
-        concentrationValue: concentration,
-        concentrationUnit:
-            _concentrationUnitController.text == (well.concentrationUnit ?? '')
-                ? well.concentrationUnit
-                : concentrationUnit.isEmpty
-                    ? null
-                    : concentrationUnit,
-        role: nextRole,
-        resultValue: result,
-        resultUnit: result == null && well.resultValue != null
-            ? null
-            : _resultUnitController.text == (well.resultUnit ?? '')
-                ? well.resultUnit
-                : resultUnit.isEmpty
-                    ? null
-                    : resultUnit,
-        note: _noteController.text == well.note
-            ? well.note
-            : _noteController.text.trim(),
-        excluded: _excluded,
-      ),
+      updated,
       _excluded != well.excluded ? _exclusionReason.text.trim() : null,
     ));
   }
@@ -5109,54 +5293,93 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
   }
 }
 
-Future<String?> _editTemplateName(BuildContext context,
+bool _plateHasNotes(Plate plate) =>
+    plate.notes.trim().isNotEmpty ||
+    plate.groups.any((group) => group.notes.trim().isNotEmpty) ||
+    plate.wells.any((well) => well.note.trim().isNotEmpty);
+
+// An older personal copy may share a built-in id. The merged list keeps
+// the original built-in objects and gives precedence to saved copies.
+bool _builtInTemplate(PlateTemplate template) =>
+    DefaultPlateTemplates.all.contains(template);
+
+String _templateSummary(PlateTemplate template, {required bool cloudSync}) {
+  final scope = _builtInTemplate(template)
+      ? '기본 제공 · 읽기 전용'
+      : cloudSync
+          ? '내 템플릿'
+          : kIsWeb
+              ? '브라우저 저장'
+              : '기기 저장';
+  return '$scope · ${template.rowCount} × ${template.columnCount}'
+      '${template.hasNotes ? ' · 메모 포함' : ''}';
+}
+
+typedef _TemplateDraft = ({String name, bool includeNotes});
+
+Future<_TemplateDraft?> _editTemplateName(BuildContext context,
     {required bool desktop,
+    required bool cloudSync,
     required String initialName,
+    bool offerNotes = false,
     bool renaming = false}) {
   final title = renaming ? '템플릿 이름 변경' : 'Plate 템플릿 저장';
   var name = initialName;
-  return showWorkspaceForm<String>(
+  var includeNotes = false;
+  return showWorkspaceForm<_TemplateDraft>(
     context,
     desktop: desktop,
     title: title,
-    builder: (context) => WorkspaceForm(
-      desktop: desktop,
-      title: title,
-      isDirty: () => name != initialName,
-      content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            TextFormField(
-                key: ValueKey(renaming
-                    ? 'rename-plate-template-name-field'
-                    : 'plate-template-name-field'),
-                initialValue: initialName,
-                autofocus: true,
-                onChanged: (value) => name = value,
-                onFieldSubmitted: (value) {
-                  if (value.trim().isNotEmpty) {
-                    Navigator.pop(context, value.trim());
-                  }
-                },
-                decoration: InputDecoration(
-                    labelText: '템플릿 이름',
-                    hintText: renaming ? null : '예: CCK-8 2배 희석 3반복')),
-            if (desktop) ...[
+    builder: (context) => StatefulBuilder(builder: (context, setState) {
+      void submit() {
+        if (name.trim().isEmpty) return;
+        Navigator.pop(context, (name: name.trim(), includeNotes: includeNotes));
+      }
+
+      return WorkspaceForm(
+        desktop: desktop,
+        title: title,
+        isDirty: () => name != initialName || includeNotes,
+        content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextFormField(
+                  key: ValueKey(renaming
+                      ? 'rename-plate-template-name-field'
+                      : 'plate-template-name-field'),
+                  initialValue: initialName,
+                  autofocus: true,
+                  onChanged: (value) => setState(() => name = value),
+                  onFieldSubmitted: (_) => submit(),
+                  decoration: InputDecoration(
+                      labelText: '템플릿 이름',
+                      hintText: renaming ? null : '예: 반복 기록용 배치')),
               const SizedBox(height: 12),
-              const Text('템플릿은 이 브라우저에만 저장되며 다른 기기와 동기화되지 않습니다.'),
-            ],
-          ]),
-      actions: [
-        _cancelEdit(context),
-        FilledButton(
-            key: ValueKey(renaming
-                ? 'confirm-rename-plate-template'
-                : 'confirm-save-plate-template'),
-            onPressed: () => Navigator.pop(context, name.trim()),
-            child: Text(renaming ? '변경' : '저장')),
-      ],
-    ),
+              Text('${cloudSync ? '이 계정에서만 보이고, ' : ''}'
+                  '${kIsWeb ? '현재 브라우저' : '이 기기'}에 저장됩니다.'),
+              if (offerNotes)
+                CheckboxListTile(
+                  key: const ValueKey('template-include-notes'),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('Plate·그룹·well 메모 포함'),
+                  value: includeNotes,
+                  onChanged: (value) =>
+                      setState(() => includeNotes = value == true),
+                ),
+            ]),
+        actions: [
+          _cancelEdit(context),
+          FilledButton(
+              key: ValueKey(renaming
+                  ? 'confirm-rename-plate-template'
+                  : 'confirm-save-plate-template'),
+              onPressed: name.trim().isEmpty ? null : submit,
+              child: Text(renaming ? '변경' : '저장')),
+        ],
+      );
+    }),
   );
 }
 
@@ -5164,11 +5387,13 @@ class _PlateTemplateManagementDialog extends StatefulWidget {
   final bool desktop;
   const _PlateTemplateManagementDialog({
     required this.desktop,
+    required this.cloudSync,
     required this.initialTemplates,
     required this.repository,
     required this.onMessage,
   });
 
+  final bool cloudSync;
   final List<PlateTemplate> initialTemplates;
   final PlateTemplateRepository repository;
   final ValueChanged<String> onMessage;
@@ -5199,24 +5424,33 @@ class _PlateTemplateManagementDialogState
                 return ListTile(
                   key: ValueKey('manage-plate-template-${template.id}'),
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.view_module_outlined),
+                  leading: widget.desktop
+                      ? const Icon(Icons.view_module_outlined)
+                      : null,
                   title: Text(template.name),
                   subtitle: Text(
-                    '${template.rowCount} × ${template.columnCount} · ${_formatTemplateDate(template.updatedAt)}',
+                    '${_templateSummary(template, cloudSync: widget.cloudSync)}'
+                    '${widget.desktop ? ' · ' : '\n'}${_formatTemplateDate(template.updatedAt)}',
                   ),
-                  trailing: Wrap(
-                    spacing: 4,
-                    children: [
-                      _action(
-                          'rename-plate-template-${template.id}',
-                          '템플릿 이름 변경',
-                          '이름 변경',
-                          Icons.edit_outlined,
-                          () => _rename(template)),
-                      _action('delete-plate-template-${template.id}', '템플릿 삭제',
-                          '삭제', Icons.delete_outline, () => _delete(template)),
-                    ],
-                  ),
+                  trailing: _builtInTemplate(template)
+                      ? null
+                      : Wrap(
+                          spacing: 4,
+                          children: [
+                            _action(
+                                'rename-plate-template-${template.id}',
+                                '템플릿 이름 변경',
+                                '이름 변경',
+                                Icons.edit_outlined,
+                                () => _rename(template)),
+                            _action(
+                                'delete-plate-template-${template.id}',
+                                '템플릿 삭제',
+                                '삭제',
+                                Icons.delete_outline,
+                                () => _delete(template)),
+                          ],
+                        ),
                 );
               },
             ),
@@ -5273,8 +5507,12 @@ class _PlateTemplateManagementDialogState
   }
 
   Future<void> _rename(PlateTemplate template) async {
-    final nextName = await _editTemplateName(context,
-        desktop: widget.desktop, initialName: template.name, renaming: true);
+    final draft = await _editTemplateName(context,
+        desktop: widget.desktop,
+        cloudSync: widget.cloudSync,
+        initialName: template.name,
+        renaming: true);
+    final nextName = draft?.name;
     if (!mounted ||
         nextName == null ||
         nextName.isEmpty ||
