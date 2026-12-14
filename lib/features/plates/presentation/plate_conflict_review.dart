@@ -6,8 +6,9 @@ Future<_ResultChoice?> _reviewResult(BuildContext context,
     {required bool desktop,
     required WellResultDraft draft,
     required Well? server,
+    required bool changedRound,
     required bool canApply}) {
-  final same = server != null && draft.alreadySaved(server);
+  final same = !changedRound && server != null && draft.alreadySaved(server);
   final title = '${draft.mine.label} 결과 비교';
   return showWorkspaceForm<_ResultChoice>(
     context,
@@ -26,11 +27,13 @@ Future<_ResultChoice?> _reviewResult(BuildContext context,
           const SizedBox(height: 8),
           SelectableText('내 입력  ·  ${formatResultForReview(draft.mine)}'),
           const Divider(height: 28),
-          Text(!canApply
-              ? '이 well의 조건이나 배치가 변경되었습니다. 내 입력을 따로 복사하고 최신 조건을 확인한 뒤 다시 입력해 주세요.'
-              : same
-                  ? '내 입력과 서버 값이 같습니다. 다시 저장할 필요가 없습니다.'
-                  : '내 입력을 저장하면 이 well의 결과와 단위만 바뀝니다. 나머지 서버 기록은 유지됩니다.'),
+          Text(changedRound
+              ? '다른 기기에서 새 회차를 시작했습니다. 이전 회차의 입력을 현재 회차에 덮어쓸 수 없습니다. 필요한 내용은 먼저 복사해 주세요.'
+              : !canApply
+                  ? '이 well의 조건이나 배치가 변경되었습니다. 내 입력을 따로 복사하고 최신 조건을 확인한 뒤 다시 입력해 주세요.'
+                  : same
+                      ? '내 입력과 서버 값이 같습니다. 다시 저장할 필요가 없습니다.'
+                      : '내 입력을 저장하면 이 well의 결과와 단위만 바뀝니다. 나머지 서버 기록은 유지됩니다.'),
         ],
       ),
       actions: [

@@ -327,6 +327,8 @@ extension _DesktopNote on _ExperimentDetailScreenState {
           label: const Text('새로고침'),
         ),
       ]),
+      if (plate != null && plate.hasMultipleRounds)
+        Text('현재 ${plate.roundTitle}'),
       if (!loaded)
         const LinearProgressIndicator()
       else if (failed)

@@ -195,6 +195,109 @@ void main() {
     expect(attempts, [0, 0, 0, 1]);
   });
 
+  test('starting a round syncs its archive and rejects a stale round start',
+      () async {
+    var revision = 8;
+    Map<String, Object?>? payload;
+    final attempts = <int>[];
+    http.Response serve(http.Request request) {
+      final body = jsonDecode(request.body) as Map;
+      expect(body['p_experiment_id'], _experimentId);
+      if (request.url.path == '/rest/v1/rpc/load_lab_plate') {
+        // The initial reading is from the pilot. After the first save the
+        // server projects only the active wells, never the archived values.
+        final wells = payload?['wells'] as List?;
+        return response({
+          'revision': revision,
+          'plate': payload,
+          'results': [
+            if (wells == null)
+              {'well': 'A1', 'value': 0, 'unit': 'RFU', 'revision': 8}
+            else
+              for (final well in wells)
+                if (well['resultValue'] != null)
+                  {
+                    'well':
+                        String.fromCharCode(65 + (well['rowIndex'] as int)) +
+                            (well['columnIndex'] + 1).toString(),
+                    'value': well['resultValue'],
+                    'unit': well['resultUnit'] ?? '',
+                    'revision': revision,
+                  },
+          ],
+        });
+      }
+      expect(request.url.path, '/rest/v1/rpc/save_lab_plate');
+      final expected = body['p_expected_revision'] as int;
+      attempts.add(expected);
+      if (expected != revision) return response({'code': 'PT409'}, 409);
+      payload = Map<String, Object?>.from(body['p_plate'] as Map);
+      return response(++revision);
+    }
+
+    final phone = repository(await client(serve));
+    final pc = repository(await client(serve));
+    final initial = await phone.loadPlate(_experimentId);
+    final stale = await pc.loadPlate(_experimentId);
+    final at = DateTime.utc(2026, 12, 14, 2);
+    await phone
+        .savePlate(initial.startNextRound(label: '추가 측정', startedAt: at));
+    await expectLater(
+        pc.savePlate(stale.startNextRound(label: '다른 기기', startedAt: at)),
+        throwsA(isA<PlateWriteConflict>()));
+
+    final second = await pc.loadPlate(_experimentId);
+    expect(second.roundNumber, 2);
+    expect(second.roundStartedAt, at);
+    expect(second.roundLabel, '추가 측정');
+    expect(second.wells.first.resultValue, isNull);
+    expect(second.roundAt(1).wells.first.resultValue, 0);
+    await pc.savePlate(second.copyWith(wells: [
+      second.wells.first.copyWith(resultValue: -0.5, resultUnit: 'OD'),
+      ...second.wells.skip(1),
+    ]));
+    final refreshed = await phone.loadPlate(_experimentId);
+    expect(refreshed.wells.first.resultValue, -0.5);
+    expect(refreshed.wells.first.resultUnit, 'OD');
+    final old = refreshed.previousRounds.single.snapshot.wells.first;
+    expect(old.resultValue, 0);
+    expect(old.resultUnit, 'RFU');
+    expect(attempts, [8, 8, 9]);
+  });
+
+  test('live projection overwrites and clears current wells only', () async {
+    final base = Plate(id: 'p', experimentId: _experimentId, name: _title);
+    final first = base.copyWith(wells: [
+      base.wells.first.copyWith(resultValue: 7, resultUnit: 'RFU'),
+      ...base.wells.skip(1).take(94),
+      base.wells.last.copyWith(resultValue: 0, excluded: true),
+    ]);
+    final next = first.startNextRound(
+        label: '확인', startedAt: DateTime.utc(2026, 12, 14));
+    final stored = next.copyWith(wells: [
+      next.wells.first.copyWith(resultValue: 8, resultUnit: 'RFU'),
+      ...next.wells.skip(1).take(94),
+      next.wells.last.copyWith(resultValue: 9, resultUnit: 'OD'),
+    ]);
+    final api = await client((_) => response({
+          'revision': 13,
+          'plate': stored.toJson(),
+          'results': [
+            {'well': 'A1', 'value': 0, 'unit': 'OD', 'revision': 13},
+          ],
+        }));
+    final latest = await repository(api).loadPlate(_experimentId);
+    expect(latest.wells.first.resultValue, 0);
+    expect(latest.wells.first.resultUnit, 'OD');
+    expect(latest.wells.last.resultValue, isNull);
+    expect(latest.wells.last.resultUnit, isNull);
+    final archived = latest.roundAt(1);
+    expect(archived.wells.first.resultValue, 7);
+    expect(archived.wells.first.resultUnit, 'RFU');
+    expect(archived.wells.last.resultValue, 0);
+    expect(archived.wells.last.excluded, isTrue);
+  });
+
   test('a repository opened by the former account cannot save after sign-in',
       () async {
     var writes = 0;

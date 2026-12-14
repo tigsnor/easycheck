@@ -80,6 +80,7 @@ class ExperimentDuplicationService {
             groups: sourcePlate.groups,
             wells: sourcePlate.wells
                 .map((well) => well.copyWith(
+                    resultTarget: false,
                     resultValue: null,
                     resultUnit: null,
                     excluded: false,

@@ -52,7 +52,7 @@ void main() {
     const backup = EasyCheckBackupService();
     final encoded = backup.encode(experiments: [experiment], plates: [plate]);
     final restored = backup.decode(encoded);
-    expect(restored.schemaVersion, 13);
+    expect(restored.schemaVersion, EasyCheckBackupService.currentSchemaVersion);
     expect(restored.experiments.single.tasks.single.observations.single.text,
         'first\nsecond');
     final well = restored.plates.single.wells.first;

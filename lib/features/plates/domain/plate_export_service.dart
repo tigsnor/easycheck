@@ -12,8 +12,28 @@ class PlateExportService {
       ..writeln('Plate\t${_escape(plate.name)}')
       ..writeln('Experiment ID\t${_escape(plate.experimentId)}')
       ..writeln('Rows\t${plate.rowCount}')
-      ..writeln('Columns\t${plate.columnCount}')
-      ..writeln()
+      ..writeln('Columns\t${plate.columnCount}');
+
+    for (var number = 1; number <= plate.roundNumber; number++) {
+      final round = plate.roundAt(number);
+      buffer.writeln();
+      if (plate.hasMultipleRounds) writeRoundMetadata(buffer, round);
+      _writeLayout(buffer, round);
+    }
+    return buffer.toString();
+  }
+
+  static void writeRoundMetadata(StringBuffer buffer, Plate plate) {
+    buffer
+      ..writeln('Round\t${plate.roundNumber}')
+      ..writeln('Round label\t${_escape(plate.roundLabel)}')
+      ..writeln(
+          'Round started (UTC)\t${plate.roundStartedAt?.toUtc().toIso8601String() ?? ''}')
+      ..writeln();
+  }
+
+  void _writeLayout(StringBuffer buffer, Plate plate) {
+    buffer
       ..writeln('Groups')
       ..writeln(
         'group_id\tname\tlabel\trole\tunit\twell_count\tconcentrations',
@@ -54,8 +74,6 @@ class PlateExportService {
     for (final well in plate.wells) {
       buffer.writeln(_wellRow(well, plate.groups));
     }
-
-    return buffer.toString();
   }
 
   String _wellRow(Well well, List<WellGroup> groups) {
@@ -98,13 +116,13 @@ class PlateExportService {
   }
 
   String _formatNumber(double value) {
-    if (value == value.roundToDouble()) {
+    if (value.abs() < 1e15 && value == value.roundToDouble()) {
       return value.toInt().toString();
     }
     return value.toString();
   }
 
-  String _escape(String value) {
+  static String _escape(String value) {
     return value
         .replaceAll('\t', ' ')
         .replaceAll('\r', ' ')

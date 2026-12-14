@@ -12,7 +12,7 @@ class FilePlateRepository implements PlateRepository {
     this.fileStore = const SafeJsonFileStore(),
   });
 
-  static const schemaVersion = 6;
+  static const schemaVersion = 7;
 
   final String? rootDirectory;
   final SafeJsonFileStore fileStore;

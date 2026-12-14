@@ -33,6 +33,7 @@ class PlateGrid extends StatefulWidget {
     required this.onRectangleSelected,
     this.initialResultsView = false,
     this.missingResultAction,
+    this.roundControls,
     this.desktop = false,
     this.selectionLocked = false,
     this.onEnter,
@@ -55,6 +56,7 @@ class PlateGrid extends StatefulWidget {
   final void Function(WellPosition start, WellPosition end) onRectangleSelected;
   final bool initialResultsView;
   final Widget? missingResultAction;
+  final Widget? roundControls;
 
   /// Uses a bounded workspace and keeps the grid and header controls visible.
   final bool desktop;
@@ -394,6 +396,7 @@ class _PlateGridState extends State<PlateGrid> {
             ),
           ]),
           if (_showResults) ...[
+            if (widget.roundControls case final controls?) controls,
             const SizedBox(height: 6),
             Text(
                 '입력 대상 ${progress.target}개 중 ${progress.entered}개 완료 · ${progress.target - progress.entered}개 남음',
@@ -541,6 +544,8 @@ class _PlateGridState extends State<PlateGrid> {
                 icon: const Icon(Icons.my_location_outlined)),
             ..._zoomButtons(),
           ]),
+          if (_showResults && widget.roundControls != null)
+            widget.roundControls!,
           const Divider(height: 16),
           Expanded(
             child: Focus(

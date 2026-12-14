@@ -40,11 +40,13 @@ class FileDeletedExperimentRepository implements DeletedExperimentRepository {
   const FileDeletedExperimentRepository({this.rootDirectory});
   final String? rootDirectory;
   static const _store = SafeJsonFileStore();
+  static const _schemaVersion = 3;
 
   List<DeletedExperiment> _decode(Object? value) {
     if (value == null) return [];
     final json = Map<String, Object?>.from(value as Map);
-    if (json['schemaVersion'] != 1 && json['schemaVersion'] != 2) {
+    final version = json['schemaVersion'];
+    if (version is! int || version < 1 || version > _schemaVersion) {
       throw const FormatException('Unsupported deleted records version');
     }
     return (json['data'] as List)
@@ -75,7 +77,7 @@ class FileDeletedExperimentRepository implements DeletedExperimentRepository {
             final entries = _decode(current);
             mutate(entries);
             return {
-              'schemaVersion': 2,
+              'schemaVersion': _schemaVersion,
               'data': entries.map((e) => e.toJson()).toList()
             };
           }, validator: _valid));

@@ -135,6 +135,7 @@ class PlateTemplate {
     return well.copyWith(
         observations: const [],
         note: includeNotes ? well.note : '',
+        resultTarget: false,
         resultValue: null,
         resultUnit: null,
         excluded: false);

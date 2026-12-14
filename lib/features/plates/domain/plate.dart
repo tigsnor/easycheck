@@ -49,6 +49,7 @@ class PlateRevision {
     required this.id,
     required this.changedAt,
     required this.summary,
+    this.roundNumber = 1,
     this.snapshot,
   });
 
@@ -57,6 +58,7 @@ class PlateRevision {
       id: json['id'] as String,
       changedAt: DateTime.parse(json['changedAt'] as String).toUtc(),
       summary: json['summary'] as String,
+      roundNumber: json['roundNumber'] as int? ?? 1,
       snapshot: json['snapshot'] is Map<String, Object?>
           ? PlateSnapshot.fromJson(json['snapshot'] as Map<String, Object?>)
           : null,
@@ -67,11 +69,13 @@ class PlateRevision {
   final DateTime changedAt;
   final String summary;
   final PlateSnapshot? snapshot;
+  final int roundNumber;
 
   Map<String, Object?> toJson() => {
         'id': id,
         'changedAt': changedAt.toUtc().toIso8601String(),
         'summary': summary,
+        if (roundNumber > 1) 'roundNumber': roundNumber,
         'snapshot': snapshot?.toJson(),
       };
 }
@@ -176,6 +180,66 @@ class PlateSnapshot {
       );
 }
 
+/// A closed round stores its design and results once. Undo snapshots never
+/// contain a second copy of the archive or other revisions.
+class MeasurementRound {
+  const MeasurementRound._(this.label, this.startedAt, this.snapshot);
+
+  final String label;
+  final DateTime? startedAt;
+  final PlateSnapshot snapshot;
+
+  Map<String, Object?> toJson() => {
+        'label': label,
+        'startedAt': startedAt?.toIso8601String(),
+        'snapshot': snapshot.toJson(),
+      };
+
+  static String _label(Object? value) {
+    if (value is! String ||
+        value.trim() != value ||
+        value.runes.length > 60 ||
+        value.contains(RegExp(r'[\r\n\t]'))) {
+      throw const FormatException('회차 이름을 확인해 주세요.');
+    }
+    return value;
+  }
+
+  static DateTime? _start(Object? value, int number) {
+    if (number == 1 && value == null) return null;
+    final at = value is String ? DateTime.tryParse(value) : null;
+    if (at == null ||
+        !at.isUtc ||
+        at.toIso8601String() != value ||
+        number == 1) {
+      throw const FormatException('회차 시작 시각을 확인해 주세요.');
+    }
+    return at;
+  }
+
+  static List<MeasurementRound> _read(Map<String, Object?> json) {
+    if (!json.containsKey('previousRounds')) return const [];
+    final items = jsonObjectList(json['previousRounds'], 'previousRounds',
+        required: true);
+    final rounds = <MeasurementRound>[];
+    for (final item in items) {
+      final data = item['snapshot'];
+      if (data is! Map<String, Object?> || data.containsKey('previousRounds')) {
+        throw const FormatException('회차별 Plate 기록을 확인해 주세요.');
+      }
+      final snapshot = PlateSnapshot.fromJson(data);
+      if (snapshot.rowCount != (json['rowCount'] ?? 8) ||
+          snapshot.columnCount != (json['columnCount'] ?? 12) ||
+          !snapshot.wells.any((w) => w.resultValue != null)) {
+        throw const FormatException('저장된 회차의 좌표 또는 결과가 올바르지 않습니다.');
+      }
+      rounds.add(MeasurementRound._(_label(item['label']),
+          _start(item['startedAt'], rounds.length + 1), snapshot));
+    }
+    return List.unmodifiable(rounds);
+  }
+}
+
 class Plate {
   Plate({
     required this.id,
@@ -188,6 +252,10 @@ class Plate {
     this.notes = '',
     this.importHistory = const [],
     this.revisions = const [],
+    this.previousRounds = const [],
+    this.roundLabel = '',
+    this.roundStartedAt,
+    this.isHistorical = false,
     this.exclusionEvents = const [],
     List<CellCondition> cellOrder = const [],
     List<AssayCondition> mediumOrder = const [],
@@ -197,7 +265,15 @@ class Plate {
         wells = wells ?? _buildEmptyWells(rowCount, columnCount);
 
   factory Plate.fromJson(Map<String, Object?> json) {
+    final archive = MeasurementRound._read(json);
+    if (archive.isNotEmpty && json['roundLabel'] is! String) {
+      throw const FormatException('현재 회차 이름을 확인해 주세요.');
+    }
     final plate = Plate(
+      previousRounds: archive,
+      roundLabel: MeasurementRound._label(json['roundLabel'] ?? ''),
+      roundStartedAt:
+          MeasurementRound._start(json['roundStartedAt'], archive.length + 1),
       id: json['id'] as String,
       experimentId: json['experimentId'] as String,
       name: json['name'] as String? ?? '96-well Plate',
@@ -226,6 +302,11 @@ class Plate {
           .map(PlateRevision.fromJson)
           .toList(),
     );
+    if ((archive.isEmpty && plate.roundLabel.isNotEmpty) ||
+        plate.revisions.any(
+            (r) => r.roundNumber < 1 || r.roundNumber > plate.roundNumber)) {
+      throw const FormatException('Plate 회차 정보를 확인해 주세요.');
+    }
     if (plate.id.trim().isEmpty || plate.experimentId.trim().isEmpty) {
       throw const FormatException('Plate IDs must not be empty.');
     }
@@ -256,6 +337,69 @@ class Plate {
   final List<PlateResultImportRecord> importHistory;
   final List<PlateAnalysisReferenceSelection> analysisReferences;
   final List<PlateRevision> revisions;
+  final List<MeasurementRound> previousRounds;
+  final String roundLabel;
+  final DateTime? roundStartedAt;
+  final bool isHistorical;
+
+  int get roundNumber => previousRounds.length + 1;
+  bool get hasMultipleRounds => isHistorical || previousRounds.isNotEmpty;
+  String get roundTitle =>
+      roundLabel.isEmpty ? '$roundNumber회차' : '$roundNumber회차 · $roundLabel';
+  bool get hasMeasurements => wells.any((well) => well.resultValue != null);
+
+  /// The editable wells always represent the current round. Existing entry,
+  /// progress and cloud result paths therefore cannot mix different rounds.
+  Plate startNextRound({required String label, required DateTime startedAt}) {
+    if (isHistorical || !hasMeasurements) {
+      throw StateError('현재 회차에 측정값이 있어야 새 회차를 시작할 수 있습니다.');
+    }
+    final current = MeasurementRound._(roundLabel, roundStartedAt,
+        PlateSnapshot.fromJson(PlateSnapshot.fromPlate(this).toJson()));
+    return copyWith(
+      previousRounds: List.unmodifiable([...previousRounds, current]),
+      roundLabel: MeasurementRound._label(label.trim()),
+      roundStartedAt: DateTime.fromMillisecondsSinceEpoch(
+          startedAt.millisecondsSinceEpoch,
+          isUtc: true),
+      importHistory: const [],
+      wells: [
+        for (final w in wells)
+          w.copyWith(
+              resultValue: null,
+              resultTarget: w.resultTarget || w.resultValue != null),
+      ],
+    );
+  }
+
+  /// A read-only projection for analysis and comparison, never the editor base.
+  Plate roundAt(int number) {
+    RangeError.checkValueInInterval(number, 1, roundNumber, 'number');
+    if (number == roundNumber) return this;
+    final round = previousRounds[number - 1];
+    return round.snapshot.restore(id: id, experimentId: experimentId).copyWith(
+        isHistorical: true,
+        previousRounds: List.unmodifiable(previousRounds.take(number - 1)),
+        roundLabel: round.label,
+        roundStartedAt: round.startedAt);
+  }
+
+  Plate restoreRevision(PlateRevision revision) {
+    if (revision.roundNumber != roundNumber ||
+        revision.snapshot == null ||
+        isHistorical) {
+      throw StateError('현재 회차의 변경만 복원할 수 있습니다.');
+    }
+    return revision.snapshot!
+        .restore(id: id, experimentId: experimentId)
+        .copyWith(
+            previousRounds: previousRounds,
+            roundLabel: roundLabel,
+            roundStartedAt: roundStartedAt,
+            exclusionEvents: exclusionEvents,
+            revisions: revisions);
+  }
+
   final List<PlateExclusionEvent> exclusionEvents;
 
   /// A null scope means the whole Plate. An empty scope has no targets.
@@ -285,8 +429,16 @@ class Plate {
   }
 
   Map<String, Object?> toJson() {
+    if (isHistorical) {
+      throw StateError('종료한 회차는 읽기 전용입니다.');
+    }
     return {
       'id': id,
+      if (previousRounds.isNotEmpty) ...{
+        'previousRounds': previousRounds.map((r) => r.toJson()).toList(),
+        'roundLabel': roundLabel,
+        'roundStartedAt': roundStartedAt!.toUtc().toIso8601String(),
+      },
       'experimentId': experimentId,
       'name': name,
       'rowCount': rowCount,
@@ -318,6 +470,10 @@ class Plate {
     String? notes,
     List<PlateResultImportRecord>? importHistory,
     List<PlateRevision>? revisions,
+    List<MeasurementRound>? previousRounds,
+    String? roundLabel,
+    DateTime? roundStartedAt,
+    bool? isHistorical,
     List<PlateExclusionEvent>? exclusionEvents,
     List<PlateAnalysisReferenceSelection>? analysisReferences,
   }) {
@@ -334,6 +490,10 @@ class Plate {
       notes: notes ?? this.notes,
       importHistory: importHistory ?? this.importHistory,
       revisions: revisions ?? this.revisions,
+      previousRounds: previousRounds ?? this.previousRounds,
+      roundLabel: roundLabel ?? this.roundLabel,
+      roundStartedAt: roundStartedAt ?? this.roundStartedAt,
+      isHistorical: isHistorical ?? this.isHistorical,
       exclusionEvents: exclusionEvents ?? this.exclusionEvents,
       analysisReferences: analysisReferences ?? this.analysisReferences,
     );

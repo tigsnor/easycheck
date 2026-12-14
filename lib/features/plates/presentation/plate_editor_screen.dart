@@ -10,6 +10,7 @@ import 'widgets/cell_condition_sheet.dart';
 
 import 'widgets/analysis_reference_sheet.dart';
 import 'widgets/plate_grid.dart';
+import 'widgets/round_comparison.dart';
 import 'widgets/desktop_result_form.dart';
 import 'widgets/desktop_plate_editor_body.dart';
 import '../../../shared/presentation/workspace_exit_guard.dart';
@@ -56,6 +57,7 @@ import '../templates/domain/plate_template.dart';
 
 part 'plate_conflict_review.dart';
 part 'desktop_plate.dart';
+part 'measurement_rounds.dart';
 part 'desktop_plate_reports.dart';
 part 'desktop_plate_records.dart';
 
@@ -446,7 +448,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                plate?.name ?? 'Plate',
+                plate?.hasMultipleRounds == true
+                    ? '${plate!.roundNumber}회차 · ${plate.name}'
+                    : plate?.name ?? 'Plate',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -506,6 +510,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                             ),
                             const SizedBox(height: 18),
                             PlateGrid(
+                              roundControls: _roundControls(plate),
                               missingResultAction:
                                   _editorController.view == PlateView.results
                                       ? _missingResultAction(plate)
@@ -550,6 +555,11 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             onRetry: _hasConflict ? null : _retryPlateSave,
             serverBacked: widget.cloudSync,
           ),
+          if (_failedPlate case final draft?
+              when _plate != null && draft.roundNumber > _plate!.roundNumber)
+            Text(widget.cloudSync
+                ? '${draft.roundTitle} 시작을 확인하지 못했습니다. 이 화면에는 이전 회차가 표시됩니다.'
+                : '${draft.roundTitle} 시작을 저장하지 못했습니다. 기존 회차가 유지됩니다.'),
           if (_failedPlate case final draft?)
             for (final well in draft.wells)
               if (well.observations.isNotEmpty &&
@@ -621,6 +631,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           desktop: _desktop,
           draft: draft,
           server: server,
+          changedRound: !draft.sameRound(latest),
           canApply: merged != null);
       if (!mounted || choice == null) return;
       final failed = _failedPlate;
@@ -898,7 +909,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     if (plate == null || widget.readOnly || _isSaving || _failedPlate != null) {
       return;
     }
-    if (plate.wells.any((well) => well.resultValue != null)) {
+    if (plate.hasMultipleRounds || plate.hasMeasurements) {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -1192,13 +1203,24 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   Future<void> _showPlateAnalysis() async {
     if (_plate == null) return;
+    var number = _plate!.roundNumber;
     String? feedback;
     await _showTool<void>(
       context: context,
       title: 'Plate 분석',
       maxWidth: 1100,
       builder: (sheetContext) => StatefulBuilder(builder: (context, refresh) {
-        final plate = _plate!;
+        final current = _plate!;
+        final plate = current.roundAt(number);
+        final picker = current.hasMultipleRounds
+            ? _analysisRoundPicker(
+                current,
+                number,
+                (value) => refresh(() {
+                      number = value;
+                      feedback = null;
+                    }))
+            : null;
         final report = _plateAnalysisService.analyze(plate);
         final targets = <(String?, String, CellCondition?, AssayCondition?),
             PlateAnalysisSeries>{};
@@ -1211,7 +1233,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           )] = series;
         }
         final referenceActions = <Widget>[
-          if (!widget.readOnly && _failedPlate == null && !_hasConflict)
+          if (!plate.isHistorical &&
+              !widget.readOnly &&
+              _failedPlate == null &&
+              !_hasConflict)
             for (final target in targets.values)
               OutlinedButton.icon(
                 key: ValueKey(
@@ -1261,10 +1286,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         ];
         if (_desktop) {
           void notify(String message) {
-            if (context.mounted) refresh(() => feedback = message);
+            if (context.mounted && number == plate.roundNumber) {
+              refresh(() => feedback = message);
+            }
           }
 
-          return _DesktopPlateAnalysis(
+          final analysis = _DesktopPlateAnalysis(
             report: report,
             referenceActions: referenceActions,
             feedback: feedback,
@@ -1272,6 +1299,13 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             onShare: (shareContext) =>
                 _shareAnalysisExport(plate, shareContext, notify: notify),
           );
+          if (picker == null) return analysis;
+          return Column(children: [
+            Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: picker),
+            Expanded(child: analysis),
+          ]);
         }
         return SafeArea(
             child: ListView(
@@ -1279,6 +1313,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           children: [
             Text('분석', style: Theme.of(context).textTheme.titleLarge),
+            if (picker != null) picker,
             const Text(
                 '세포·배지·용매 조건과 결과 단위가 같은 well끼리 분석합니다. 배지·용매 미지정은 조건 일치를 보장하지 않습니다.'),
             ...referenceActions,
@@ -1395,7 +1430,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     try {
       final status = await widget.documentExchangeService.shareTextDocument(
         content: exportText,
-        fileName: _plateAnalysisFileName(plate.name),
+        fileName: _plateAnalysisFileName(plate.hasMultipleRounds
+            ? '${plate.name}-${plate.roundNumber}회차'
+            : plate.name),
         mimeType: 'text/tab-separated-values',
         subject: '${plate.name} 기본 분석',
         sharePositionOrigin: _sharePositionOrigin(shareContext),
@@ -1937,6 +1974,14 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return false;
     }
     final previous = _plate;
+    final startsRound =
+        previous != null && plate.roundNumber == previous.roundNumber + 1;
+    if (plate.isHistorical ||
+        (previous != null &&
+            !startsRound &&
+            plate.roundNumber != previous.roundNumber)) {
+      return false;
+    }
     final isRetry = identical(plate, _failedPlate);
     setState(() => _isSaving = true);
     // A failed draft is immutable while retry is pending; retain its reviewed
@@ -1996,8 +2041,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 id: 'plate-revision-${savedAt.microsecondsSinceEpoch}',
                 changedAt: savedAt,
                 summary: changeSummary,
-                snapshot:
-                    previous == null ? null : PlateSnapshot.fromPlate(previous),
+                roundNumber: plate.roundNumber,
+                snapshot: previous == null || startsRound
+                    ? null
+                    : PlateSnapshot.fromPlate(previous),
               ),
             ],
           )
@@ -2046,7 +2093,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return false;
     }
     setState(() {
-      if (recordHistory && previous != null) {
+      if (startsRound) {
+        _undoHistory.clear();
+        _recentResultUnits.clear();
+      } else if (recordHistory && previous != null) {
         _undoHistory.add(previous);
         if (_undoHistory.length > 20) {
           _undoHistory.removeAt(0);
@@ -2058,6 +2108,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       _lastSavedAt = DateTime.now();
       _clearFailedDraft();
     });
+    if (startsRound) {
+      _editorController.clearSelection();
+    }
     if (showSuccessMessage && !_desktop) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -2065,10 +2118,11 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           SnackBar(
             content: Text(successMessage),
             duration: const Duration(seconds: 4),
-            persist:
-                recordHistory && MediaQuery.accessibleNavigationOf(context),
+            persist: !startsRound &&
+                recordHistory &&
+                MediaQuery.accessibleNavigationOf(context),
             showCloseIcon: true,
-            action: recordHistory
+            action: recordHistory && !startsRound
                 ? SnackBarAction(label: '실행 취소', onPressed: _undoLastChange)
                 : null,
           ),
@@ -2097,8 +2151,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     final restored = await _savePlate(
       previous.copyWith(
         revisions: [
-          ...currentRevisions,
+          ...currentRevisions.skip(
+              currentRevisions.length > 19 ? currentRevisions.length - 19 : 0),
           PlateRevision(
+            roundNumber: previous.roundNumber,
             id: 'plate-revision-${DateTime.now().microsecondsSinceEpoch}',
             changedAt: DateTime.now().toUtc(),
             summary: '마지막 Plate 변경 실행 취소',
@@ -2137,7 +2193,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         maxWidth: 940,
         maxHeight: 660,
         builder: (_) => _DesktopPlateHistory(
-            revisions: revisions, readOnly: widget.readOnly),
+            revisions: revisions,
+            currentRound: _plate!.roundNumber,
+            readOnly: widget.readOnly),
       );
       if (mounted && revision != null) await _restoreRevision(revision);
       return;
@@ -2161,7 +2219,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               ListTile(
                 leading: const Icon(Icons.history),
                 title: Text(revision.summary.split('\n').first),
-                subtitle: Text(_plateRevisionDate(revision.changedAt)),
+                subtitle: Text(_revisionDate(revision, _plate!.roundNumber)),
                 onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                   builder: (_) => Scaffold(
                     appBar: AppBar(title: const Text('Plate 변경 상세')),
@@ -2173,7 +2231,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                     )),
                   ),
                 )),
-                trailing: widget.readOnly || revision.snapshot == null
+                trailing: widget.readOnly ||
+                        revision.roundNumber != _plate!.roundNumber ||
+                        revision.snapshot == null
                     ? null
                     : TextButton(
                         onPressed: () {
@@ -2192,7 +2252,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   Future<void> _restoreRevision(PlateRevision revision) async {
     final plate = _plate;
     final snapshot = revision.snapshot;
-    if (plate == null || snapshot == null || widget.readOnly) return;
+    if (plate == null ||
+        revision.roundNumber != plate.roundNumber ||
+        snapshot == null ||
+        widget.readOnly) {
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -2215,7 +2280,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     );
     if (confirmed != true || !mounted) return;
     final saved = await _savePlate(
-      snapshot.restore(id: plate.id, experimentId: plate.experimentId),
+      plate.restoreRevision(revision),
       successMessage: '선택한 시점의 Plate 상태를 복원했습니다.',
       changeSummary: '이력 복원: ${revision.summary.split('\n').first}',
       exclusionSource: ExclusionChangeSource.restore,
@@ -2223,6 +2288,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     if (saved && mounted) _clearSelection();
   }
 }
+
+String _revisionDate(PlateRevision revision, int currentRound) =>
+    '${currentRound > 1 ? '${revision.roundNumber}회차 · ' : ''}${_plateRevisionDate(revision.changedAt)}';
 
 String _plateRevisionDate(DateTime value) {
   final local = value.toLocal();
@@ -2614,8 +2682,10 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
       resultUnit: _resolvedResultUnit,
       sourceName: _sourceName,
     );
-    final shouldWarn =
-        _overwriteCount > 0 || _hasDuplicateSource || _outsideSelection > 0;
+    final shouldWarn = _overwriteCount > 0 ||
+        _hasDuplicateSource ||
+        _outsideSelection > 0 ||
+        _droppedUnitCount > 0;
     if (shouldWarn) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -2642,8 +2712,24 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
     Navigator.of(context).pop(draft);
   }
 
+  int get _droppedUnitCount {
+    if (!widget.plate.hasMultipleRounds || _resolvedResultUnit.isNotEmpty) {
+      return 0;
+    }
+    return widget.plate.wells
+        .where((w) =>
+            _preview.values.containsKey(w.position) &&
+            w.resultValue == null &&
+            w.resultTarget &&
+            (w.resultUnit?.trim().isNotEmpty ?? false))
+        .length;
+  }
+
   String _confirmationMessage() {
     final messages = <String>[
+      if (widget.plate.hasMultipleRounds) widget.plate.roundTitle,
+      if (_droppedUnitCount > 0)
+        '이전 회차의 단위가 있는 $_droppedUnitCount칸을 이번에는 단위 없이 저장합니다. 회차 간 차이를 계산할 수 없습니다.',
       '적용 범위 ${_preview.rangeLabel} · ${_preview.valueCount}개',
       _unitLabel,
       if (_outsideSelection > 0) '선택 영역 밖의 well $_outsideSelection개에도 입력됩니다.',
@@ -2678,7 +2764,8 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
     if (!_preview.canApply || _resolvedResultUnit.isNotEmpty) return null;
     final units = <String>{
       for (final w in widget.plate.wells)
-        if (_preview.values.containsKey(w.position) && w.resultValue != null)
+        if (_preview.values.containsKey(w.position) &&
+            (w.resultValue != null || w.resultTarget))
           w.resultUnit?.trim() ?? '',
     };
     if (units.length != 1 || units.single.isEmpty) return null;
@@ -2839,7 +2926,10 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
       icon: const Icon(Icons.check),
       label: Text('${_preview.valueCount}개 결과 적용'),
     );
-    const header = _SheetHeader(title: 'Plate 결과 일괄 입력');
+    final header = _SheetHeader(
+        title: widget.plate.hasMultipleRounds
+            ? '${widget.plate.roundNumber}회차 · 결과 일괄 입력'
+            : 'Plate 결과 일괄 입력');
     const intro =
         Text('표를 붙여넣거나 CSV/TSV/TXT 파일을 선택하세요. 행·열 좌표가 있으면 해당 위치에 적용합니다.');
     return WorkspaceDraftGuard.track(

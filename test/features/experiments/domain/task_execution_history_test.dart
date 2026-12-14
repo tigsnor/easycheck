@@ -134,7 +134,7 @@ void main() {
     const codec = EasyCheckBackupService();
     final encoded = codec.encode(experiments: [loaded], plates: []);
     final backup = codec.decode(encoded);
-    expect(backup.schemaVersion, 13);
+    expect(backup.schemaVersion, EasyCheckBackupService.currentSchemaVersion);
     await FileBackupRecoveryService(rootDirectory: recoveredRoot.path)
         .recover(backup);
     expect(

@@ -48,6 +48,8 @@ class ExperimentResultSummary extends StatelessWidget {
                           onPressed: onRefresh,
                           icon: const Icon(Icons.refresh)),
                     ]),
+                    if (plate != null && plate.hasMultipleRounds)
+                      Text('현재 ${plate.roundTitle}'),
                     if (progress == null)
                       const Text(
                           '아직 Plate 기록이 없습니다. 설계에서 배치를 만들거나 결과 입력을 시작하세요.')

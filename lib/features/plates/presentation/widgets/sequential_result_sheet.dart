@@ -422,7 +422,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
           child: Semantics(
               liveRegion: true,
               child: Text(
-                '${_well.label} · 결과 연속 입력',
+                '${widget.plate.hasMultipleRounds ? '${widget.plate.roundNumber}회차 · ' : ''}${_well.label} · 결과 연속 입력',
                 key: const ValueKey('sequential-coordinate'),
                 style: Theme.of(context).textTheme.titleLarge,
               ))),

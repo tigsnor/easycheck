@@ -81,7 +81,9 @@ class _ResultImportPreviewSheetState extends State<ResultImportPreviewSheet> {
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        title: const Text('전체 결과 미리보기'),
+        title: Text(widget.plate.hasMultipleRounds
+            ? '${widget.plate.roundNumber}회차 · 결과 미리보기'
+            : '전체 결과 미리보기'),
         actions: [
           IconButton(
               key: const ValueKey('close-import-preview'),

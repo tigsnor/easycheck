@@ -6,7 +6,12 @@ import 'well.dart';
 /// Only a single measurement may be reapplied. Never copy a stale well or
 /// Plate over the server's layout, history, exclusions or other measurements.
 class WellResultDraft {
-  const WellResultDraft._(this.before, this.mine, this._context);
+  const WellResultDraft._(
+      this.before, this.mine, this._context, this._number, this._startedAt);
+  final int _number;
+  final DateTime? _startedAt;
+  bool sameRound(Plate plate) =>
+      plate.roundNumber == _number && plate.roundStartedAt == _startedAt;
 
   final Well before;
   final Well mine;
@@ -19,7 +24,8 @@ class WellResultDraft {
         jsonEncode(resultOnly.toJson()) != jsonEncode(edited.toJson())) {
       return null;
     }
-    return WellResultDraft._(before, edited, _contextOf(base, before));
+    return WellResultDraft._(before, edited, _contextOf(base, before),
+        base.roundNumber, base.roundStartedAt);
   }
 
   static Well _withResult(Well target, Well source) => target.copyWith(
@@ -51,6 +57,7 @@ class WellResultDraft {
       ]);
 
   Plate? applyTo(Plate latest) {
+    if (latest.isHistorical || !sameRound(latest)) return null;
     final server =
         latest.wells.where((w) => w.position == mine.position).firstOrNull;
     if (server == null || _contextOf(latest, server) != _context) return null;

@@ -20,6 +20,7 @@ class Well {
     this.replicateIndex,
     this.observations = const [],
     this.note = '',
+    this.resultTarget = false,
     this.resultValue,
     this.resultUnit,
     this.excluded = false,
@@ -46,6 +47,7 @@ class Well {
       replicateIndex: json['replicateIndex'] as int?,
       observations: Observation.readList(json['observations']),
       note: json['note'] as String? ?? '',
+      resultTarget: json['resultTarget'] as bool? ?? false,
       resultValue: (json['resultValue'] as num?)?.toDouble(),
       resultUnit: json['resultUnit'] as String?,
       excluded: json['excluded'] as bool? ?? false,
@@ -64,6 +66,8 @@ class Well {
   final int? replicateIndex;
   final List<Observation> observations;
   final String note;
+  // A previously measured position can have no other design metadata.
+  final bool resultTarget;
   final double? resultValue;
   final String? resultUnit;
   final bool excluded;
@@ -75,6 +79,7 @@ class Well {
       role != WellRole.empty ||
       concentrationValue != null ||
       volumeValue != null ||
+      resultTarget ||
       resultValue != null ||
       excluded ||
       replicateIndex != null;
@@ -101,6 +106,7 @@ class Well {
       if (observations.isNotEmpty)
         'observations': observations.map((o) => o.toJson()).toList(),
       'note': note,
+      if (resultTarget) 'resultTarget': true,
       'resultValue': resultValue,
       'resultUnit': resultUnit,
       'excluded': excluded,
@@ -119,6 +125,7 @@ class Well {
     Object? replicateIndex = _unset,
     List<Observation>? observations,
     String? note,
+    bool? resultTarget,
     Object? resultValue = _unset,
     Object? resultUnit = _unset,
     bool? excluded,
@@ -148,6 +155,7 @@ class Well {
           : replicateIndex as int?,
       observations: observations ?? this.observations,
       note: note ?? this.note,
+      resultTarget: resultTarget ?? this.resultTarget,
       resultValue: identical(resultValue, _unset)
           ? this.resultValue
           : (resultValue as num?)?.toDouble(),

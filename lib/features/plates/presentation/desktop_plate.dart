@@ -37,6 +37,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
             Expanded(
               child: PlateGrid(
                 desktop: true,
+                roundControls: _roundControls(plate),
                 selectionLocked: _locked,
                 onPaste: results && canImport
                     ? () => _openBulkResultImport(
@@ -156,6 +157,9 @@ extension _DesktopPlate on _PlateEditorScreenState {
         children: [
           Row(mainAxisSize: MainAxisSize.min, children: [
             if (widget.readOnly) const Text('읽기 전용  '),
+            if (plate.hasMultipleRounds &&
+                _editorController.view != PlateView.results)
+              Text('${plate.roundNumber}회차  '),
             Flexible(
                 child: _panelDirty && !_blocked && compact
                     ? Tooltip(message: dirtyHint, child: status)

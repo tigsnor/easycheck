@@ -1,5 +1,6 @@
 import 'plate.dart';
 import 'plate_analysis_service.dart';
+import 'plate_export_service.dart';
 
 class PlateAnalysisExportService {
   const PlateAnalysisExportService();
@@ -8,7 +9,11 @@ class PlateAnalysisExportService {
     final buffer = StringBuffer()
       ..writeln('PlateNote analysis export')
       ..writeln('Plate\t${_escape(plate.name)}')
-      ..writeln('Experiment ID\t${_escape(plate.experimentId)}')
+      ..writeln('Experiment ID\t${_escape(plate.experimentId)}');
+    if (plate.hasMultipleRounds) {
+      PlateExportService.writeRoundMetadata(buffer, plate);
+    }
+    buffer
       ..writeln('Measured wells\t${report.measuredWellCount}')
       ..writeln('Included wells\t${report.includedWellCount}')
       ..writeln('Excluded wells\t${report.excludedWellCount}')

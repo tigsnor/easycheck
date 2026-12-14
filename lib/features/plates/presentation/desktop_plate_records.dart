@@ -3,10 +3,12 @@ part of 'plate_editor_screen.dart';
 class _DesktopPlateHistory extends StatefulWidget {
   const _DesktopPlateHistory({
     required this.revisions,
+    required this.currentRound,
     required this.readOnly,
   });
 
   final List<PlateRevision> revisions;
+  final int currentRound;
   final bool readOnly;
 
   @override
@@ -43,7 +45,7 @@ class _DesktopPlateHistoryState extends State<_DesktopPlateHistory> {
                 selectedColor: colors.onPrimaryContainer,
                 title: Text(revision.summary.split('\n').first,
                     maxLines: 2, overflow: TextOverflow.ellipsis),
-                subtitle: Text(_plateRevisionDate(revision.changedAt)),
+                subtitle: Text(_revisionDate(revision, widget.currentRound)),
                 onTap: () => setState(() => _selected = revision),
               );
             },
@@ -60,7 +62,7 @@ class _DesktopPlateHistoryState extends State<_DesktopPlateHistory> {
             children: [
               Text('변경 상세', style: theme.textTheme.titleMedium),
               const SizedBox(height: 4),
-              Text(_plateRevisionDate(_selected.changedAt),
+              Text(_revisionDate(_selected, widget.currentRound),
                   style: theme.textTheme.bodySmall),
               const Divider(height: 32),
               Expanded(
@@ -73,7 +75,9 @@ class _DesktopPlateHistoryState extends State<_DesktopPlateHistory> {
               ),
               if (!widget.readOnly) ...[
                 const Divider(height: 32),
-                if (_selected.snapshot == null)
+                if (_selected.roundNumber != widget.currentRound)
+                  const Text('종료한 회차는 읽기 전용입니다.')
+                else if (_selected.snapshot == null)
                   const Text('이 변경의 이전 상태가 저장되지 않아 복원할 수 없습니다.')
                 else
                   Align(
