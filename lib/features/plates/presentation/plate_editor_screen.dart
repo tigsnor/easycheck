@@ -156,6 +156,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   bool _failedRecordHistory = true;
   bool _allowPop = false;
   bool get _desktop => widget.exitGuard != null;
+  bool get _readOnly =>
+      widget.readOnly ||
+      widget.repository is PlateAccess &&
+          (widget.repository as PlateAccess).readOnly;
   bool _panelDirty = false;
   int _formEpoch = 0;
   final _resultFocus = FocusNode();
@@ -218,7 +222,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         ),
         IconButton(
           tooltip: '마지막 Plate 변경 실행 취소',
-          onPressed: widget.readOnly ||
+          onPressed: _readOnly ||
                   _undoHistory.isEmpty ||
                   _panelDirty ||
                   _isLoading ||
@@ -285,7 +289,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-          if (!widget.readOnly)
+          if (!_readOnly)
             const PopupMenuItem(
               key: ValueKey('sequential-results-menu'),
               value: _PlateMoreAction.sequentialResults,
@@ -295,7 +299,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-          if (!widget.readOnly)
+          if (!_readOnly)
             const PopupMenuItem(
               key: ValueKey('bulk-result-import-menu'),
               value: _PlateMoreAction.importResults,
@@ -330,9 +334,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               contentPadding: EdgeInsets.zero,
             ),
           ),
-          if (!widget.readOnly) const PopupMenuDivider(),
-          if (!widget.readOnly &&
-              widget.templateRepository is! BuiltInTemplatesOnly)
+          if (!_readOnly) const PopupMenuDivider(),
+          if (!_readOnly && widget.templateRepository is! BuiltInTemplatesOnly)
             const PopupMenuItem(
               value: _PlateMoreAction.saveTemplate,
               child: ListTile(
@@ -341,7 +344,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-          if (!widget.readOnly)
+          if (!_readOnly)
             PopupMenuItem(
               value: _PlateMoreAction.applyTemplate,
               child: ListTile(
@@ -352,8 +355,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 contentPadding: EdgeInsets.zero,
               ),
             ),
-          if (!widget.readOnly &&
-              widget.templateRepository is! BuiltInTemplatesOnly)
+          if (!_readOnly && widget.templateRepository is! BuiltInTemplatesOnly)
             const PopupMenuItem(
               value: _PlateMoreAction.manageTemplates,
               child: ListTile(
@@ -464,7 +466,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           ),
           actions: _actions(plate),
         ),
-        bottomNavigationBar: plate == null || widget.readOnly || _isLoading
+        bottomNavigationBar: plate == null || _readOnly || _isLoading
             ? null
             : _PlateContextActionBar(
                 view: _editorController.view,
@@ -601,7 +603,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             ),
           const SizedBox(height: 12),
         ],
-        if (widget.readOnly) ...[
+        if (_readOnly) ...[
           const _ReadOnlyPlateBanner(),
           const SizedBox(height: 18),
         ],
@@ -626,11 +628,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       final server = latest.wells
           .where((well) => well.position == draft.mine.position)
           .firstOrNull;
-      final merged = draft.applyTo(latest);
+      final merged = _readOnly ? null : draft.applyTo(latest);
       final choice = await _reviewResult(context,
           desktop: _desktop,
           draft: draft,
           server: server,
+          readOnly: _readOnly,
           changedRound: !draft.sameRound(latest),
           canApply: merged != null);
       if (!mounted || choice == null) return;
@@ -769,7 +772,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     try {
       final stored = await widget.repository.loadPlate(widget.experimentId);
       final plate = stored ?? _buildDefaultPlate();
-      if (stored == null && !widget.readOnly && !widget.cloudSync) {
+      if (stored == null && !_readOnly && !widget.cloudSync) {
         await widget.repository.savePlate(plate);
       }
 
@@ -788,7 +791,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         }
       });
       if (refresh) return;
-      if (widget.openMissingResultsOnLoad && !widget.readOnly) {
+      if (widget.openMissingResultsOnLoad && !_readOnly) {
         // The note's snapshot can be older than the Plate just loaded.
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _openSequentialResults(missingOnly: true);
@@ -804,7 +807,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       if (initialPosition != null &&
           plate.wells.any((well) => well.position == initialPosition)) {
         _editorController.selectWell(initialPosition);
-        if (!widget.readOnly && !_desktop) {
+        if (!_readOnly && !_desktop) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _editSelectedWell();
           });
@@ -841,7 +844,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   void _selectSingleWell(WellPosition position) {
     _editorController.selectWell(position);
-    if (widget.readOnly) _showSelectedWellDetails();
+    if (_readOnly) _showSelectedWellDetails();
   }
 
   void _selectRangeTo(WellPosition position) =>
@@ -906,7 +909,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   Future<void> _chooseAndApplyTemplate() async {
     final plate = _plate;
-    if (plate == null || widget.readOnly || _isSaving || _failedPlate != null) {
+    if (plate == null || _readOnly || _isSaving || _failedPlate != null) {
       return;
     }
     if (plate.hasMultipleRounds || plate.hasMeasurements) {
@@ -1234,7 +1237,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         }
         final referenceActions = <Widget>[
           if (!plate.isHistorical &&
-              !widget.readOnly &&
+              !_readOnly &&
               _failedPlate == null &&
               !_hasConflict)
             for (final target in targets.values)
@@ -1333,7 +1336,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   Widget? _wellObservationAction() {
     if (_selectedPositions.length != 1) return null;
     final well = _selectedWell;
-    if (well == null || (widget.readOnly && !well.hasMemo)) return null;
+    if (well == null || (_readOnly && !well.hasMemo)) return null;
     final count = well.observations.length;
     return TextButton.icon(
       key: const ValueKey('well-observation'),
@@ -1354,10 +1357,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         entries: well.observations,
         legacyNote: well.note,
         desktop: _desktop,
-        readOnly: widget.readOnly);
+        readOnly: _readOnly);
     if (!mounted ||
         entry == null ||
-        widget.readOnly ||
+        _readOnly ||
         _locked ||
         !identical(plate, _plate)) {
       return;
@@ -1391,7 +1394,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               Navigator.pop(sheetContext);
               _showExclusionReview();
             },
-            onEdit: widget.readOnly || _panelDirty
+            onEdit: _readOnly || _panelDirty
                 ? null
                 : () {
                     Navigator.pop(sheetContext);
@@ -1452,7 +1455,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   }) async {
     final plate = _plate;
     if (plate == null ||
-        widget.readOnly ||
+        _readOnly ||
         _panelDirty ||
         _isSaving ||
         _failedPlate != null ||
@@ -1632,7 +1635,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       within: _selectedPositions.isEmpty ? null : _selectedPositions);
 
   Widget? _missingResultAction(Plate plate) {
-    if (widget.readOnly) return null;
+    if (_readOnly) return null;
     final targets = _missingTargets(plate);
     if (targets.isEmpty) {
       if (_selectedPositions.isEmpty || plate.missingResults().isEmpty) {
@@ -1652,7 +1655,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   Future<void> _openSequentialResults({bool missingOnly = false}) async {
     final plate = _plate;
-    if (widget.readOnly || plate == null || _isLoading || _locked) return;
+    if (_readOnly || plate == null || _isLoading || _locked) return;
     final selectedForEntry = Set<WellPosition>.unmodifiable(missingOnly
         ? _missingTargets(plate).map((w) => w.position)
         : _selectedPositions);
@@ -1743,7 +1746,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   Future<void> _assignCellConditions() async {
     final plate = _plate;
     if (plate == null ||
-        widget.readOnly ||
+        _readOnly ||
         _isSaving ||
         _failedPlate != null ||
         _selectedPositions.isEmpty) {
@@ -1788,7 +1791,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   Future<void> _assignAssayConditions() async {
     final plate = _plate;
     if (plate == null ||
-        widget.readOnly ||
+        _readOnly ||
         _isSaving ||
         _failedPlate != null ||
         _selectedPositions.isEmpty) {
@@ -1833,7 +1836,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   Future<void> _calculateMediumChange() async {
     final plate = _plate;
     if (plate == null ||
-        widget.readOnly ||
+        _readOnly ||
         _isSaving ||
         _failedPlate != null ||
         _selectedPositions.isEmpty) {
@@ -1917,7 +1920,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   }
 
   Future<void> _editSelectedWell() async {
-    if (widget.readOnly || _isSaving || _panelDirty || _failedPlate != null) {
+    if (_readOnly || _isSaving || _panelDirty || _failedPlate != null) {
       return;
     }
     final well = _selectedWell;
@@ -1966,7 +1969,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     Well? resultEdit,
     bool showSuccessMessage = true,
   }) async {
-    if (widget.readOnly ||
+    if (_readOnly ||
         _isLoading ||
         _hasConflict ||
         _isSaving ||
@@ -2195,7 +2198,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         builder: (_) => _DesktopPlateHistory(
             revisions: revisions,
             currentRound: _plate!.roundNumber,
-            readOnly: widget.readOnly),
+            readOnly: _readOnly),
       );
       if (mounted && revision != null) await _restoreRevision(revision);
       return;
@@ -2231,7 +2234,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                     )),
                   ),
                 )),
-                trailing: widget.readOnly ||
+                trailing: _readOnly ||
                         revision.roundNumber != _plate!.roundNumber ||
                         revision.snapshot == null
                     ? null
@@ -2255,7 +2258,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     if (plate == null ||
         revision.roundNumber != plate.roundNumber ||
         snapshot == null ||
-        widget.readOnly) {
+        _readOnly) {
       return;
     }
     final confirmed = await showDialog<bool>(

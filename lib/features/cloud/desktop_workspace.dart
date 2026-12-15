@@ -90,6 +90,8 @@ class _DesktopWorkspace extends StatelessWidget {
     required this.email,
     required this.search,
     required this.experiments,
+    required this.filter,
+    required this.onFilter,
     required this.busy,
     required this.error,
     required this.onRefresh,
@@ -102,6 +104,8 @@ class _DesktopWorkspace extends StatelessWidget {
   final String email;
   final TextEditingController search;
   final List<CloudExperiment> experiments;
+  final _ListFilter filter;
+  final ValueChanged<_ListFilter> onFilter;
   final bool busy;
   final String? error;
   final VoidCallback onRefresh, onSignOut;
@@ -239,6 +243,8 @@ class _DesktopWorkspace extends StatelessWidget {
                     ),
                   )),
           const SizedBox(height: 12),
+          if (experiments.any((e) => e.status != null))
+            _StatusMenu(experiments, filter, onFilter),
           Row(children: [
             Expanded(
                 child: Text(
@@ -256,18 +262,15 @@ class _DesktopWorkspace extends StatelessWidget {
                   valueListenable: search,
                   builder: (context, value, _) {
                     final query = value.text.trim().toLowerCase();
-                    final items = experiments
-                        .where((e) => e.title.toLowerCase().contains(query))
-                        .toList();
+                    final items = filter.matching(experiments, query);
                     if (items.isEmpty) {
-                      return Padding(
+                      return SingleChildScrollView(
                           padding: const EdgeInsets.only(top: 20),
-                          child: Text(
-                              query.isEmpty ? '등록한 실험이 없습니다.' : '검색 결과가 없습니다.',
-                              textAlign: TextAlign.center));
+                          child: _EmptyExperiments(
+                              experiments, query, onFilter, '등록한 실험이 없습니다.'));
                     }
                     return ListView.builder(
-                      key: ValueKey(query),
+                      key: ValueKey((query, filter)),
                       itemCount: items.length,
                       itemBuilder: (context, i) {
                         final item = items[i];
@@ -322,6 +325,11 @@ class _DesktopWorkspace extends StatelessWidget {
                                                               fontWeight:
                                                                   FontWeight
                                                                       .w600))),
+                                                  if (item.status
+                                                      case final status?) ...[
+                                                    const SizedBox(height: 4),
+                                                    _StatusBadge(status),
+                                                  ],
                                                   if (date != null) ...[
                                                     const SizedBox(height: 4),
                                                     Text(

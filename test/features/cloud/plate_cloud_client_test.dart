@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:easycheck/features/cloud/plate_cloud_client.dart';
+import 'package:easycheck/features/experiments/domain/experiment.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -95,7 +96,13 @@ void main() {
     await api.signIn('a@example.com', 'value');
     await api.create('1', '실험 1');
     expect(await api.experiments(), [
-      (id: '1', title: '실험 1', createdAt: DateTime.utc(2026), updatedAt: null)
+      (
+        id: '1',
+        title: '실험 1',
+        createdAt: DateTime.utc(2026),
+        updatedAt: null,
+        status: null
+      )
     ]);
     expect(
         (await api.results('1'))['H12'], (value: 0.0, unit: '단위', revision: 2));
@@ -116,7 +123,7 @@ void main() {
       }
       expect(request.url.path, '/rest/v1/lab_experiments');
       final query = request.url.queryParameters;
-      expect(query['select'], 'id,title,created_at,updated_at');
+      expect(query['select'], 'id,title,created_at,updated_at,note_status');
       expect(query['order'], 'created_at.desc,id.desc');
       expect(query['limit'], '100');
       offsets.add(query['offset']!);
@@ -141,6 +148,7 @@ void main() {
         {
           'id': 'recent',
           'title': '최근 저장',
+          'note_status': 'correcting',
           'created_at': '2026-11-09T01:00:00Z',
           'updated_at': '2026-12-01T12:01:00+09:00'
         },
@@ -152,6 +160,7 @@ void main() {
     expect(offsets, ['0', '100']);
     expect(experiments.length, 102);
     expect(experiments.first.id, 'recent');
+    expect(experiments.first.status, ExperimentStatus.correcting);
     expect(experiments.first.updatedAt, DateTime.utc(2026, 12, 1, 3, 1));
     expect(experiments[1].id, 'exp-100');
     expect(experiments.last.id, 'older');
@@ -166,7 +175,9 @@ void main() {
           return session('access', 'refresh');
         }
         fields.add(request.url.queryParameters['select']!);
-        if (fields.length == 1) return json({'code': code}, 400);
+        if (fields.last != 'id,title,created_at') {
+          return json({'code': code}, 400);
+        }
         return json([
           {
             'id': '1',
@@ -183,10 +194,44 @@ void main() {
       addTearDown(api.dispose);
       await api.signIn('a', 'b');
       final experiments = await api.experiments();
-      expect(fields, ['id,title,created_at,updated_at', 'id,title,created_at']);
+      expect(fields, [
+        'id,title,created_at,updated_at,note_status',
+        'id,title,created_at,updated_at',
+        'id,title,created_at,note_status',
+        'id,title,created_at',
+      ]);
       expect(experiments.map((item) => item.id), ['1', '2']);
       expect(experiments.first.createdAt, DateTime.utc(2026, 2));
       expect(experiments.first.updatedAt, isNull);
+    }
+  });
+
+  test('independent status and activity deployments keep available fields',
+      () async {
+    for (final missing in ['note_status', 'updated_at']) {
+      final api = client((request) async {
+        if (request.url.path == '/auth/v1/token') {
+          return session('access', 'refresh');
+        }
+        final fields = request.url.queryParameters['select']!;
+        if (fields.contains(missing)) return json({'code': '42703'}, 400);
+        return json([
+          {
+            'id': '1',
+            'title': '실험',
+            if (fields.contains('note_status')) 'note_status': 'archived',
+            if (fields.contains('updated_at'))
+              'updated_at': '2026-12-01T12:00:00Z',
+          }
+        ]);
+      });
+      addTearDown(api.dispose);
+      await api.signIn('a', 'b');
+      final item = (await api.experiments()).single;
+      expect(item.status,
+          missing == 'note_status' ? null : ExperimentStatus.archived);
+      expect(item.updatedAt,
+          missing == 'updated_at' ? null : DateTime.utc(2026, 12, 1, 12));
     }
   });
 

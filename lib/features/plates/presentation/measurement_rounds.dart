@@ -2,8 +2,7 @@ part of 'plate_editor_screen.dart';
 
 extension _MeasurementRounds on _PlateEditorScreenState {
   Widget? _roundControls(Plate plate) {
-    if (!plate.hasMultipleRounds &&
-        (widget.readOnly || !plate.hasMeasurements)) {
+    if (!plate.hasMultipleRounds && (_readOnly || !plate.hasMeasurements)) {
       return null;
     }
     final theme = Theme.of(context);
@@ -34,7 +33,7 @@ extension _MeasurementRounds on _PlateEditorScreenState {
                           : null,
                     ),
           ),
-        if (!widget.readOnly && plate.hasMeasurements)
+        if (!_readOnly && plate.hasMeasurements)
           TextButton.icon(
             key: const ValueKey('new-round'),
             icon: const Icon(Icons.add, size: 18),
@@ -54,7 +53,7 @@ extension _MeasurementRounds on _PlateEditorScreenState {
   }
 
   Future<void> _startRound(Plate plate) async {
-    if (_locked || widget.readOnly || !plate.hasMeasurements) return;
+    if (_locked || _readOnly || !plate.hasMeasurements) return;
     final next = plate.roundNumber + 1;
     final count = plate.wells.where((w) => w.resultValue != null).length;
     final missing = plate.missingResults();
@@ -133,7 +132,7 @@ extension _MeasurementRounds on _PlateEditorScreenState {
     );
     if (!mounted ||
         label == null ||
-        widget.readOnly ||
+        _readOnly ||
         _locked ||
         !identical(plate, _plate)) {
       return;

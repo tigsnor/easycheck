@@ -90,7 +90,8 @@ begin
     or synced->>'title' is distinct from note->>'title'
     or (select title from public.lab_experiments where id = experiment)
       is distinct from note->>'title'
-    or public.load_lab_plate(experiment) is distinct from plate_before then
+    or public.load_lab_plate(experiment)->>'note_status' is distinct from 'inProgress'
+    or public.load_lab_plate(experiment) - 'note_status' is distinct from plate_before - 'note_status' then
     raise exception 'Note metadata, execution records, renamed title or Plate results were lost';
   end if;
 end;

@@ -5,6 +5,8 @@ class _MobileWorkspace extends StatelessWidget {
     required this.email,
     required this.search,
     required this.experiments,
+    required this.filter,
+    required this.onFilter,
     required this.busy,
     required this.error,
     required this.onRefresh,
@@ -16,6 +18,8 @@ class _MobileWorkspace extends StatelessWidget {
   final String email;
   final TextEditingController search;
   final List<CloudExperiment> experiments;
+  final _ListFilter filter;
+  final ValueChanged<_ListFilter> onFilter;
   final bool busy;
   final String? error;
   final Future<void> Function() onRefresh;
@@ -72,11 +76,7 @@ class _MobileWorkspace extends StatelessWidget {
 
   Widget _experimentList(BuildContext context, String query) {
     final theme = Theme.of(context);
-    final items = query.isEmpty
-        ? experiments
-        : experiments
-            .where((e) => e.title.toLowerCase().contains(query))
-            .toList();
+    final items = filter.matching(experiments, query);
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -93,7 +93,15 @@ class _MobileWorkspace extends StatelessWidget {
           elevation: 0,
           child: ListTile(
             key: ValueKey('mobile-open-${item.id}'),
-            title: Text(item.title, style: theme.textTheme.titleMedium),
+            title: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                Text(item.title, style: theme.textTheme.titleMedium),
+                if (item.status case final status?) _StatusBadge(status),
+              ],
+            ),
             subtitle: Text(_subtitle(item), style: theme.textTheme.bodySmall),
             trailing: const Icon(Icons.chevron_right),
             onTap: busy ? null : () => onOpen(item),
@@ -169,7 +177,11 @@ class _MobileWorkspace extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          if (experiments.any((e) => e.status != null)) ...[
+            const SizedBox(height: 10),
+            _StatusMenu(experiments, filter, onFilter),
+          ],
+          const SizedBox(height: 16),
         ],
         if (count > 0)
           Padding(
@@ -180,11 +192,8 @@ class _MobileWorkspace extends StatelessWidget {
         else if (!busy && error == null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 40),
-            child: Text(
-                query.isEmpty
-                    ? '새 실험을 만들면 같은 계정으로 PC에서도 이어서 기록할 수 있습니다.'
-                    : '검색 결과가 없습니다.',
-                textAlign: TextAlign.center),
+            child: _EmptyExperiments(experiments, query, onFilter,
+                '새 실험을 만들면 같은 계정으로 PC에서도 이어서 기록할 수 있습니다.'),
           ),
       ],
     );

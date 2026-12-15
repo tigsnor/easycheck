@@ -92,6 +92,17 @@ extension _NoteDraftReview on _ExperimentDetailScreenState {
         field.$3.text.trim() == field.$5.trim());
     // A previous save might have succeeded despite a lost response.
     if (fields.isEmpty) return {};
+    // The other device may have completed the note while we were editing.
+    // Never merge a stale draft into a lock or a newer correction session.
+    final canRestore = !latest.isReadOnly &&
+        latest.revisions
+                .where((r) => r.summary == '완료 후 정정 시작')
+                .lastOrNull
+                ?.id ==
+            original.revisions
+                .where((r) => r.summary == '완료 후 정정 시작')
+                .lastOrNull
+                ?.id;
     final selected = <TextEditingController, String>{};
     final desktop = widget.exitGuard != null;
     const title = '내 입력과 최신 기록 비교';
@@ -114,29 +125,33 @@ extension _NoteDraftReview on _ExperimentDetailScreenState {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                    '내 입력 중 복구할 항목을 고르세요. 선택하지 않은 항목은 서버 값으로 바뀝니다. 복구 후 저장을 눌러야 서버에 반영됩니다.'),
+                Text(canRestore
+                    ? '내 입력 중 복구할 항목을 고르세요. 선택하지 않은 항목은 서버 값으로 바뀝니다. 복구 후 저장을 눌러야 서버에 반영됩니다.'
+                    : '노트가 완료·보관되었거나 새 정정이 시작되어 이전 입력을 적용할 수 없습니다. 필요한 내용은 먼저 복사해 주세요.'),
                 for (final (id, label, field, before, server) in fields) ...[
                   const Divider(height: 24),
-                  CheckboxListTile(
-                    key: ValueKey('restore-note-$id'),
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: Text('$label 복구'),
-                    subtitle: before == server
-                        ? null
-                        : Text('다른 기기에서도 변경됨',
-                            style: TextStyle(
-                                color: Theme.of(context).colorScheme.error)),
-                    value: selected.containsKey(field),
-                    onChanged: (checked) => update(() {
-                      if (checked == true) {
-                        selected[field] = field.text;
-                      } else {
-                        selected.remove(field);
-                      }
-                    }),
-                  ),
+                  if (!canRestore)
+                    Text(label, style: Theme.of(context).textTheme.titleMedium)
+                  else
+                    CheckboxListTile(
+                      key: ValueKey('restore-note-$id'),
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: Text('$label 복구'),
+                      subtitle: before == server
+                          ? null
+                          : Text('다른 기기에서도 변경됨',
+                              style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error)),
+                      value: selected.containsKey(field),
+                      onChanged: (checked) => update(() {
+                        if (checked == true) {
+                          selected[field] = field.text;
+                        } else {
+                          selected.remove(field);
+                        }
+                      }),
+                    ),
                   if (before != server) line('이전 값', before),
                   line('최신 서버 값', server),
                   line('내 입력', field.text),
@@ -153,12 +168,13 @@ extension _NoteDraftReview on _ExperimentDetailScreenState {
                 onPressed: () =>
                     Navigator.pop(context, <TextEditingController, String>{}),
                 child: const Text('서버 값만 사용')),
-            FilledButton(
-                key: const ValueKey('restore-note-selected'),
-                onPressed: selected.isEmpty
-                    ? null
-                    : () => Navigator.pop(context, selected),
-                child: Text('선택한 입력 복구 (${selected.length})')),
+            if (canRestore)
+              FilledButton(
+                  key: const ValueKey('restore-note-selected'),
+                  onPressed: selected.isEmpty
+                      ? null
+                      : () => Navigator.pop(context, selected),
+                  child: Text('선택한 입력 복구 (${selected.length})')),
           ],
         ),
       ),

@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../shared/presentation/workspace_exit_guard.dart';
 import '../../shared/presentation/workspace_form.dart';
 import '../../shared/presentation/workspace_dialog.dart';
+import '../experiments/domain/experiment.dart';
 import '../experiments/presentation/experiment_detail_screen.dart';
 import '../plates/presentation/plate_editor_screen.dart';
 import 'account_templates.dart';
@@ -19,6 +20,142 @@ part 'mobile_workspace.dart';
 
 String _errorText(Object error) =>
     error is CloudFailure ? error.message : '요청을 처리하지 못했습니다. 다시 시도해 주세요.';
+
+enum _ListFilter {
+  current('보관 제외'),
+  all('전체 상태'),
+  draft('초안', ExperimentStatus.draft),
+  planned('계획됨', ExperimentStatus.planned),
+  inProgress('진행 중', ExperimentStatus.inProgress),
+  correcting('정정 중', ExperimentStatus.correcting),
+  completed('완료', ExperimentStatus.completed),
+  archived('보관함', ExperimentStatus.archived);
+
+  const _ListFilter(this.label, [this.status]);
+  final String label;
+  final ExperimentStatus? status;
+
+  bool includes(CloudExperiment item) => switch (this) {
+        current => item.status != ExperimentStatus.archived,
+        all => true,
+        _ => item.status == status,
+      };
+
+  List<CloudExperiment> matching(
+          List<CloudExperiment> experiments, String query) =>
+      experiments
+          .where((e) => includes(e) && e.title.toLowerCase().contains(query))
+          .toList();
+}
+
+class _StatusMenu extends StatelessWidget {
+  const _StatusMenu(this.experiments, this.filter, this.select);
+  final List<CloudExperiment> experiments;
+  final _ListFilter filter;
+  final ValueChanged<_ListFilter> select;
+
+  @override
+  Widget build(BuildContext context) => PopupMenuButton<_ListFilter>(
+        key: const ValueKey('experiment-status-filter'),
+        tooltip: '실험 상태별 보기 및 보관함',
+        initialValue: filter,
+        onSelected: select,
+        itemBuilder: (_) => [
+          for (final choice in _ListFilter.values)
+            CheckedPopupMenuItem<_ListFilter>(
+              key: ValueKey('filter-${choice.name}'),
+              value: choice,
+              checked: filter == choice,
+              child: Text(
+                  '${choice.label}  ${experiments.where(choice.includes).length}'),
+            ),
+        ],
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          decoration: BoxDecoration(
+            border:
+                Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(children: [
+            Icon(
+                filter == _ListFilter.archived
+                    ? Icons.archive_outlined
+                    : Icons.filter_list,
+                size: 18),
+            const SizedBox(width: 6),
+            Expanded(
+                child: Text(filter.label,
+                    style: Theme.of(context).textTheme.labelLarge)),
+            const Icon(Icons.expand_more, size: 18),
+          ]),
+        ),
+      );
+}
+
+class _StatusBadge extends StatelessWidget {
+  const _StatusBadge(this.status);
+  final ExperimentStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final (bg, fg) = switch (status) {
+      ExperimentStatus.inProgress => (
+          colors.primaryContainer,
+          colors.onPrimaryContainer
+        ),
+      ExperimentStatus.correcting => (
+          colors.tertiaryContainer,
+          colors.onTertiaryContainer
+        ),
+      _ => (colors.secondaryContainer, colors.onSecondaryContainer),
+    };
+    final label = status == ExperimentStatus.archived
+        ? '보관됨'
+        : _ListFilter.values.firstWhere((f) => f.status == status).label;
+    return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration:
+            BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
+        child: Text(label,
+            style: theme.textTheme.labelMedium?.copyWith(color: fg)));
+  }
+}
+
+class _EmptyExperiments extends StatelessWidget {
+  const _EmptyExperiments(
+      this.experiments, this.query, this.select, this.emptyLabel);
+  final List<CloudExperiment> experiments;
+  final String query;
+  final ValueChanged<_ListFilter> select;
+  final String emptyLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _ListFilter.all.matching(experiments, query);
+    final archived =
+        matches.isNotEmpty && matches.every(_ListFilter.archived.includes);
+    return Column(children: [
+      Text(
+          experiments.isEmpty && query.isEmpty
+              ? emptyLabel
+              : query.isEmpty
+                  ? '해당 상태의 실험이 없습니다.'
+                  : '검색 결과가 없습니다.',
+          textAlign: TextAlign.center),
+      if (matches.isNotEmpty)
+        TextButton(
+            onPressed: () =>
+                select(archived ? _ListFilter.archived : _ListFilter.all),
+            child: Text(archived
+                ? '보관함에서 보기 (${matches.length})'
+                : '전체 상태에서 보기 (${matches.length})')),
+    ]);
+  }
+}
 
 class PlateCloudScreen extends StatefulWidget {
   const PlateCloudScreen({this.createClient, this.previousRecords, super.key});
@@ -44,8 +181,38 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
   final _password = TextEditingController();
   final _title = TextEditingController();
   List<CloudExperiment> _experiments = [];
+  _ListFilter _filter = _ListFilter.current;
   ({String id, Widget editor, WorkspaceExitGuard guard})? _workspace;
   final _search = TextEditingController();
+
+  void _selectFilter(_ListFilter filter) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _filter = filter);
+  }
+
+  void _rememberNote(Experiment note,
+      {required bool supportsLifecycle, bool saved = false}) {
+    final index = _experiments.indexWhere((e) => e.id == note.id);
+    if (index < 0) return;
+    final item = _experiments[index];
+    final updated = (
+      id: item.id,
+      title: note.title,
+      createdAt: item.createdAt,
+      updatedAt: saved ? note.updatedAt : item.updatedAt,
+      status: supportsLifecycle ? note.status : item.status,
+    );
+    // Follow a visible record across a transition without resetting a search
+    // the user has made in the sidebar while editing a different record.
+    if (_filter.includes(item) &&
+        !_filter.includes(updated) &&
+        item.title.toLowerCase().contains(_search.text.trim().toLowerCase())) {
+      _filter = note.status == ExperimentStatus.archived
+          ? _ListFilter.archived
+          : _ListFilter.current;
+    }
+    _experiments = [..._experiments]..[index] = updated;
+  }
 
   bool get _useDesktop {
     // Keep the editor mounted when resizing a window mid-edit.
@@ -134,6 +301,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
       if (mounted) {
         if (!client.signedIn && _workspace == null) {
           _search.clear();
+          _filter = _ListFilter.current;
           _experiments = [];
           _pendingCreate = null;
           _title.clear();
@@ -147,6 +315,9 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
     final experiments = await client.experiments();
     if (!mounted) return;
     _experiments = experiments;
+    if (!experiments.any((e) => e.status != null)) {
+      _filter = _ListFilter.current;
+    }
     // A lost create response can be confirmed by a later list refresh.
     // The next intentional creation must then get its own id, even if its
     // title happens to match.
@@ -226,10 +397,18 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
         _title.clear();
         _pendingCreate = null;
         _search.clear();
+        _filter = _ListFilter.current;
         // The insert succeeded. Keep the new entry available for retry even
         // if fetching the note fails. Always open by id, never by title.
-        final created =
-            (id: id, title: title, createdAt: null, updatedAt: null);
+        final created = (
+          id: id,
+          title: title,
+          createdAt: null,
+          updatedAt: null,
+          status: _experiments.any((e) => e.status != null)
+              ? ExperimentStatus.draft
+              : null
+        );
         _experiments = [
           created,
           for (final item in _experiments)
@@ -276,30 +455,33 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
         AccountTemplates.forSession(client, publicDevice: _publicDevice);
     final Widget editor;
     if (note != null) {
+      void remember(Experiment value, {bool saved = false}) {
+        if (!mounted) return;
+        setState(() => _rememberNote(value,
+            supportsLifecycle: noteRepository.supportsLifecycle, saved: saved));
+      }
+
+      remember(note);
       editor = ExperimentDetailScreen(
         key: ValueKey(experiment.id),
         exitGuard: guard,
         experiment: note,
         onChanged: (updated) async {
           await noteRepository.saveExperiment(updated);
-          if (desktop && mounted) {
-            setState(() {
-              _experiments = [
-                for (final item in _experiments)
-                  if (item.id == updated.id)
-                    (
-                      id: item.id,
-                      title: updated.title,
-                      createdAt: item.createdAt,
-                      updatedAt: item.updatedAt
-                    )
-                  else
-                    item
-              ];
-            });
-          }
+          remember(updated, saved: true);
         },
-        reloadFromServer: noteRepository.reloadExperiment,
+        onReviewedCompletion: noteRepository.supportsLifecycle
+            ? (updated, plate) async {
+                await noteRepository.saveExperiment(updated,
+                    reviewedPlateRevision: plateRepository.revisionOf(plate));
+                remember(updated, saved: true);
+              }
+            : null,
+        reloadFromServer: () async {
+          final updated = await noteRepository.reloadExperiment();
+          remember(updated);
+          return updated;
+        },
         plateRepository: plateRepository,
         plateTemplateRepository: templates,
       );
@@ -441,6 +623,8 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
                 email: _email.text.trim(),
                 search: _search,
                 experiments: _experiments,
+                filter: _filter,
+                onFilter: _selectFilter,
                 busy: _busy,
                 error: signedIn
                     ? _error
@@ -458,6 +642,8 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
       email: _email.text.trim(),
       search: _search,
       experiments: _experiments,
+      filter: _filter,
+      onFilter: _selectFilter,
       busy: _busy,
       error: _error,
       onRefresh: () => _run(_load),

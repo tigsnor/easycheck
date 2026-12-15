@@ -1,10 +1,11 @@
+import '../experiments/domain/experiment.dart';
 import '../plates/data/plate_repository.dart';
 import '../plates/domain/plate.dart';
 import 'plate_cloud_client.dart';
 
 /// One editor session for one account experiment. Its revision belongs to the
 /// last confirmed server snapshot, even after a failed save.
-class CloudPlateRepository implements PlateRepository {
+class CloudPlateRepository implements PlateRepository, PlateAccess {
   CloudPlateRepository({
     required PlateCloudClient client,
     required String experimentId,
@@ -22,6 +23,15 @@ class CloudPlateRepository implements PlateRepository {
   Future<Plate>? _loading;
   int? _revision;
   Plate? _prepared;
+  final _reviewRevisions = Expando<int>();
+  bool _readOnly = false;
+
+  @override
+  bool get readOnly => _readOnly;
+
+  /// Reviews must refer to the exact instance shown, even if an independent
+  /// results summary refreshes this repository while the review is open.
+  int? revisionOf(Plate plate) => _reviewRevisions[plate];
 
   /// Older deployments keep using the pilot editor until the migration is
   /// applied. A successful probe is reused for the editor's first read.
@@ -60,6 +70,11 @@ class CloudPlateRepository implements PlateRepository {
       _checkSession();
       final plate = _decodePlate(snapshot);
       _revision = snapshot.revision;
+      _reviewRevisions[plate] = snapshot.revision;
+      if (snapshot.status case final status?) {
+        _readOnly = status == ExperimentStatus.completed ||
+            status == ExperimentStatus.archived;
+      }
       return plate;
     } finally {
       _loading = null;
@@ -109,6 +124,7 @@ class CloudPlateRepository implements PlateRepository {
   Future<void> savePlate(Plate plate) async {
     try {
       _check(plate.experimentId);
+      if (readOnly) throw const PlateWriteConflict();
       if (_loading != null) {
         throw const CloudFailure('Plate를 불러온 뒤 다시 시도해 주세요.');
       }

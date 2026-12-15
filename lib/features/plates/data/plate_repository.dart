@@ -6,6 +6,12 @@ abstract class PlateRepository {
   Future<void> savePlate(Plate plate);
 }
 
+/// A shared Plate can become read-only on another device. The access mode
+/// is refreshed together with the Plate rather than trusting the open note.
+abstract interface class PlateAccess {
+  bool get readOnly;
+}
+
 /// The persisted Plate changed after this editor loaded its copy.
 class PlateWriteConflict implements Exception {
   const PlateWriteConflict();

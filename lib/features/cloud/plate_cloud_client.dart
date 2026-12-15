@@ -4,15 +4,19 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import '../experiments/domain/experiment.dart';
+
 typedef CloudExperiment = ({
   String id,
   String title,
   DateTime? createdAt,
   DateTime? updatedAt,
+  ExperimentStatus? status,
 });
 typedef CloudResult = ({double value, String unit, int revision});
 typedef CloudPlateSnapshot = ({
   int revision,
+  ExperimentStatus? status,
   Map<String, Object?>? plate,
   Map<String, CloudResult> results,
 });
@@ -20,6 +24,8 @@ typedef CloudNoteSnapshot = ({
   int revision,
   String title,
   DateTime createdAt,
+  String? createdAtUtc,
+  ExperimentStatus? status,
   Map<String, Object?>? note,
 });
 
@@ -37,13 +43,15 @@ class CloudNoteUnavailable extends CloudFailure {
   const CloudNoteUnavailable() : super('서버에 실험 노트 동기화 설정이 필요합니다.');
 }
 
-class _ActivityColumnUnavailable implements Exception {}
+class _OptionalColumnUnavailable implements Exception {}
 
 /// An explicitly signed-in, in-memory session. Credentials are never written
 /// to browser storage or included in error messages.
 class PlateCloudClient {
   static const _listFields = 'id,title,created_at';
   static const _activityFields = '$_listFields,updated_at';
+  static const _statusFields = '$_listFields,note_status';
+  static const _allFields = '$_activityFields,note_status';
   static final _wellLabel = RegExp(r'^[A-H]([1-9]|1[0-2])$');
 
   PlateCloudClient(String url, this._key, {http.Client? transport})
@@ -248,13 +256,18 @@ class PlateCloudClient {
       if (response.statusCode == 404 && code == 'PGRST202') {
         if (path == 'rpc/load_lab_plate') throw const CloudPlateUnavailable();
         if (path == 'rpc/load_lab_note') throw const CloudNoteUnavailable();
+        if (path == 'rpc/save_lab_note' &&
+            body is Map &&
+            body.containsKey('p_expected_plate_revision')) {
+          throw const CloudFailure('서버의 실험 완료·보관 설정을 확인한 뒤 다시 점검해 주세요.');
+        }
       }
       if (path == 'lab_experiments' &&
           method == 'GET' &&
           response.statusCode == 400 &&
           (code == '42703' || code == 'PGRST204') &&
-          query?['select'] == _activityFields) {
-        throw _ActivityColumnUnavailable();
+          query?['select'] != _listFields) {
+        throw _OptionalColumnUnavailable();
       }
       if (code == 'PT409') {
         throw CloudFailure(
@@ -296,16 +309,29 @@ class PlateCloudClient {
 
   Future<List<CloudExperiment>> experiments() async {
     final session = _sessionId;
-    try {
-      return await _listExperiments(session, includeActivity: true);
-    } on _ActivityColumnUnavailable {
-      // Projects without the optional activity migration still have created_at.
-      return _listExperiments(session, includeActivity: false);
+    // Activity and note lifecycle were deployed separately. Retry only when
+    // PostgREST explicitly reports an unavailable column, never on a 403.
+    for (final fields in [_allFields, _activityFields, _statusFields]) {
+      try {
+        return await _listExperiments(session, fields);
+      } on _OptionalColumnUnavailable {
+        continue;
+      }
     }
+    return _listExperiments(session, _listFields);
   }
 
-  Future<List<CloudExperiment>> _listExperiments(int session,
-      {required bool includeActivity}) async {
+  static ExperimentStatus? _status(Map row) {
+    if (!row.containsKey('note_status')) return null;
+    final status = ExperimentStatus.values
+        .where((item) => item.name == row['note_status'])
+        .firstOrNull;
+    if (status == null) throw const CloudFailure('서버의 실험 상태를 확인할 수 없습니다.');
+    return status;
+  }
+
+  Future<List<CloudExperiment>> _listExperiments(
+      int session, String fields) async {
     final collected = <CloudExperiment>[];
     // Page by immutable fields so an edit on another device cannot move a row
     // across the page boundary while we are reading the list.
@@ -313,7 +339,7 @@ class PlateCloudClient {
     for (var offset = 0;; offset += pageSize) {
       _checkSession(session);
       final response = await _api('GET', 'lab_experiments', query: {
-        'select': includeActivity ? _activityFields : _listFields,
+        'select': fields,
         'order': 'created_at.desc,id.desc',
         'limit': '$pageSize',
         'offset': '$offset',
@@ -322,6 +348,7 @@ class PlateCloudClient {
       for (final row in rows) {
         collected.add((
           id: row['id'] as String,
+          status: _status(row),
           title: row['title'] as String,
           createdAt:
               DateTime.tryParse(row['created_at'] as String? ?? '')?.toUtc(),
@@ -408,6 +435,7 @@ class PlateCloudClient {
       return (
         revision: revision,
         plate: plate == null ? null : Map<String, Object?>.from(plate),
+        status: _status(data),
         results: _decodeResults(data['results']),
       );
     } on FormatException {
@@ -454,10 +482,13 @@ class PlateCloudClient {
           (note == null) != (revision == 0)) {
         throw const FormatException('Invalid note snapshot.');
       }
+      final createdAt = DateTime.parse(timestamp).toUtc();
       return (
         revision: revision,
         title: title,
-        createdAt: DateTime.parse(timestamp).toUtc(),
+        createdAt: createdAt,
+        createdAtUtc: _exactUtc(timestamp, createdAt),
+        status: _status(data),
         note: note == null ? null : Map<String, Object?>.from(note),
       );
     } on FormatException {
@@ -465,12 +496,34 @@ class PlateCloudClient {
     }
   }
 
+  // DateTime on the web rounds a PostgreSQL microsecond timestamp down
+  // to milliseconds. The RPC compares creation times without rounding.
+  static String _exactUtc(String raw, DateTime utc) {
+    final normalized = utc.toIso8601String();
+    if (utc.microsecond != 0) return normalized;
+    final tail = RegExp(r'[.]\d{3}(\d{1,3})(?:Z|[+-]\d{2}:\d{2})$')
+        .firstMatch(raw)?[1]
+        ?.padRight(3, '0');
+    if (tail == null || tail == '000') return normalized;
+    return '${normalized.substring(0, normalized.length - 1)}${tail}Z';
+  }
+
   Future<int> saveNote(String experimentId, int expectedRevision,
-      Map<String, Object?> note) async {
+          Map<String, Object?> note) =>
+      _saveNote(experimentId, expectedRevision, note, null);
+
+  Future<int> saveReviewedNote(String experimentId, int expectedRevision,
+          Map<String, Object?> note, int reviewedPlateRevision) =>
+      _saveNote(experimentId, expectedRevision, note, reviewedPlateRevision);
+
+  Future<int> _saveNote(String experimentId, int expectedRevision,
+      Map<String, Object?> note, int? reviewedPlateRevision) async {
     final response = await _api('POST', 'rpc/save_lab_note', body: {
       'p_experiment_id': experimentId,
       'p_expected_revision': expectedRevision,
       'p_note': note,
+      if (reviewedPlateRevision != null)
+        'p_expected_plate_revision': reviewedPlateRevision,
     });
     try {
       final revision = jsonDecode(response.body);

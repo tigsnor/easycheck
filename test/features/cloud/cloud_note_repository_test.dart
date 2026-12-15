@@ -233,4 +233,181 @@ void main() {
         repo.reloadExperiment(), throwsA(isA<ExperimentRepositoryFailure>()));
     expect(writes, 0);
   });
+
+  test('lifecycle completion requires an acknowledged review and original time',
+      () async {
+    Map<String, Object?>? note;
+    var revision = 0;
+    var currentPlate = 1;
+    final reviewed = <int?>[];
+    final repo = repository(await connect((request) {
+      if (request.url.path.endsWith('/load_lab_note')) {
+        return response({
+          ...snapshot(revision: revision, note: note),
+          'note_status': note?['status'] ?? 'draft',
+        });
+      }
+      final body = jsonDecode(request.body) as Map;
+      expect(body['p_expected_revision'], revision);
+      final plate = body['p_expected_plate_revision'] as int?;
+      reviewed.add(plate);
+      if (plate != null && plate != currentPlate) {
+        return response({'code': 'PT409'}, 409);
+      }
+      note = Map<String, Object?>.from(body['p_note'] as Map);
+      return response(++revision);
+    }));
+    final draft = (await repo.loadExperiment())!;
+    expect(repo.supportsLifecycle, isTrue);
+    final at = DateTime.utc(2026, 12, 14, 3, 4, 5);
+    final completed = draft.copyWith(
+        updatedAt: at,
+        status: ExperimentStatus.completed,
+        completedAt: at,
+        revisions: [
+          ExperimentRevision(
+              id: 'first', changedAt: at, summary: '실험 완료', reason: '점검')
+        ]);
+    final failure = throwsA(isA<ExperimentRepositoryFailure>());
+    await expectLater(repo.saveExperiment(completed), failure);
+    await expectLater(
+        repo.saveExperiment(completed.copyWith(completedAt: null),
+            reviewedPlateRevision: 1),
+        failure);
+    await expectLater(repo.saveExperiment(completed, reviewedPlateRevision: 0),
+        throwsA(isA<ExperimentWriteConflict>()));
+    expect(note, isNull);
+    await repo.saveExperiment(completed, reviewedPlateRevision: 1);
+    expect(note!['createdAt'], '2026-12-10T23:01:00.123456Z');
+    final locked = await repo.reloadExperiment();
+    expect(locked.isReadOnly, isTrue);
+    await expectLater(
+        repo.saveExperiment(locked.copyWith(notes: '실수')), failure);
+    final correcting =
+        locked.beginCorrection('수정', at.add(const Duration(minutes: 5)));
+    await expectLater(
+        repo.saveExperiment(correcting.copyWith(notes: '우회')), failure);
+    await repo.saveExperiment(correcting);
+    final edited = correcting.copyWith(notes: '정정 문구', revisions: [
+      ...correcting.revisions,
+      ExperimentRevision(
+          id: 'edit', changedAt: at, summary: '정정 내용 저장', before: correcting)
+    ]);
+    await expectLater(
+        repo.saveExperiment(edited.copyWith(revisions: [])), failure);
+    await repo.saveExperiment(edited);
+    final done =
+        edited.copyWith(status: ExperimentStatus.completed, revisions: [
+      ...edited.revisions,
+      ExperimentRevision(
+          id: 'review',
+          changedAt: at,
+          summary: '정정 후 재검토 완료',
+          reason: '재점검',
+          before: edited)
+    ]);
+    currentPlate = 3;
+    await expectLater(
+        repo.saveExperiment(done.copyWith(completedAt: DateTime.utc(2027)),
+            reviewedPlateRevision: currentPlate),
+        failure);
+    await repo.saveExperiment(done, reviewedPlateRevision: currentPlate);
+    final archived =
+        done.copyWith(status: ExperimentStatus.archived, revisions: [
+      ...done.revisions,
+      ExperimentRevision(
+          id: 'archive', changedAt: at, summary: '노트 보관', before: done)
+    ]);
+    await repo.saveExperiment(archived);
+    final stored = await repo.reloadExperiment();
+    expect(stored.status, ExperimentStatus.archived);
+    final restored =
+        stored.copyWith(status: ExperimentStatus.completed, revisions: [
+      ...stored.revisions,
+      ExperimentRevision(
+          id: 'restore', changedAt: at, summary: '보관 해제', before: stored)
+    ]);
+    await repo.saveExperiment(restored);
+    final latest = await repo.reloadExperiment();
+    expect(latest.completedAt, at);
+    expect(latest.status, ExperimentStatus.completed);
+    expect(latest.notes, '정정 문구');
+    expect(latest.revisions[2].before!.notes, isEmpty);
+    expect(reviewed, [0, 1, null, null, 3, null, null]);
+  });
+
+  test(
+      'status changes preserve exact raw completion, creation and audit dates on web',
+      () async {
+    const completedAt = '2026-12-13T13:00:00.123456Z';
+    final at = DateTime.parse(completedAt);
+    final original = {
+      ...Experiment(
+              id: _id,
+              title: _title,
+              createdAt: DateTime.parse(_createdAt),
+              updatedAt: at,
+              completedAt: at,
+              status: ExperimentStatus.completed)
+          .toJson(),
+      'createdAt': '2026-12-10T23:01:00.123456Z',
+      'updatedAt': completedAt,
+      'completedAt': completedAt,
+      'revisions': [
+        {
+          'id': 'r',
+          'summary': '실험 완료',
+          'reason': '완료 점검',
+          'changedAt': completedAt,
+        }
+      ],
+    };
+    final repo = repository(await connect((request) {
+      if (request.url.path.endsWith('/load_lab_note')) {
+        return response({
+          ...snapshot(revision: 1, note: original),
+          'note_status': 'completed'
+        });
+      }
+      final body = jsonDecode(request.body) as Map;
+      expect(body.containsKey('p_expected_plate_revision'), isFalse);
+      final note = body['p_note'] as Map;
+      expect(note['completedAt'], completedAt);
+      expect(note['createdAt'], original['createdAt']);
+      expect(note['revisions'][0], (original['revisions'] as List).first);
+      expect(note['revisions'][1]['before'], {...original, 'revisions': []});
+      return response(2);
+    }));
+    final locked = (await repo.loadExperiment())!;
+    await repo.saveExperiment(
+        locked.beginCorrection('수정 사유', DateTime.utc(2026, 12, 14)));
+  });
+
+  test('malformed or inconsistent status cannot unlock a loaded note',
+      () async {
+    final at = DateTime.parse(_createdAt);
+    final note =
+        Experiment(id: _id, title: _title, createdAt: at, updatedAt: at);
+    var data = <String, Object?>{...snapshot(), 'note_status': 'draft'};
+    final repo = repository(await connect((_) => response(data)));
+    await repo.loadExperiment();
+    for (final (status, payload) in [
+      ('completed', note),
+      ('unknown', note),
+      ('completed', note.copyWith(status: ExperimentStatus.completed)),
+      (
+        'planned',
+        note.copyWith(status: ExperimentStatus.planned, completedAt: at)
+      ),
+      (null, note),
+    ]) {
+      data = {
+        ...snapshot(revision: 1, note: payload.toJson()),
+        'note_status': status
+      };
+      await expectLater(
+          repo.reloadExperiment(), throwsA(isA<ExperimentRepositoryFailure>()));
+      expect(repo.supportsLifecycle, isTrue);
+    }
+  });
 }

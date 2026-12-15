@@ -43,7 +43,13 @@ class _AccountClient extends Fake implements PlateCloudClient {
   @override
   Future<List<CloudExperiment>> experiments() async => [
         for (final item in experimentsById.entries)
-          (id: item.key, title: item.value, createdAt: null, updatedAt: null),
+          (
+            id: item.key,
+            title: item.value,
+            createdAt: null,
+            updatedAt: null,
+            status: null
+          ),
       ];
 
   @override
@@ -99,6 +105,7 @@ class _SharedPlateClient extends _AccountClient {
   @override
   Future<CloudPlateSnapshot> loadPlate(String experimentId) async => (
         revision: store.revision,
+        status: null,
         plate: store.plate,
         results: Map.of(store.results),
       );
@@ -144,6 +151,8 @@ class _SharedNotebookClient extends _SharedPlateClient {
         revision: notebook.noteRevision,
         title: notebook.experiments[experimentId]!,
         createdAt: notebook.createdAt,
+        createdAtUtc: null,
+        status: null,
         note: notebook.note?.toJson(),
       );
 
@@ -158,6 +167,54 @@ class _SharedNotebookClient extends _SharedPlateClient {
     notebook.note = saved;
     notebook.experiments[experimentId] = saved.title;
     return ++notebook.noteRevision;
+  }
+}
+
+class _LifecycleClient extends _SharedNotebookClient {
+  _LifecycleClient(super.notebook);
+
+  final approvals = <int>[];
+  ExperimentStatus get status =>
+      notebook.note?.status ?? ExperimentStatus.draft;
+  @override
+  Future<CloudNoteSnapshot> loadNote(String experimentId) async => (
+        revision: notebook.noteRevision,
+        title: notebook.experiments[experimentId]!,
+        createdAt: notebook.createdAt,
+        createdAtUtc: null,
+        status: status,
+        note: notebook.note?.toJson(),
+      );
+  @override
+  Future<CloudPlateSnapshot> loadPlate(String experimentId) async => (
+        status: status,
+        revision: store.revision,
+        plate: store.plate,
+        results: Map.of(store.results),
+      );
+
+  @override
+  Future<int> saveReviewedNote(String experimentId, int expectedRevision,
+      Map<String, Object?> note, int reviewedPlateRevision) async {
+    approvals.add(reviewedPlateRevision);
+    if (reviewedPlateRevision != notebook.revision) {
+      throw const CloudFailure('Plate가 변경되었습니다.', conflict: true);
+    }
+    final revision = await super.saveNote(experimentId, expectedRevision, note);
+    notebook.revision++;
+    return revision;
+  }
+
+  @override
+  Future<int> saveNote(String experimentId, int expectedRevision,
+      Map<String, Object?> note) async {
+    final from = status;
+    final saved = await super.saveNote(experimentId, expectedRevision, note);
+    if (from == ExperimentStatus.completed &&
+        status == ExperimentStatus.correcting) {
+      notebook.revision++;
+    }
+    return saved;
   }
 }
 
@@ -356,16 +413,152 @@ void main() {
   });
 
   const desktop = TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux});
-  Future<void> openWorkspace(
-      WidgetTester tester, _NotebookStore notebook) async {
+  Future<void> openWorkspace(WidgetTester tester, _NotebookStore notebook,
+      {_SharedNotebookClient? client}) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 720);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     notebook.experiments.addAll({'a': 'Alpha', 'b': 'Beta'});
-    await signIn(tester, _SharedNotebookClient(notebook));
+    await signIn(tester, client ?? _SharedNotebookClient(notebook));
     await tapTarget(tester, key('workspace-open-a'));
   }
+
+  group('account lifecycle', () {
+    Future<void> confirm(WidgetTester tester, String reason) async {
+      await tester.enterText(key('completion-review-note'), reason);
+      tester.testTextInput.hide();
+      await tapTarget(tester, key('confirm-completion-review'));
+    }
+
+    testWidgets('fresh review is required after another device saved the Plate',
+        (tester) async {
+      final store = _NotebookStore()..revision = 7;
+      final client = _LifecycleClient(store);
+      await openWorkspace(tester, store, client: client);
+      await tapTarget(tester, key('experiment-section-results'));
+      await tapTarget(tester, key('complete-experiment'));
+      store.revision++;
+      await confirm(tester, '다시 확인');
+      expect(client.approvals, [7]);
+      expect(store.note, isNull);
+      expect(find.textContaining('점검 중 노트 또는 Plate'), findsOneWidget);
+      await tapTarget(tester, key('resolve-note-conflict'));
+      await tapTarget(tester, key('complete-experiment'));
+      expect(
+          tester
+              .widget<TextField>(key('completion-review-note'))
+              .controller!
+              .text,
+          '다시 확인');
+      await confirm(tester, '최신 기록 확인함');
+      expect(client.approvals, [7, 8]);
+      expect(store.note!.revisions.single.reason, contains('최신 기록 확인함'));
+      expect(client.status, ExperimentStatus.completed);
+      final first = store.note!.completedAt;
+      await tapTarget(tester, key('open-result-plate'));
+      expect(key('read-only-plate-banner'), findsOneWidget);
+      await tapTarget(tester, key('experiment-section-results'));
+      await tapTarget(tester, key('correct-experiment'));
+      await tester.enterText(key('completion-edit-reason-field'), '기록과 대조');
+      await tap(tester, '수정 시작');
+      expect(client.status, ExperimentStatus.correcting);
+      expect(store.note!.revisions.last.reason, '기록과 대조');
+      await tapTarget(tester, key('experiment-section-design'));
+      await tester.enterText(key('desktop-note-title'), '정정 후 제목');
+      await tapTarget(tester, find.widgetWithText(TextButton, '저장'));
+      expect(store.note!.revisions.last.before!.title, 'Alpha');
+      await tapTarget(tester, key('experiment-section-results'));
+      await tapTarget(tester, key('complete-experiment'));
+      await confirm(tester, '검토함');
+      expect(client.approvals, [7, 8, 10]);
+      await tapTarget(tester, key('archive-experiment'));
+      await tap(tester, '보관');
+      expect(client.status, ExperimentStatus.archived);
+      await tapTarget(tester, key('restore-experiment'));
+      await tapTarget(tester, find.widgetWithText(FilledButton, '보관 해제'));
+      expect(client.status, ExperimentStatus.completed);
+      expect(store.note!.completedAt, first);
+      expect(store.note!.revisions.map((r) => r.summary),
+          ['실험 완료', '완료 후 정정 시작', '정정 내용 저장', '정정 후 재검토 완료', '노트 보관', '보관 해제']);
+    }, variant: desktop);
+
+    testWidgets('a remote completion permits copying drafts but blocks restore',
+        (tester) async {
+      final store = _NotebookStore();
+      final client = _LifecycleClient(store);
+      await openWorkspace(tester, store, client: client);
+      await tester.enterText(key('desktop-note-title'), '남겨둘 제목');
+      final displayed = tester
+          .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen))
+          .experiment;
+      store.note = displayed.copyWith(
+          status: ExperimentStatus.completed, completedAt: store.createdAt);
+      store.noteRevision++;
+      await tapTarget(tester, key('reload-cloud-note'));
+      await tapTarget(tester, key('compare-reload-cloud-note'));
+      expect(find.text('내 입력  ·  남겨둘 제목'), findsOneWidget);
+      expect(key('restore-note-selected'), findsNothing);
+      await tapTarget(tester, key('restore-note-server-only'));
+      expect(
+          tester.widget<TextField>(key('desktop-note-title')).enabled, false);
+      expect(
+          tester.widget<TextField>(key('desktop-note-title')).controller!.text,
+          'Alpha');
+      expect(store.noteRevision, 1);
+    }, variant: desktop);
+
+    testWidgets('Plate conflict cannot reapply after remote completion',
+        (tester) async {
+      final store = _NotebookStore();
+      final client = _LifecycleClient(store);
+      await openWorkspace(tester, store, client: client);
+      await tapTarget(tester, key('experiment-section-plate'));
+      await tapTarget(tester, key('plate-results-view'));
+      await tapTarget(tester, key('well-H12'));
+      await tester.enterText(key('desktop-result-value'), '0');
+      store.revision++;
+      store.note = Experiment(
+          id: 'a',
+          title: 'Alpha',
+          createdAt: store.createdAt,
+          updatedAt: store.createdAt,
+          status: ExperimentStatus.completed,
+          completedAt: store.createdAt);
+      await tapTarget(tester, key('desktop-result-save'));
+      await tapTarget(tester, key('compare-plate-result'));
+      expect(key('apply-draft-result'), findsNothing);
+      expect(find.textContaining('완료·보관한 실험입니다.'), findsOneWidget);
+      await tapTarget(tester, key('keep-server-result'));
+      expect(key('read-only-plate-banner'), findsOneWidget);
+      expect(key('desktop-result-value'), findsNothing);
+      expect(store.revision, 1);
+    }, variant: desktop);
+
+    testWidgets('review opens a bounded well editor and rereads on return',
+        (tester) async {
+      final base = Plate(id: 'p', experimentId: 'a', name: 'Test');
+      final store = _NotebookStore()
+        ..plate = base.copyWith(wells: [
+          base.wells.first.copyWith(resultTarget: true),
+          ...base.wells.skip(1)
+        ]).toJson();
+      final client = _LifecycleClient(store);
+      await openWorkspace(tester, store, client: client);
+      await tapTarget(tester, key('experiment-section-results'));
+      await tapTarget(tester, key('complete-experiment'));
+      await tapTarget(tester, find.widgetWithText(ActionChip, 'A1').first);
+      expect(find.text('결과 확인 · A1'), findsOneWidget);
+      await tester.enterText(key('desktop-result-value'), '0');
+      await tapTarget(tester, key('desktop-result-save'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('결과 미입력 1개'), findsNothing);
+      await confirm(tester, '확인');
+      expect(client.approvals, [1]);
+      expect(store.results['A1']!.value, 0);
+    }, variant: desktop);
+  });
 
   testWidgets(
       'desktop search, resize and experiment switch preserve dirty notes',

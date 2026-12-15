@@ -13,7 +13,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
                   : _PlateLoadError(onRetry: _loadPlate, error: _loadError)));
     }
     final results = _editorController.view == PlateView.results;
-    final canImport = !widget.readOnly && !_locked;
+    final canImport = !_readOnly && !_locked;
     final notices = _notices();
     return Scaffold(
         body: Padding(
@@ -92,7 +92,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
       serverBacked: widget.cloudSync,
     );
     final actions = <Widget>[
-      if (_editorController.view == PlateView.results && !widget.readOnly)
+      if (_editorController.view == PlateView.results && !_readOnly)
         _PlateTool(
           key: const ValueKey('desktop-result-import'),
           icon: Icons.content_paste_outlined,
@@ -129,7 +129,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
         icon: Icons.undo,
         label: '실행 취소',
         tooltip: '마지막 Plate 변경 실행 취소',
-        onPressed: widget.readOnly || _undoHistory.isEmpty || _locked
+        onPressed: _readOnly || _undoHistory.isEmpty || _locked
             ? null
             : _undoLastChange,
       ),
@@ -156,7 +156,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
         runSpacing: 4,
         children: [
           Row(mainAxisSize: MainAxisSize.min, children: [
-            if (widget.readOnly) const Text('읽기 전용  '),
+            if (_readOnly) const Text('읽기 전용  '),
             if (plate.hasMultipleRounds &&
                 _editorController.view != PlateView.results)
               Text('${plate.roundNumber}회차  '),
@@ -187,7 +187,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
     final single = wells.length == 1;
     final selection = wells.map((w) => w.label).join(', ');
     final key = ValueKey((plate, selection, _formEpoch));
-    final editable = !widget.readOnly && wells.isNotEmpty;
+    final editable = !_readOnly && wells.isNotEmpty;
     final match = _editorController.matchingConditionPositions(plate);
     final primary = Theme.of(context).colorScheme.primary;
     final panel = switch (view) {
@@ -215,7 +215,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
           key: key,
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (view == PlateView.results && !widget.readOnly)
+            if (view == PlateView.results && !_readOnly)
               if (_missingResultAction(plate) case final action?) action,
             if (single) ...[
               _details(plate, wells.single),
@@ -239,7 +239,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
               Text(
                   '입력 완료 ${wells.where((w) => w.resultValue != null).length}칸 · 분석 제외 ${wells.where((w) => w.excluded).length}칸'),
             ],
-            if (view == PlateView.results && !widget.readOnly) ...[
+            if (view == PlateView.results && !_readOnly) ...[
               const SizedBox(height: 12),
               if (!single)
                 OutlinedButton.icon(
@@ -362,7 +362,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
                   : well.resultValue == null
                       ? '미입력'
                       : '입력 완료'),
-      if (widget.readOnly && well.resultValue != null)
+      if (_readOnly && well.resultValue != null)
         field('측정값', '${well.resultValue} ${well.resultUnit ?? ''}'),
       const Divider(height: 22),
     ]);

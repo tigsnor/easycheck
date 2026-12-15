@@ -60,7 +60,8 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     final title = _titleController.text.trim();
     final plateOpen = _desktopPlate != null;
     final current = plateOpen ? 3 : _section;
-    final status = switch (_status) {
+    final status = switch (
+        _cloudSync && _isSaving ? _persistedExperiment.status : _status) {
       ExperimentStatus.draft => '초안',
       ExperimentStatus.planned => '계획됨',
       ExperimentStatus.inProgress => '진행 중',
@@ -161,22 +162,25 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                     ),
                   ),
                 const SizedBox(width: 8),
-                TextButton(
-                  onPressed: _canSaveNote ? _save : null,
-                  style: TextButton.styleFrom(
-                    backgroundColor: colors.primary,
-                    foregroundColor: colors.onPrimary,
-                    disabledBackgroundColor: colors.secondaryContainer,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                if (_isLocked)
+                  _lockedNoteAction()
+                else
+                  TextButton(
+                    onPressed: _canSaveNote ? _save : null,
+                    style: TextButton.styleFrom(
+                      backgroundColor: colors.primary,
+                      foregroundColor: colors.onPrimary,
+                      disabledBackgroundColor: colors.secondaryContainer,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                    child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 6,
+                        children: [
+                          Icon(Icons.save_outlined, size: 18),
+                          Text('저장'),
+                        ]),
                   ),
-                  child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 6,
-                      children: [
-                        Icon(Icons.save_outlined, size: 18),
-                        Text('저장'),
-                      ]),
-                ),
               ],
             ]),
           ),
@@ -301,7 +305,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
             onPressed:
                 _isSaving ? null : () => _saveAndOpenPlate(results: true),
             icon: const Icon(Icons.grid_on),
-            label: const Text('결과 입력·가져오기'),
+            label: Text(_isLocked ? '결과 Plate 보기' : '결과 입력·가져오기'),
           ),
           OutlinedButton.icon(
             key: const ValueKey('open-result-analysis'),
@@ -311,6 +315,9 @@ extension _DesktopNote on _ExperimentDetailScreenState {
             icon: const Icon(Icons.analytics_outlined),
             label: const Text('분석·내보내기'),
           ),
+          if (_supportsLifecycle &&
+              _persistedExperiment.status != ExperimentStatus.archived)
+            _resultStatusAction(),
         ]),
       ]);
 
@@ -334,7 +341,9 @@ extension _DesktopNote on _ExperimentDetailScreenState {
       else if (failed)
         const Text('결과 현황을 읽지 못했습니다. 새로고침해 주세요.')
       else if (p == null || p.target == 0)
-        const Text('입력 대상이 없습니다. Plate에서 사용할 위치를 선택하세요.')
+        Text(_isLocked
+            ? '기록된 입력 대상이 없습니다.'
+            : '입력 대상이 없습니다. Plate에서 사용할 위치를 선택하세요.')
       else ...[
         Text('${p.entered} / ${p.target}칸 입력 완료',
             style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),

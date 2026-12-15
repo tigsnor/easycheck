@@ -55,6 +55,7 @@ class ExperimentDetailScreen extends StatefulWidget {
     required this.onChanged,
     this.plateRepository,
     this.reloadFromServer,
+    this.onReviewedCompletion,
     this.exitGuard,
     this.reminders,
     this.reminderTarget,
@@ -70,6 +71,10 @@ class ExperimentDetailScreen extends StatefulWidget {
   final Future<void> Function(Experiment experiment) onChanged;
   final PlateRepository? plateRepository;
   final Future<Experiment> Function()? reloadFromServer;
+
+  /// Only servers with a lifecycle migration can atomically check the note
+  /// and the exact Plate shown in the completion review.
+  final Future<void> Function(Experiment, Plate)? onReviewedCompletion;
 
   /// Set by the desktop workspace, where navigation can replace this editor
   /// without popping a route.
@@ -118,11 +123,22 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   bool _isReloading = false;
   bool _confirmingReload = false;
   bool get _cloudSync => widget.reloadFromServer != null;
+  bool _failedCompletion = false;
+  bool get _supportsLifecycle =>
+      !_cloudSync || widget.onReviewedCompletion != null;
+  bool get _canTransition =>
+      _supportsLifecycle &&
+      !_isSaving &&
+      !_isReloading &&
+      !_hasServerConflict &&
+      _pendingTask == null;
   bool get _hasServerConflict => _saveError is ExperimentWriteConflict;
 
   String get _conflictMessage => _saveError is _UnresolvedNoteReview
       ? '내 입력을 유지했습니다. 저장하려면 최신 기록과 다시 비교해 주세요.'
-      : '다른 기기에서 이 실험 노트가 변경됐습니다. 최신 기록을 불러와 변경 내용을 확인해 주세요.';
+      : _failedCompletion
+          ? '점검 중 노트 또는 Plate가 변경됐습니다. 최신 기록을 불러온 뒤 다시 점검해 주세요.'
+          : '다른 기기에서 이 실험 노트가 변경됐습니다. 최신 기록을 불러와 변경 내용을 확인해 주세요.';
   ({
     Experiment experiment,
     ExperimentTask before,
@@ -266,18 +282,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                   onPressed: _isSaving ? null : _openAttachments,
                   icon: const Icon(Icons.attach_file)),
             if (_isLocked)
-              TextButton(
-                onPressed: _isSaving
-                    ? null
-                    : _persistedExperiment.status == ExperimentStatus.archived
-                        ? _restoreArchive
-                        : _requestUnlock,
-                child: Text(_isSaving
-                    ? '저장 중…'
-                    : _persistedExperiment.status == ExperimentStatus.archived
-                        ? '보관 해제'
-                        : '수정 잠금 해제'),
-              )
+              _lockedNoteAction()
             else
               TextButton(
                 onPressed: _isSaving || _isReloading || _hasServerConflict
@@ -373,8 +378,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           SaveStatusIndicator(
             status: _saveStatus,
             savedAt: _lastSavedAt,
-            onRetry:
-                _saveError == null || _hasServerConflict ? null : () => _save(),
+            onRetry: _saveError == null || _hasServerConflict || _isLocked
+                ? null
+                : _failedCompletion
+                    ? _completeNote
+                    : () => _save(),
             serverBacked: _cloudSync,
           ),
           const SizedBox(height: 12),
@@ -388,19 +396,23 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           const SizedBox(height: 12),
         ] else if (_saveError case ExperimentRepositoryFailure(:final message))
           Text(message),
+        if (_failedCompletion && !_hasServerConflict)
+          const Text('완료 저장을 확인하지 못했습니다. 서버 기록을 다시 읽거나 검토 메모를 확인하고 다시 점검하세요.'),
         if (_isLocked) ...[
           _CompletionLockBanner(
+              cloud: _cloudSync,
               archived:
                   _persistedExperiment.status == ExperimentStatus.archived),
           const SizedBox(height: 12),
         ],
         if (_isCorrecting) ...[
-          const Card(
+          Card(
               child: ListTile(
-                  leading: Icon(Icons.edit_note),
-                  title: Text('정정 중 · 재검토 필요'),
-                  subtitle: Text(
-                      '저장 후에도 정정을 이어갈 수 있습니다. 결과 탭에서 재검토 후 완료하세요. 정정 중에는 단계 종료 알림을 예약하지 않습니다. 새 실험은 복사본에서 시작하세요.'))),
+                  leading: const Icon(Icons.edit_note),
+                  title: const Text('정정 중 · 재검토 필요'),
+                  subtitle: Text(_cloudSync
+                      ? '정정한 내용은 계정에 저장됩니다. 결과 탭에서 다시 점검하면 완료 상태로 돌아갑니다.'
+                      : '저장 후에도 정정을 이어갈 수 있습니다. 결과 탭에서 재검토 후 완료하세요. 정정 중에는 단계 종료 알림을 예약하지 않습니다. 새 실험은 복사본에서 시작하세요.'))),
           const SizedBox(height: 12),
         ],
       ];
@@ -479,16 +491,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             value: ExperimentStatus.inProgress,
             child: Text('진행 중'),
           ),
-          if (!_cloudSync) ...[
+          if (!_cloudSync || _status == ExperimentStatus.completed)
             const DropdownMenuItem(
               value: ExperimentStatus.completed,
               child: Text('완료'),
             ),
+          if (!_cloudSync || _status == ExperimentStatus.archived)
             const DropdownMenuItem(
               value: ExperimentStatus.archived,
               child: Text('보관됨'),
             ),
-          ],
         ],
         onChanged:
             (_isLocked || _isSaving || _isCorrecting || _hasServerConflict)
@@ -698,28 +710,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                   '사진·원본 파일 (${_persistedExperiment.attachments.length})')),
           const SizedBox(height: 12),
         ],
-        if (!_cloudSync && !_isLocked)
-          FilledButton.icon(
-            key: const ValueKey('complete-experiment'),
-            onPressed: _isSaving
-                ? null
-                : () async {
-                    final previousStatus =
-                        _isCorrecting ? ExperimentStatus.correcting : _status;
-                    setState(() => _status = ExperimentStatus.completed);
-                    final saved = await _save();
-                    if (!saved && mounted && _saveError == null) {
-                      setState(() => _status = previousStatus);
-                    }
-                  },
-            icon: const Icon(Icons.task_alt),
-            label: Text(_isCorrecting ? '정정 내용 재검토 후 완료' : '완료 전 점검'),
-          ),
-        if (_persistedExperiment.status == ExperimentStatus.completed)
-          OutlinedButton.icon(
-              onPressed: _isSaving ? null : _archive,
-              icon: const Icon(Icons.archive_outlined),
-              label: const Text('노트 보관')),
+        if (_supportsLifecycle &&
+            _persistedExperiment.status != ExperimentStatus.archived) ...[
+          const SizedBox(height: 8),
+          _resultStatusAction(),
+        ],
         const SizedBox(height: 16),
         if (_persistedExperiment.completedAt != null ||
             _persistedExperiment.revisions.isNotEmpty) ...[
@@ -727,6 +722,54 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           const SizedBox(height: 16),
         ],
       ];
+
+  Widget _lockedNoteAction() {
+    final archived = _persistedExperiment.status == ExperimentStatus.archived;
+    return TextButton(
+      key: ValueKey(archived ? 'restore-experiment' : 'correct-experiment'),
+      onPressed: !_canTransition
+          ? null
+          : archived
+              ? _restoreArchive
+              : _requestUnlock,
+      child: Text(_isSaving
+          ? '저장 중…'
+          : archived
+              ? '보관 해제'
+              : _cloudSync
+                  ? '정정 시작'
+                  : '수정 잠금 해제'),
+    );
+  }
+
+  Widget _resultStatusAction() {
+    if (_isLocked) {
+      return OutlinedButton.icon(
+        key: const ValueKey('archive-experiment'),
+        onPressed: _canTransition ? _archive : null,
+        icon: const Icon(Icons.archive_outlined),
+        label: const Text('노트 보관'),
+      );
+    }
+    return FilledButton.icon(
+      key: const ValueKey('complete-experiment'),
+      onPressed: _canTransition ? _completeNote : null,
+      icon: const Icon(Icons.task_alt),
+      label: Text(_isCorrecting ? '정정 내용 재검토 후 완료' : '완료 전 점검'),
+    );
+  }
+
+  Future<void> _completeNote() async {
+    if (!_canTransition || _isLocked) return;
+    final previous = _isCorrecting ? ExperimentStatus.correcting : _status;
+    setState(() => _status = ExperimentStatus.completed);
+    final saved = await _save();
+    // A failed cloud request may already have committed on the server.
+    // Ordinary saves must never accidentally retry a completion.
+    if (!saved && mounted && (_cloudSync || _saveError == null)) {
+      setState(() => _status = previous);
+    }
+  }
 
   bool get _hasUnsavedChanges =>
       !_isLocked &&
@@ -797,6 +840,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       setState(() {
         _isReloading = true;
         _applyExperiment(experiment);
+        _failedCompletion = false;
+        if (_isLocked) _completionReviewNote = '';
+        _pendingCorrectionReason = '';
         // Keep the server fingerprint as the saved baseline. Restored input
         // is an ordinary unsaved edit until the user chooses Save.
         restored?.forEach((field, value) => field.text = value);
@@ -933,7 +979,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       WellPosition? initialPosition,
       bool results = false,
       bool missingOnly = false,
-      bool analysis = false}) async {
+      bool analysis = false,
+      bool fromReview = false}) async {
     final desktop = widget.exitGuard != null;
     final plateEditor = PlateEditorScreen(
       exitGuard: desktop ? _plateGuard : null,
@@ -949,6 +996,27 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       templateRepository: widget.plateTemplateRepository,
       documentExchangeService: widget.documentExchangeService,
     );
+    if (desktop && fromReview) {
+      // The review is a modal. An embedded Plate behind it would be
+      // inaccessible and would refresh the review before the edit finished.
+      await showWorkspaceDialog<void>(
+        context: context,
+        title: '결과 확인 · ${initialPosition!.label}',
+        maxWidth: 1440,
+        maxHeight: 960,
+        builder: (dialog) => PopScope<void>(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (!didPop && await _plateGuard.requestExit() && dialog.mounted) {
+              Navigator.pop(dialog);
+            }
+          },
+          child: plateEditor,
+        ),
+      );
+      if (mounted) _refreshSummary();
+      return;
+    }
     if (desktop) {
       FocusManager.instance.primaryFocus?.unfocus();
       setState(() => _desktopPlate = plateEditor);
@@ -1197,6 +1265,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                     _persistedExperiment.tasks, _tasks,
                     includeAdditions: true));
     setState(() {
+      _failedCompletion = false;
       _savingProtocol = auditProtocol;
       _isSaving = true;
       _saveError = null;
@@ -1250,20 +1319,28 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       _pendingProtocolType = null;
     }
     String? completionRecord;
+    Plate? reviewedPlate;
     if (_persistedExperiment.status != ExperimentStatus.completed &&
         _status == ExperimentStatus.completed) {
-      completionRecord = await Navigator.of(context).push<String>(
-        MaterialPageRoute(
-            builder: (_) => ExperimentCompletionScreen(
-                  experiment: _persistedExperiment.copyWith(tasks: [..._tasks]),
-                  repository:
-                      widget.plateRepository ?? const FilePlateRepository(),
-                  initialNote: _completionReviewNote,
-                  onNoteChanged: (value) => _completionReviewNote = value,
-                  onOpenWell: (label) => _openPlate(
-                      readOnly: false,
-                      initialPosition: WellPosition.fromLabel(label)),
-                )),
+      final desktop = widget.exitGuard != null;
+      completionRecord = await _openNoteScreen<String>(
+        context,
+        desktop: desktop,
+        title: '완료 전 점검',
+        builder: (_) => ExperimentCompletionScreen(
+          desktop: desktop,
+          experiment: _persistedExperiment.copyWith(tasks: [..._tasks]),
+          repository: widget.plateRepository ?? const FilePlateRepository(),
+          initialNote: _completionReviewNote,
+          onNoteChanged: (value) => _completionReviewNote = value,
+          onReviewedPlate: (plate) => reviewedPlate = plate,
+          onOpenWell: (label) => _openPlate(
+            readOnly: false,
+            results: desktop,
+            fromReview: true,
+            initialPosition: WellPosition.fromLabel(label),
+          ),
+        ),
       );
       if (!mounted) return false;
       if (completionRecord == null) {
@@ -1333,14 +1410,26 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       revisions: revisions,
     );
     final savingFingerprint = _fingerprint();
+    final completingAccount = _cloudSync && completionRecord != null;
     try {
-      await widget.onChanged(updated);
+      if (completingAccount) {
+        final save = widget.onReviewedCompletion;
+        final plate = reviewedPlate;
+        if (save == null || plate == null) {
+          throw const ExperimentRepositoryFailure('점검한 Plate를 다시 불러와 주세요.');
+        }
+        await save(updated, plate);
+      } else {
+        await widget.onChanged(updated);
+      }
     } on Object catch (error) {
       if (mounted) {
         setState(() {
           _isSaving = false;
+          _failedCompletion = completingAccount;
           _saveError = error;
         });
+        if (completingAccount) _showSaveFailure();
       }
       return false;
     }
@@ -1355,6 +1444,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         _lastSavedAt = now;
         _saveError = null;
         _isLocked = updated.isReadOnly && _fingerprint() == savingFingerprint;
+        if (completingAccount) {
+          _completionReviewNote = '';
+          _plateSummary = Future.value(reviewedPlate);
+        }
       });
     }
 
@@ -1373,18 +1466,30 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     return true;
   }
 
+  void _showSaveFailure() {
+    if (_mobileScroll.hasClients) {
+      _mobileScroll.animateTo(0,
+          duration: const Duration(milliseconds: 240), curve: Curves.easeOut);
+    }
+  }
+
   Future<void> _requestUnlock() async {
-    if (_isSaving ||
+    if (!_canTransition ||
         _persistedExperiment.status != ExperimentStatus.completed) {
       return;
     }
     final controller = TextEditingController(text: _pendingCorrectionReason);
     String? errorText;
-    final reason = await showDialog<String>(
-      context: context,
+    const title = '완료 노트 정정 시작';
+    final desktop = widget.exitGuard != null;
+    final reason = await showWorkspaceForm<String>(
+      context,
+      title: title,
+      desktop: desktop,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('완료 노트 정정 시작'),
+        builder: (context, setDialogState) => WorkspaceForm(
+          desktop: desktop,
+          title: title,
           content: TextField(
             key: const ValueKey('completion-edit-reason-field'),
             controller: controller,
@@ -1430,7 +1535,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   }
 
   Future<bool> _persistTransition(Experiment updated) async {
-    if (_isSaving) return false;
+    if (!_canTransition) return false;
     setState(() {
       _isSaving = true;
       _saveError = null;
@@ -1447,20 +1552,25 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         _isSaving = false;
       });
       return true;
-    } on Object {
+    } on Object catch (error) {
       if (mounted) {
         setState(() {
           _isSaving = false;
+          if (_cloudSync) _saveError = error;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('상태를 저장하지 못했습니다. 다시 시도해주세요.')));
+        if (_cloudSync) {
+          _showSaveFailure();
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('상태를 저장하지 못했습니다. 다시 시도해주세요.')));
+        }
       }
       return false;
     }
   }
 
   Future<void> _archive() async {
-    if (_isSaving ||
+    if (!_canTransition ||
         _persistedExperiment.status != ExperimentStatus.completed) {
       return;
     }
@@ -1468,7 +1578,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         context: context,
         builder: (context) => AlertDialog(
                 title: const Text('완료 노트를 보관할까요?'),
-                content: const Text('보관 중에는 노트·Plate·첨부를 읽기 전용으로 열 수 있습니다.'),
+                content: Text(_cloudSync
+                    ? '보관함으로 이동합니다. 노트와 Plate는 읽기 전용으로 열 수 있습니다.'
+                    : '보관 중에는 노트·Plate·첨부를 읽기 전용으로 열 수 있습니다.'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(context),
@@ -1482,7 +1594,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   }
 
   Future<void> _restoreArchive() async {
-    if (_isSaving || _persistedExperiment.status != ExperimentStatus.archived) {
+    if (!_canTransition ||
+        _persistedExperiment.status != ExperimentStatus.archived) {
       return;
     }
     final wasCompleted = _persistedExperiment.completedAt != null ||
@@ -1528,7 +1641,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 enum _ExperimentExitAction { save, discard }
 
 class _CompletionLockBanner extends StatelessWidget {
-  const _CompletionLockBanner({required this.archived});
+  const _CompletionLockBanner({required this.archived, required this.cloud});
+  final bool cloud;
   final bool archived;
 
   @override
@@ -1538,9 +1652,13 @@ class _CompletionLockBanner extends StatelessWidget {
       child: ListTile(
         leading: const Icon(Icons.lock_outline),
         title: Text(archived ? '보관된 실험 노트입니다' : '완료된 실험 노트입니다'),
-        subtitle: Text(archived
-            ? '노트·Plate·첨부는 읽기 전용입니다. 편집하려면 먼저 보관을 해제하세요.'
-            : '내용 변경과 Plate 편집을 시작하려면 수정 사유를 남기고 잠금을 해제하세요.'),
+        subtitle: Text(cloud
+            ? archived
+                ? '노트와 Plate는 읽기 전용입니다. 보관을 해제하면 완료 상태로 돌아갑니다.'
+                : '노트와 Plate는 읽기 전용입니다. 정정 시작을 눌러 사유를 남기면 편집할 수 있습니다.'
+            : archived
+                ? '노트·Plate·첨부는 읽기 전용입니다. 편집하려면 먼저 보관을 해제하세요.'
+                : '내용 변경과 Plate 편집을 시작하려면 수정 사유를 남기고 잠금을 해제하세요.'),
       ),
     );
   }

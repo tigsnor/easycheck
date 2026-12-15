@@ -70,6 +70,59 @@ void main() {
     expect(loads, 2);
   });
 
+  test('a reviewed Plate retains its revision across independent refreshes',
+      () async {
+    var revision = 0;
+    final api = await client((_) =>
+        response({'revision': revision++, 'plate': null, 'results': []}));
+    final repo = repository(api);
+    await repo.prepare();
+    final first = await repo.loadPlate(_experimentId);
+    final latest = await repo.loadPlate(_experimentId);
+    expect(repo.revisionOf(first), 0);
+    expect(repo.revisionOf(latest), 1);
+    expect(repo.revisionOf(first.copyWith()), isNull);
+    expect(repository(api).revisionOf(first), isNull);
+  });
+
+  test('a refreshed lock blocks Plate saves until correction is loaded',
+      () async {
+    var status = 'inProgress';
+    var writes = 0;
+    final api = await client((request) {
+      if (request.url.path.endsWith('/load_lab_plate')) {
+        return response({
+          'revision': 8,
+          'plate': null,
+          'results': [],
+          'note_status': status
+        });
+      }
+      writes++;
+      return response(9);
+    });
+    final repo = repository(api);
+    final initial = await repo.loadPlate(_experimentId);
+    expect(repo.readOnly, isFalse);
+    for (final locked in ['completed', 'archived']) {
+      status = locked;
+      await repo.loadPlate(_experimentId);
+      expect(repo.readOnly, isTrue);
+      await expectLater(
+          repo.savePlate(initial), throwsA(isA<PlateWriteConflict>()));
+    }
+    status = 'unexpected';
+    await expectLater(
+        repo.loadPlate(_experimentId), throwsA(isA<PlateRepositoryFailure>()));
+    expect(repo.readOnly, isTrue);
+    expect(writes, 0);
+    status = 'correcting';
+    final latest = await repo.loadPlate(_experimentId);
+    expect(repo.readOnly, isFalse);
+    await repo.savePlate(latest);
+    expect(writes, 1);
+  });
+
   test('opening the editor while results load shares only the in-flight read',
       () async {
     final pending = Completer<void>();
