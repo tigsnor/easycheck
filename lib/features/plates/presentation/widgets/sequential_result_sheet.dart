@@ -17,6 +17,7 @@ class SequentialResultSheet extends StatefulWidget {
     this.missingOnly = false,
     this.recentUnits = const [],
     this.onUnitSaved,
+    this.onDraftChanged,
     this.onFinished,
     this.failureMessage,
     this.exitForConflict,
@@ -32,6 +33,8 @@ class SequentialResultSheet extends StatefulWidget {
   final bool missingOnly;
   final List<String> recentUnits;
   final ValueChanged<String>? onUnitSaved;
+  final void Function(Well well, String value, String unit, bool dirty)?
+      onDraftChanged;
   final void Function(int saved, int skipped)? onFinished;
   final String? Function()? failureMessage;
   // The Plate editor takes ownership of a conflicting draft for comparison.
@@ -66,6 +69,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   late Well _well;
   late String _initialValue;
   late String _initialUnit;
+  (String, String)? _lastInput;
   bool _byColumn = false;
   bool _saving = false;
   bool _failed = false;
@@ -150,7 +154,9 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
                       child: Text(action)),
                 ]));
     _confirming = false;
-    return mounted && discard == true;
+    if (!mounted || discard != true) return false;
+    _reportDraft(false);
+    return true;
   }
 
   Future<void> _selectScope(bool selectionOnly) async {
@@ -253,9 +259,17 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     _focus.requestFocus();
   }
 
-  void _changed() => setState(() {
-        _error = _unitError = null;
-      });
+  void _reportDraft(bool dirty) =>
+      widget.onDraftChanged?.call(_well, _value.text, _unit.text, dirty);
+
+  void _changed() {
+    // Controller listeners also fire for caret moves and loading another well.
+    final input = (_value.text, _unit.text);
+    if (_lastInput == null || input == _lastInput) return;
+    _lastInput = input;
+    _reportDraft(_dirty);
+    setState(() => _error = _unitError = null);
+  }
 
   void _load(WellPosition position) {
     _well = _savedWells[position] ?? widget.plate.wellAt(position);
@@ -263,9 +277,11 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     // An existing measurement with no unit must remain visibly unitless.
     _initialUnit =
         _well.resultUnit ?? (_well.resultValue == null ? _lastUnit : '');
+    _lastInput = null;
     _value.text = _initialValue;
     _unit.text = _initialUnit;
-    _error = null;
+    _lastInput = (_initialValue, _initialUnit);
+    _error = _unitError = null;
     _failed = false;
   }
 
@@ -299,6 +315,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
       );
       _confirming = false;
       if (discard != true || !mounted) return;
+      _reportDraft(false);
     }
     await _pop();
   }
@@ -372,6 +389,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
       return;
     }
     _saving = false;
+    _reportDraft(false);
     _savedWells[updated.position] = updated;
     _visited.add(updated.position);
     _skipped.remove(updated.position);

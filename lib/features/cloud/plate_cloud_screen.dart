@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../shared/data/draft_journal.dart';
+import '../../shared/data/recovery_store.dart';
 import '../../shared/presentation/workspace_exit_guard.dart';
 import '../../shared/presentation/workspace_form.dart';
 import '../../shared/presentation/workspace_dialog.dart';
@@ -158,12 +160,14 @@ class _EmptyExperiments extends StatelessWidget {
 }
 
 class PlateCloudScreen extends StatefulWidget {
-  const PlateCloudScreen({this.createClient, this.previousRecords, super.key});
+  const PlateCloudScreen(
+      {this.createClient, this.previousRecords, this.draftStore, super.key});
 
   // Unowned device files stay outside the signed-in notebook.
   final Widget? previousRecords;
 
   final PlateCloudClient Function()? createClient;
+  final RecoveryStore? draftStore;
   static const _url = String.fromEnvironment('SUPABASE_URL');
   static const _key = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
   static bool get configured => _url.isNotEmpty && _key.isNotEmpty;
@@ -453,6 +457,22 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
     final guard = desktop && hasSharedPlate ? WorkspaceExitGuard() : null;
     final templates =
         AccountTemplates.forSession(client, publicDevice: _publicDevice);
+    // Only a verified project/user scope may select a recovery bucket.
+    // Public sessions cannot even enumerate earlier private drafts.
+    final scope = _publicDevice ? null : client.templateScope;
+    final generation = client.sessionGeneration;
+    final recovery = scope == null || !client.signedIn
+        ? null
+        : DraftJournal(
+            scope: scope,
+            experimentId: experiment.id,
+            kind: note == null ? 'plate' : 'note',
+            store: widget.draftStore,
+            isActive: () =>
+                client.signedIn &&
+                client.sessionGeneration == generation &&
+                client.templateScope == scope,
+          );
     final Widget editor;
     if (note != null) {
       void remember(Experiment value, {bool saved = false}) {
@@ -463,9 +483,10 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
 
       remember(note);
       editor = ExperimentDetailScreen(
-        key: ValueKey(experiment.id),
+        key: ObjectKey(noteRepository),
         exitGuard: guard,
         experiment: note,
+        recovery: recovery,
         onChanged: (updated) async {
           await noteRepository.saveExperiment(updated);
           remember(updated, saved: true);
@@ -487,12 +508,13 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
       );
     } else if (hasSharedPlate) {
       editor = PlateEditorScreen(
-        key: ValueKey(experiment.id),
+        key: ObjectKey(plateRepository),
         exitGuard: guard,
         experimentId: experiment.id,
         experimentTitle: experiment.title,
         repository: plateRepository,
         templateRepository: templates,
+        recovery: recovery,
         cloudSync: true,
       );
     } else {
@@ -546,7 +568,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
               ? null
               : (value) => setState(() => _publicDevice = value == true),
           title: const Text('공용 기기'),
-          subtitle: const Text('개인 템플릿을 불러오거나 저장하지 않습니다.'),
+          subtitle: const Text('선택하면 이 기기에서 개인 템플릿과 미저장 초안을 읽거나 저장하지 않습니다.'),
         ),
         const SizedBox(height: 12),
         FilledButton(

@@ -12,6 +12,11 @@ abstract interface class PlateAccess {
   bool get readOnly;
 }
 
+/// A draft from before a completion must not enter a new correction session.
+abstract interface class PlateRecoveryScope {
+  String get recoveryFence;
+}
+
 /// The persisted Plate changed after this editor loaded its copy.
 class PlateWriteConflict implements Exception {
   const PlateWriteConflict();

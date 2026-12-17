@@ -193,6 +193,9 @@ extension _DesktopPlate on _PlateEditorScreenState {
     final panel = switch (view) {
       PlateView.cells when editable => CellConditionSheet(
           key: key,
+          onDraftChanged: widget.recovery == null
+              ? null
+              : (draft, raw) => _trackCells(plate, positions, draft, raw),
           wells: wells,
           available:
               plate.wells.map((w) => w.cellCondition).nonNulls.toSet().toList(),
@@ -201,6 +204,9 @@ extension _DesktopPlate on _PlateEditorScreenState {
         ),
       PlateView.medium when editable => AssayConditionSheet(
           key: key,
+          onDraftChanged: widget.recovery == null
+              ? null
+              : (draft, raw) => _trackMedium(plate, positions, draft, raw),
           wells: wells,
           available: plate.wells
               .map((w) => w.assayCondition)
@@ -386,6 +392,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
         missing.firstOrNull;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       DesktopResultForm(
+        onDraftChanged: _trackResult,
         reviewUnitChangesOnSave: true,
         well: well,
         hasNext: next != null,

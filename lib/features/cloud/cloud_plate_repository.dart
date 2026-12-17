@@ -5,7 +5,8 @@ import 'plate_cloud_client.dart';
 
 /// One editor session for one account experiment. Its revision belongs to the
 /// last confirmed server snapshot, even after a failed save.
-class CloudPlateRepository implements PlateRepository, PlateAccess {
+class CloudPlateRepository
+    implements PlateRepository, PlateAccess, PlateRecoveryScope {
   CloudPlateRepository({
     required PlateCloudClient client,
     required String experimentId,
@@ -25,6 +26,13 @@ class CloudPlateRepository implements PlateRepository, PlateAccess {
   Plate? _prepared;
   final _reviewRevisions = Expando<int>();
   bool _readOnly = false;
+  bool _correcting = false;
+
+  // The Plate RPC carries status and revision together. A correction can be
+  // closed and reopened by another device, so an old correcting editor must
+  // not replay across a revision change, even if the wells still match.
+  @override
+  String get recoveryFence => _correcting ? 'correction-$_revision' : 'active';
 
   @override
   bool get readOnly => _readOnly;
@@ -71,6 +79,7 @@ class CloudPlateRepository implements PlateRepository, PlateAccess {
       final plate = _decodePlate(snapshot);
       _revision = snapshot.revision;
       _reviewRevisions[plate] = snapshot.revision;
+      _correcting = snapshot.status == ExperimentStatus.correcting;
       if (snapshot.status case final status?) {
         _readOnly = status == ExperimentStatus.completed ||
             status == ExperimentStatus.archived;

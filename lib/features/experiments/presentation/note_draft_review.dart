@@ -108,8 +108,8 @@ extension _NoteDraftReview on _ExperimentDetailScreenState {
     const title = '내 입력과 최신 기록 비교';
     Widget line(String label, String value) => Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: SelectableText(
-              '$label  ·  ${value.trim().isEmpty ? '빈칸' : value}'),
+          child:
+              reviewValue('$label  ·  ${value.trim().isEmpty ? '빈칸' : value}'),
         );
 
     return showWorkspaceForm<Map<TextEditingController, String>>(

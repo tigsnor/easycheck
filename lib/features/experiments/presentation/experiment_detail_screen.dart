@@ -23,9 +23,12 @@ import '../../plates/data/file_plate_repository.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../shared/data/draft_journal.dart';
+import '../../../shared/presentation/review_value.dart';
 import '../../../shared/presentation/workspace_exit_guard.dart';
 import '../../../shared/presentation/workspace_dialog.dart';
 import '../../../shared/presentation/save_status_indicator.dart';
@@ -39,6 +42,7 @@ import '../domain/experiment.dart';
 
 part 'experiment_desktop.dart';
 part 'note_draft_review.dart';
+part 'note_recovery.dart';
 
 Future<T?> _openNoteScreen<T>(BuildContext context,
         {required bool desktop,
@@ -55,6 +59,7 @@ class ExperimentDetailScreen extends StatefulWidget {
     required this.onChanged,
     this.plateRepository,
     this.reloadFromServer,
+    this.recovery,
     this.onReviewedCompletion,
     this.exitGuard,
     this.reminders,
@@ -71,6 +76,7 @@ class ExperimentDetailScreen extends StatefulWidget {
   final Future<void> Function(Experiment experiment) onChanged;
   final PlateRepository? plateRepository;
   final Future<Experiment> Function()? reloadFromServer;
+  final DraftJournal? recovery;
 
   /// Only servers with a lifecycle migration can atomically check the note
   /// and the exact Plate shown in the completion review.
@@ -119,6 +125,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
               _status == ExperimentStatus.completed ||
               _status == ExperimentStatus.archived));
   late String _savedFingerprint;
+  (String, String)? _lastRecovery;
+  List<RecoveryDraft> _noteRecoveries = const [];
+  bool _restoringNote = false;
+  bool _reviewingRecovery = false;
   bool _isSaving = false;
   bool _isReloading = false;
   bool _confirmingReload = false;
@@ -185,6 +195,16 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     ]) {
       controller.addListener(_onFormChanged);
     }
+    _watchRecovery();
+  }
+
+  void _watchRecovery() {
+    widget.recovery?.failed.addListener(_refreshRecoveryNotice);
+    unawaited(_readNoteRecoveries());
+  }
+
+  void _refreshRecoveryNotice() {
+    if (mounted) setState(() {});
   }
 
   void _applyExperiment(Experiment experiment) {
@@ -209,11 +229,35 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         : [...experiment.tasks];
     _resources = [...experiment.resources];
     _savedFingerprint = _fingerprint();
+    _failedCompletion = false;
+    if (_isLocked) _completionReviewNote = '';
+    _pendingCorrectionReason = '';
+    _saveError = null;
+    _titleError = null;
+    _pendingTask = null;
+    _pendingProtocolRevision = null;
+    _pendingProtocolType = null;
+    _savingProtocol = false;
+    _lastFinishedTaskMessage = null;
+    _plateSummary = null;
   }
 
   @override
   void didUpdateWidget(covariant ExperimentDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.recovery != oldWidget.recovery) {
+      oldWidget.recovery?.failed.removeListener(_refreshRecoveryNotice);
+      // A new authenticated editor may reuse the same experiment key.
+      // Never show or write the previous editor's controls in this session.
+      _restoringNote = true;
+      _desktopPlate = null;
+      _completionReviewNote = '';
+      _applyExperiment(widget.experiment);
+      _restoringNote = false;
+      _noteRecoveries = const [];
+      _lastRecovery = null;
+      _watchRecovery();
+    }
     if (oldWidget.exitGuard != widget.exitGuard) {
       oldWidget.exitGuard?.onExit = null;
       widget.exitGuard?.onExit = _requestExit;
@@ -222,6 +266,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   @override
   void dispose() {
+    widget.recovery?.failed.removeListener(_refreshRecoveryNotice);
     _mobileScroll.dispose();
     widget.exitGuard?.onExit = null;
     for (final controller in [
@@ -340,6 +385,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   }
 
   List<Widget> _notices({bool desktop = false}) => [
+        if (_hasNoteRecovery) _recoveryNotice(),
         if (_pendingTask != null && _saveError != null) ...[
           Card(
               child: Padding(
@@ -505,7 +551,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         onChanged:
             (_isLocked || _isSaving || _isCorrecting || _hasServerConflict)
                 ? null
-                : (value) => setState(
+                : (value) => _editNote(
                       () => _status = value ?? ExperimentStatus.draft,
                     ),
       );
@@ -554,7 +600,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         desktop: widget.exitGuard != null,
         resources: _resources,
         enabled: _editingEnabled && !_hasServerConflict,
-        onChanged: (resources) => setState(() => _resources = resources),
+        onChanged: (resources) => _editNote(() => _resources = resources),
       );
 
   Widget _checklist() => _ExperimentChecklistCard(
@@ -572,7 +618,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             !_isSaving &&
             _saveError == null &&
             _pendingTask == null,
-        onChanged: (tasks) => setState(() => _tasks = tasks),
+        onChanged: (tasks) => _editNote(() => _tasks = tasks),
         onRecord: _recordTask,
         recordStatus: (task) => TaskRecordStatus(
             task: task,
@@ -795,9 +841,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         'resources': _resources.map((resource) => resource.toJson()).toList(),
       });
 
+  void _editNote(VoidCallback edit) {
+    setState(edit);
+    unawaited(_writeNoteRecovery());
+  }
+
   void _onFormChanged() {
-    if (mounted && !_isReloading) {
-      setState(() {
+    if (mounted && !_isReloading && !_restoringNote) {
+      _editNote(() {
         if (_titleController.text.trim().isNotEmpty) _titleError = null;
       });
     }
@@ -840,21 +891,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       setState(() {
         _isReloading = true;
         _applyExperiment(experiment);
-        _failedCompletion = false;
-        if (_isLocked) _completionReviewNote = '';
-        _pendingCorrectionReason = '';
         // Keep the server fingerprint as the saved baseline. Restored input
         // is an ordinary unsaved edit until the user chooses Save.
         restored?.forEach((field, value) => field.text = value);
-        _saveError = null;
-        _titleError = null;
-        _pendingTask = null;
-        _pendingProtocolRevision = null;
-        _pendingProtocolType = null;
-        _savingProtocol = false;
-        _lastFinishedTaskMessage = null;
-        _plateSummary = null;
       });
+      await _writeNoteRecovery();
     } on Object catch (error) {
       if (!mounted) return;
       final message = error is ExperimentRepositoryFailure
@@ -911,7 +952,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     );
     _confirmingExit = false;
     if (!mounted || action == null) return false;
-    if (action == _ExperimentExitAction.discard) return true;
+    if (action == _ExperimentExitAction.discard) {
+      await widget.recovery?.clear();
+      return true;
+    }
     return await _save(showMessage: false) && mounted && !_hasUnsavedChanges;
   }
 
@@ -988,6 +1032,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       experimentTitle: _titleController.text.trim(),
       readOnly: readOnly,
       cloudSync: _cloudSync,
+      recovery: widget.recovery?.sibling('plate'),
       initialPosition: initialPosition,
       initialResultsView: results,
       openMissingResultsOnLoad: missingOnly,
@@ -1065,7 +1110,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                 tasks: [..._tasks]),
             targetType: type));
     if (!mounted) return;
-    setState(() {
+    _editNote(() {
       _typeFieldEpoch++;
       if (draft != null && _canManageProtocol) {
         _experimentType = draft.type;
@@ -1085,7 +1130,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             experiment:
                 _persistedExperiment.copyWith(status: _status, tasks: _tasks)));
     if (tasks == null || !mounted || !_canManageProtocol) return;
-    setState(() => _tasks = tasks);
+    _editNote(() => _tasks = tasks);
   }
 
   Future<void> _recordTask(ExperimentTask task) async {
@@ -1213,6 +1258,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       _isSaving = false;
       _saveError = null;
     });
+    await _writeNoteRecovery();
     return true;
   }
 
@@ -1449,6 +1495,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           _plateSummary = Future.value(reviewedPlate);
         }
       });
+      await _writeNoteRecovery();
     }
 
     if (!mounted) {

@@ -21,12 +21,12 @@ Future<_ResultChoice?> _reviewResult(BuildContext context,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SelectableText('편집 전  ·  ${formatResultForReview(draft.before)}'),
+          reviewValue('편집 전  ·  ${formatResultForReview(draft.before)}'),
           const SizedBox(height: 8),
-          SelectableText(
+          reviewValue(
               '최신 서버 값  ·  ${server == null ? '해당 칸 없음' : formatResultForReview(server)}'),
           const SizedBox(height: 8),
-          SelectableText('내 입력  ·  ${formatResultForReview(draft.mine)}'),
+          reviewValue('내 입력  ·  ${formatResultForReview(draft.mine)}'),
           const Divider(height: 28),
           Text(readOnly
               ? '완료·보관한 실험입니다. 필요한 입력을 먼저 복사해 주세요. 수정하려면 노트를 다시 불러와 정정을 시작하세요.'

@@ -56,6 +56,7 @@ class AssayConditionSheet extends StatefulWidget {
       required this.available,
       this.onApply,
       this.onDirtyChanged,
+      this.onDraftChanged,
       super.key});
   final List<Well> wells;
   final List<AssayCondition> available;
@@ -63,6 +64,9 @@ class AssayConditionSheet extends StatefulWidget {
   /// When embedded the caller owns persistence and replaces the form on save.
   final Future<bool> Function(AssayConditionDraft draft)? onApply;
   final ValueChanged<bool>? onDirtyChanged;
+
+  /// Null with nonempty text is copy-only. Empty text clears this draft.
+  final void Function(AssayConditionDraft? draft, String raw)? onDraftChanged;
 
   @override
   State<AssayConditionSheet> createState() => _AssayConditionSheetState();
@@ -80,6 +84,8 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
   late String _initial;
   bool get _embedded => widget.onApply != null;
   bool _dirty = false;
+  String? _lastDraft;
+  bool _editing = false;
   bool _saving = false;
   String? _mediumError;
   String? _percentError;
@@ -111,6 +117,7 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
   }
 
   void _onInput() {
+    if (_editing) return;
     if (_mediumError != null || _percentError != null || _mergeError != null) {
       final validation = _validate();
       setState(() {
@@ -123,15 +130,34 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
   }
 
   void _checkDirty() {
-    if (!_embedded) return;
-    final next = _fingerprint != _initial;
-    if (_dirty == next) return;
+    final notify = widget.onDraftChanged;
+    if (!_embedded && notify == null) return;
+    final current = _fingerprint;
+    final next = current != _initial;
+    final key = next ? current : null;
+    if (notify != null && key != _lastDraft) {
+      _lastDraft = key;
+      if (next) {
+        final draft = _validate().draft;
+        notify(draft != null && _mergeProblem(draft) == null ? draft : null,
+            _rawInput);
+      } else {
+        notify(null, '');
+      }
+    }
+    if (!_embedded || _dirty == next) return;
     setState(() => _dirty = next);
     widget.onDirtyChanged?.call(next);
   }
 
   void _edit(VoidCallback change) {
-    setState(change);
+    // Presets and resets can change several controllers in one action.
+    _editing = true;
+    try {
+      setState(change);
+    } finally {
+      _editing = false;
+    }
     _onInput();
   }
 
@@ -217,6 +243,7 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
         _closing = false;
         return;
       }
+      widget.onDraftChanged?.call(null, '');
     }
     await _pop();
   }
@@ -284,6 +311,29 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
     );
   }
 
+  String get _rawInput => [
+        _mediumAction == ConditionEditAction.keep
+            ? '배지 유지'
+            : '배지 변경 · ${_medium.text}',
+        switch (_vehicleAction) {
+          ConditionEditAction.keep => '용매·비율 유지',
+          ConditionEditAction.clear => '용매 없음 (0%)',
+          ConditionEditAction.change =>
+            '용매 변경 · ${_vehicle.text} · ${_percent.text}% v/v',
+        },
+      ].join('\n');
+
+  String? _mergeProblem(AssayConditionDraft draft) {
+    try {
+      for (final well in widget.wells) {
+        draft.applyTo(well.assayCondition);
+      }
+      return null;
+    } on FormatException catch (e) {
+      return e.message;
+    }
+  }
+
   Future<void> _apply() async {
     if (_closing) return;
     final validation = _validate();
@@ -308,12 +358,9 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
       });
       return;
     }
-    try {
-      for (final well in widget.wells) {
-        draft.applyTo(well.assayCondition);
-      }
-    } on FormatException catch (e) {
-      setState(() => _mergeError = e.message);
+    final mergeError = _mergeProblem(draft);
+    if (mergeError != null) {
+      setState(() => _mergeError = mergeError);
       FocusManager.instance.primaryFocus?.unfocus();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _mergeErrorField.currentContext != null) {

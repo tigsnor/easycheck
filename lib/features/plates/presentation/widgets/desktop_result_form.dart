@@ -14,6 +14,7 @@ class DesktopResultForm extends StatefulWidget {
     required this.valueFocus,
     required this.defaultUnit,
     required this.hasNext,
+    this.onDraftChanged,
     this.reviewUnitChangesOnSave = false,
     super.key,
   });
@@ -21,6 +22,8 @@ class DesktopResultForm extends StatefulWidget {
   final Well well;
   final Future<bool> Function(Well updated) onSave;
   final ValueChanged<bool> onDirtyChanged;
+  final void Function(Well well, String value, String unit, bool dirty)?
+      onDraftChanged;
   final FocusNode valueFocus;
   final String defaultUnit;
   final bool hasNext;
@@ -58,6 +61,7 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
 
   void _changed() {
     final dirty = _value.text != _initialValue || _unit.text != _initialUnit;
+    widget.onDraftChanged?.call(widget.well, _value.text, _unit.text, dirty);
     if (_dirty == dirty && _valueError == null && _unitError == null) return;
     final notify = _dirty != dirty;
     setState(() {

@@ -19,7 +19,10 @@ extension _DesktopNote on _ExperimentDetailScreenState {
         else if (_isReloading)
           const Expanded(child: Center(child: CircularProgressIndicator()))
         else ...[
-          if (_saveError != null || _isCorrecting || _isLocked)
+          if (_saveError != null ||
+              _isCorrecting ||
+              _isLocked ||
+              _hasNoteRecovery)
             ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 200),
               child: SingleChildScrollView(

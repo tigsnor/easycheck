@@ -1,4 +1,7 @@
+import 'dart:async';
 import '../domain/group_concentrations.dart';
+import '../../../shared/data/draft_journal.dart';
+import '../domain/plate_recovery.dart';
 import '../domain/assay_condition.dart';
 import '../domain/plate_exclusion_event.dart';
 import 'widgets/exclusion_review_screen.dart';
@@ -27,6 +30,7 @@ import 'package:flutter/services.dart';
 
 import '../../../shared/models/well_position.dart';
 import '../../../shared/presentation/inline_error_panel.dart';
+import '../../../shared/presentation/review_value.dart';
 import '../../../shared/presentation/save_status_indicator.dart';
 import '../../../shared/services/document_exchange_service.dart';
 import '../../dilution/domain/dilution_direction.dart';
@@ -56,6 +60,7 @@ import '../templates/domain/default_plate_templates.dart';
 import '../templates/domain/plate_template.dart';
 
 part 'plate_conflict_review.dart';
+part 'plate_recovery_review.dart';
 part 'desktop_plate.dart';
 part 'measurement_rounds.dart';
 part 'desktop_plate_reports.dart';
@@ -79,6 +84,7 @@ class PlateEditorScreen extends StatefulWidget {
     this.experimentTitle = 'CCK-8 2배 희석 실험 초안',
     this.readOnly = false,
     this.cloudSync = false,
+    this.recovery,
     this.exitGuard,
     this.initialPosition,
     this.initialResultsView = false,
@@ -100,6 +106,7 @@ class PlateEditorScreen extends StatefulWidget {
   final String experimentTitle;
   final bool readOnly;
   final bool cloudSync;
+  final DraftJournal? recovery;
   final WorkspaceExitGuard? exitGuard;
   final WellPosition? initialPosition;
   final bool initialResultsView;
@@ -151,6 +158,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   Object? _saveError;
   Plate? _failedPlate;
   WellResultDraft? _failedResult;
+  _PlateCheckpoint? _failedBatch;
+  List<RecoveryDraft> _recoveries = const [];
+  bool _reviewingDraft = false;
   String? _failedSuccessMessage;
   String? _failedChangeSummary;
   bool _failedRecordHistory = true;
@@ -180,10 +190,19 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                 : PlateView.cells)
       ..addListener(_onEditorChanged);
     _loadPlate();
+    widget.recovery?.failed.addListener(_draftStorageChanged);
+    unawaited(_readRecoveries());
+  }
+
+  void _updateRecovery(VoidCallback change) => setState(change);
+
+  void _draftStorageChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    widget.recovery?.failed.removeListener(_draftStorageChanged);
     _mobileScroll.dispose();
     widget.exitGuard?.onExit = null;
     _resultFocus.dispose();
@@ -368,7 +387,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       );
 
   Future<bool> _requestDesktopExit() async {
-    if (_isSaving || _confirmingExit) return false;
+    if (_isSaving || _confirmingExit || _reviewingDraft) return false;
     if (_failedPlate != null) {
       await _confirmFailedSaveExit(exitAfter: false);
       return mounted && _failedPlate == null;
@@ -391,6 +410,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
           ],
         ),
       );
+      if (mounted && discard == true) await widget.recovery?.clear();
       return mounted && discard == true;
     } finally {
       _confirmingExit = false;
@@ -435,14 +455,20 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AbsorbPointer(
+        absorbing: _reviewingDraft,
+        child: ExcludeFocus(excluding: _reviewingDraft, child: _editor()),
+      );
+
+  Widget _editor() {
     final plate = _plate;
 
     if (_desktop) return _desktopEditor(plate);
     return PopScope(
-      canPop: _allowPop || (!_isSaving && _failedPlate == null),
+      canPop:
+          _allowPop || (!_reviewingDraft && !_isSaving && _failedPlate == null),
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && !_isSaving) _confirmFailedSaveExit();
+        if (!didPop && !_isSaving && !_reviewingDraft) _confirmFailedSaveExit();
       },
       child: Scaffold(
         appBar: AppBar(
@@ -545,6 +571,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   }
 
   List<Widget> _notices() => [
+        ..._recoveryNotices(),
         if (_loadError != null && widget.cloudSync)
           InlineErrorPanel(
               message: _loadError is PlateRepositoryFailure
@@ -588,6 +615,12 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                   onPressed: _isSaving ? null : _compareCloudResult,
                   child: const Text('내 입력과 비교'),
                 ),
+              if (_failedResult == null && _failedBatch != null)
+                FilledButton.tonal(
+                  key: const ValueKey('compare-plate-batch'),
+                  onPressed: _reviewingDraft ? null : () => _reviewCheckpoint(),
+                  child: const Text('미저장 칸 비교'),
+                ),
               TextButton(
                 key: const ValueKey('resolve-plate-conflict'),
                 onPressed: _isSaving ? null : _reloadCloudPlate,
@@ -628,18 +661,22 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       final server = latest.wells
           .where((well) => well.position == draft.mine.position)
           .firstOrNull;
-      final merged = _readOnly ? null : draft.applyTo(latest);
+      final sameSession =
+          _failedBatch == null || _failedBatch!.fence == _recoveryFence;
+      final merged = _readOnly || !sameSession ? null : draft.applyTo(latest);
       final choice = await _reviewResult(context,
           desktop: _desktop,
           draft: draft,
           server: server,
-          readOnly: _readOnly,
+          readOnly: _readOnly || !sameSession,
           changedRound: !draft.sameRound(latest),
           canApply: merged != null);
       if (!mounted || choice == null) return;
       final failed = _failedPlate;
+      final batch = _failedBatch;
       setState(_clearFailedDraft);
       if (choice == _ResultChoice.server || merged == null || server == null) {
+        await widget.recovery?.clear();
         return;
       }
       final saved = await _savePlate(
@@ -651,6 +688,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       // Cancelling the required unit correction review isn't a discard.
       setState(() {
         _failedPlate = failed;
+        _failedBatch = batch;
         _failedResult = draft;
         _saveError = const PlateWriteConflict();
       });
@@ -685,6 +723,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       if (!mounted || discard != true) return;
     }
     await _loadPlate(refresh: true);
+    if (mounted && _loadError == null) await widget.recovery?.clear();
   }
 
   Future<void> _confirmFailedSaveExit({bool exitAfter = true}) async {
@@ -718,6 +757,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       if (!mounted || _failedPlate != null) return;
     } else {
       setState(_clearFailedDraft);
+      await widget.recovery?.clear();
     }
     if (exitAfter && mounted) {
       setState(() => _allowPop = true);
@@ -754,6 +794,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
   void _clearFailedDraft() {
     _failedPlate = null;
+    _failedBatch = null;
     _failedResult = null;
     _panelDirty = false;
     _formEpoch++;
@@ -1466,6 +1507,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
 
     final sheet = _BulkResultImportSheet(
       plate: plate,
+      onDraft: widget.recovery == null
+          ? null
+          : (after, raw) => _trackPlateInput(plate, after, '결과 일괄 입력', raw),
       service: _plateResultImportService,
       documentExchangeService: widget.documentExchangeService,
       desktop: desktop,
@@ -1479,7 +1523,11 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       editing: true,
       builder: (_) => sheet,
     );
-    if (!mounted || draft == null || !identical(_plate, plate)) return;
+    if (!mounted || !identical(_plate, plate)) return;
+    if (draft == null) {
+      await widget.recovery?.clear();
+      return;
+    }
 
     final importedAt = DateTime.now().toUtc();
     final updated = _plateResultImportService
@@ -1671,6 +1719,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       expand: false,
       maxWidth: 860,
       builder: (_) => SequentialResultSheet(
+        onDraftChanged: _trackResult,
         reviewUnitChangesOnSave: true,
         desktop: _desktop,
         plate: plate,
@@ -1760,6 +1809,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       isDismissible: false,
       enableDrag: false,
       builder: (_) => CellConditionSheet(
+        onDraftChanged: widget.recovery == null
+            ? null
+            : (draft, raw) => _trackCells(plate, positions, draft, raw),
         wells:
             plate.wells.where((w) => positions.contains(w.position)).toList(),
         available:
@@ -1774,16 +1826,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       CellConditionDraft draft) async {
     if (plate != _plate) return false;
     return _saveConditionEdit(
-        plate,
-        plate.copyWith(wells: [
-          for (final well in plate.wells)
-            positions.contains(well.position)
-                ? well.copyWith(
-                    cellCondition: draft.applyTo(well.cellCondition))
-                : well,
-        ]),
-        positions,
-        PlateView.cells,
+        plate, _cellEdit(plate, positions, draft), positions, PlateView.cells,
         changeSummary:
             '세포 조건 지정: ${positions.map((p) => p.label).join(', ')} · ${draft.description}');
   }
@@ -1805,6 +1848,9 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       isDismissible: false,
       enableDrag: false,
       builder: (_) => AssayConditionSheet(
+        onDraftChanged: widget.recovery == null
+            ? null
+            : (draft, raw) => _trackMedium(plate, positions, draft, raw),
         wells:
             plate.wells.where((w) => positions.contains(w.position)).toList(),
         available:
@@ -1818,17 +1864,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
   Future<bool> _applyAssayDraft(Plate plate, Set<WellPosition> positions,
       AssayConditionDraft draft) async {
     if (plate != _plate) return false;
-    return _saveConditionEdit(
-        plate,
-        plate.copyWith(wells: [
-          for (final well in plate.wells)
-            positions.contains(well.position)
-                ? well.copyWith(
-                    assayCondition: draft.applyTo(well.assayCondition))
-                : well,
-        ]),
-        positions,
-        PlateView.medium,
+    return _saveConditionEdit(plate, _mediumEdit(plate, positions, draft),
+        positions, PlateView.medium,
         changeSummary:
             '배지·용매 조건 지정: ${positions.map((p) => p.label).join(', ')} · ${draft.description}');
   }
@@ -1897,6 +1934,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       count++;
     }
     if (count == 0) {
+      unawaited(widget.recovery?.clear());
       _editorController.setView(view);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -1934,10 +1972,17 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       editing: true,
       maxWidth: 800,
       expand: false,
-      builder: (context) => _WellRecordSheet(well: well, desktop: _desktop),
+      builder: (context) => _WellRecordSheet(
+          well: well,
+          desktop: _desktop,
+          onDraft: widget.recovery == null
+              ? null
+              : (updated, raw) =>
+                  _trackWell(plate, updated, '${well.label} 상세 수정', raw)),
     );
 
     if (draft == null) {
+      if (mounted) await widget.recovery?.clear();
       return;
     }
 
@@ -1968,12 +2013,15 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     bool retainFailedDraft = true,
     Well? resultEdit,
     bool showSuccessMessage = true,
+    bool recovering = false,
   }) async {
     if (_readOnly ||
         _isLoading ||
-        _hasConflict ||
+        (!recovering && _hasConflict) ||
         _isSaving ||
-        (_failedPlate != null && !identical(plate, _failedPlate))) {
+        (!recovering &&
+            _failedPlate != null &&
+            !identical(plate, _failedPlate))) {
       return false;
     }
     final previous = _plate;
@@ -2052,18 +2100,34 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             ],
           )
         : withEvents;
+    // Checkpoint before the network request. A lost response is resolved by
+    // comparing with the next confirmed server snapshot, never by auto-retry.
+    final checkpoint = recovering || previous == null || !widget.cloudSync
+        ? null
+        : _checkpoint(previous, plate, changeSummary.split('\n').first);
+    if (checkpoint != null) {
+      await widget.recovery?.put(checkpoint.toJson());
+      if (!mounted) return false;
+    }
+    final previousError = _saveError;
     setState(() {
       _isSaving = true;
       _saveError = null;
     });
     try {
       await widget.repository.savePlate(plateToSave);
+      if (!recovering) await widget.recovery?.clear();
     } on Object catch (error) {
       if (!mounted) {
         return false;
       }
       setState(() {
         _isSaving = false;
+        if (recovering) {
+          _saveError = previousError;
+          _reviewedConditionDraft = null;
+          return;
+        }
         final result = isRetry
             ? _failedResult
             : previous != null && resultEdit != null
@@ -2078,6 +2142,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         }
         _saveError = error;
         _failedPlate = withEvents;
+        _failedBatch = checkpoint;
         _failedResult = result;
         _failedSuccessMessage = successMessage;
         _failedChangeSummary = changeSummary;
@@ -2498,6 +2563,7 @@ class _SheetHeader extends StatelessWidget {
 
 class _BulkResultImportSheet extends StatefulWidget {
   const _BulkResultImportSheet({
+    this.onDraft,
     required this.plate,
     required this.service,
     required this.documentExchangeService,
@@ -2512,6 +2578,7 @@ class _BulkResultImportSheet extends StatefulWidget {
   final bool desktop;
   final Set<WellPosition> selection;
   final bool pasteClipboard;
+  final void Function(Plate? plate, String raw)? onDraft;
 
   @override
   State<_BulkResultImportSheet> createState() => _BulkResultImportSheetState();
@@ -2581,10 +2648,29 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
         startPosition: _useSelection ? _anchor : null,
       );
     });
+    _reportDraft();
   }
 
   void _updateResultUnitPreview() {
     setState(() {});
+    _reportDraft();
+  }
+
+  void _reportDraft() {
+    final notify = widget.onDraft;
+    if (notify == null) return;
+    final text = _matrixController.text;
+    final unit = _resolvedResultUnit;
+    if (text.isEmpty && unit.isEmpty) {
+      notify(null, '');
+      return;
+    }
+    final after = _preview.canApply && !_unitTooLong
+        ? widget.service
+            .apply(plate: widget.plate, preview: _preview, resultUnit: unit)
+        : null;
+    notify(
+        after, '${_useSelection ? _anchor.label : 'A1'} · $_unitLabel\n$text');
   }
 
   Future<void> _pasteClipboard() async {
@@ -4119,8 +4205,10 @@ class _WellRecordDraft {
 }
 
 class _WellRecordSheet extends StatefulWidget {
-  const _WellRecordSheet({required this.well, required this.desktop});
+  const _WellRecordSheet(
+      {required this.well, required this.desktop, this.onDraft});
   final bool desktop;
+  final void Function(Well? well, String raw)? onDraft;
 
   final Well well;
 
@@ -4164,7 +4252,33 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
       _noteController.text != widget.well.note ||
       _excluded != widget.well.excluded;
 
-  void _changed() => setState(() {});
+  void _changed() {
+    setState(() {});
+    final notify = widget.onDraft;
+    if (notify == null) return;
+    if (!_dirty) {
+      notify(null, '');
+      return;
+    }
+    final value = double.tryParse(_resultController.text.trim());
+    final concentration = double.tryParse(_concentrationController.text.trim());
+    final valid =
+        (_resultController.text.trim().isEmpty || value?.isFinite == true) &&
+            _resultUnitController.text.trim().runes.length <= 64 &&
+            (_concentrationController.text.trim().isEmpty ||
+                (concentration != null &&
+                    concentration.isFinite &&
+                    concentration >= 0));
+    notify(
+        valid ? _updatedWell(concentration, value) : null,
+        [
+          '결과  ${_resultController.text} ${_resultUnitController.text}',
+          '처리 농도  ${_concentrationController.text} ${_concentrationUnitController.text}',
+          '메모  ${_noteController.text}',
+          if (_excluded != widget.well.excluded)
+            '${_excluded ? '제외' : '제외 해제'}  ${_exclusionReason.text}',
+        ].join('\n'));
+  }
 
   @override
   void initState() {
@@ -4274,6 +4388,29 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
       return;
     }
     if (_concentrationError != null || _resultError != null) return;
+    final updated = _updatedWell(concentration, result);
+    final needsConditionReview =
+        well.concentrationValue != updated.concentrationValue ||
+            well.concentrationUnit != updated.concentrationUnit ||
+            well.role != updated.role;
+    if (!needsConditionReview &&
+        needsResultConfirmation(well, updated, reviewUnitChangesOnSave: true)) {
+      _confirming = true;
+      final confirmed = await confirmResultOverwrite(context,
+          before: well,
+          after: updated,
+          confirmKey: const ValueKey('confirm-well-result-overwrite'));
+      _confirming = false;
+      if (!mounted || !confirmed) return;
+    }
+    await _pop(_WellRecordDraft(
+      updated,
+      _excluded != well.excluded ? _exclusionReason.text.trim() : null,
+    ));
+  }
+
+  Well _updatedWell(double? concentration, double? result) {
+    final well = widget.well;
     final concentrationUnit = _concentrationUnitController.text.trim();
     final resultUnit = _resultUnitController.text.trim();
     final nextRole = well.role == WellRole.empty &&
@@ -4282,7 +4419,7 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
         ? WellRole.treatment
         : well.role;
 
-    final updated = well.copyWith(
+    return well.copyWith(
       concentrationValue: concentration,
       concentrationUnit:
           _concentrationUnitController.text == (well.concentrationUnit ?? '')
@@ -4304,24 +4441,6 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
           : _noteController.text.trim(),
       excluded: _excluded,
     );
-    final needsConditionReview =
-        well.concentrationValue != updated.concentrationValue ||
-            well.concentrationUnit != updated.concentrationUnit ||
-            well.role != updated.role;
-    if (!needsConditionReview &&
-        needsResultConfirmation(well, updated, reviewUnitChangesOnSave: true)) {
-      _confirming = true;
-      final confirmed = await confirmResultOverwrite(context,
-          before: well,
-          after: updated,
-          confirmKey: const ValueKey('confirm-well-result-overwrite'));
-      _confirming = false;
-      if (!mounted || !confirmed) return;
-    }
-    await _pop(_WellRecordDraft(
-      updated,
-      _excluded != well.excluded ? _exclusionReason.text.trim() : null,
-    ));
   }
 
   @override
@@ -4434,10 +4553,11 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
         title: const Text('분석에서 제외'),
         subtitle: const Text('원본 측정값은 유지하고 분석 계산에서만 제외합니다.'),
         value: _excluded,
-        onChanged: (value) => setState(() {
+        onChanged: (value) {
           _excluded = value;
           _exclusionError = null;
-        }),
+          _changed();
+        },
       ),
       if (_excluded != widget.well.excluded) ...[
         Container(

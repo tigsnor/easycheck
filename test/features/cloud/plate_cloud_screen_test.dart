@@ -7,9 +7,31 @@ import 'package:easycheck/features/experiments/presentation/experiment_detail_sc
 import 'package:easycheck/features/plates/domain/plate.dart';
 import 'package:easycheck/features/plates/presentation/plate_editor_screen.dart';
 import 'package:easycheck/shared/models/well_position.dart';
+import 'package:easycheck/shared/data/recovery_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _DraftStore implements RecoveryStore {
+  final buckets = <String, Map<String, String>>{};
+  int reads = 0;
+
+  @override
+  Future<Map<String, String>> read(String bucket) async {
+    reads++;
+    return {...?buckets[bucket]};
+  }
+
+  @override
+  Future<void> write(String bucket, String id, String value) async {
+    (buckets[bucket] ??= {})[id] = value;
+  }
+
+  @override
+  Future<void> remove(String bucket, String id) async {
+    buckets[bucket]?.remove(id);
+  }
+}
 
 class _AccountClient extends Fake implements PlateCloudClient {
   _AccountClient({Map<String, String>? experiments})
@@ -20,7 +42,7 @@ class _AccountClient extends Fake implements PlateCloudClient {
   @override
   int get sessionGeneration => 0;
   @override
-  String? get templateScope => 'a' * 64;
+  String? templateScope = 'a' * 64;
   bool expireOnSave = false;
   CloudFailure loadPlateError = const CloudPlateUnavailable();
   CloudFailure loadNoteError = const CloudNoteUnavailable();
@@ -259,9 +281,12 @@ void main() {
   Future<void> tap(WidgetTester tester, String label) =>
       tapTarget(tester, find.text(label));
 
-  Future<void> signIn(WidgetTester tester, PlateCloudClient client) async {
-    await tester.pumpWidget(
-        MaterialApp(home: PlateCloudScreen(createClient: () => client)));
+  Future<void> signIn(WidgetTester tester, PlateCloudClient client,
+      {_DraftStore? drafts, bool shared = false}) async {
+    await tester.pumpWidget(MaterialApp(
+        home: PlateCloudScreen(
+            createClient: () => client, draftStore: drafts ?? _DraftStore())));
+    if (shared) await tapTarget(tester, key('public-device'));
     await tester.enterText(field('이메일'), 'member@example.org');
     await tester.enterText(field('비밀번호'), 'password');
     await tap(tester, '로그인');
@@ -423,6 +448,57 @@ void main() {
     await signIn(tester, client ?? _SharedNotebookClient(notebook));
     await tapTarget(tester, key('workspace-open-a'));
   }
+
+  testWidgets(
+      'reopen only reads private drafts for the verified account and experiment',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 720);
+    addTearDown(tester.view.reset);
+    final store = _NotebookStore()
+      ..experiments.addAll({'a': 'Alpha', 'b': 'Beta'});
+    final drafts = _DraftStore();
+    final review = key('review-note-recovery');
+    final title = key('desktop-note-title');
+    Future<void> reopen(
+        {bool shared = false, String? scope = 'a', String id = 'a'}) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      final client = _SharedNotebookClient(store)
+        ..templateScope = scope == null ? null : scope * 64;
+      await signIn(tester, client, drafts: drafts, shared: shared);
+      await tapTarget(tester, key('workspace-open-$id'));
+    }
+
+    await reopen();
+    await tester.enterText(title, '개인 기기의 미저장 제목');
+    await tester.pumpAndSettle();
+    final reads = drafts.reads;
+    final draft = drafts.buckets.values.single.values.single;
+    expect(draft, contains('개인 기기의 미저장 제목'));
+    await reopen(shared: true);
+    expect(review, findsNothing);
+    await tester.enterText(title, '공용 기기 편집 중');
+    await tester.pumpAndSettle();
+    await reopen(scope: null);
+    expect(review, findsNothing);
+    expect(drafts.reads, reads);
+    expect(drafts.buckets.values.single.values.single, draft);
+    await reopen(scope: 'b');
+    expect(review, findsNothing);
+    await reopen(id: 'b');
+    expect(review, findsNothing);
+    await reopen();
+    expect(review, findsOneWidget);
+    await tapTarget(tester, review);
+    await tapTarget(tester, key('recover-note-title'));
+    await tapTarget(tester, key('apply-note-recovery'));
+    expect(tester.widget<TextField>(title).controller!.text, '개인 기기의 미저장 제목');
+    expect(store.noteRevision, 0);
+    await tapTarget(tester, find.widgetWithText(TextButton, '저장'));
+    expect(store.noteRevision, 1);
+    expect(drafts.buckets.values.single, isEmpty);
+  }, variant: desktop);
 
   group('account lifecycle', () {
     Future<void> confirm(WidgetTester tester, String reason) async {
