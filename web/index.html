@@ -10,6 +10,13 @@
   <link rel="apple-touch-icon" href="icons/plate-192.png">
   <link rel="manifest" href="manifest.json">
   <title>PlateNote</title>
+  <style>
+    /* Flutter's invisible accessibility labels can wrap past an icon and
+       intercept taps on the next row. Keep nested controls unaffected. */
+    flt-semantics[role="button"][flt-tappable]:not(:has(> *)) {
+      overflow: clip !important;
+    }
+  </style>
 </head>
 <body>
   <noscript>PlateNote를 사용하려면 브라우저에서 JavaScript를 켜주세요.</noscript>
