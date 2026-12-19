@@ -345,6 +345,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
             icon: const Icon(Icons.analytics_outlined),
             label: const Text('분석·내보내기'),
           ),
+          if (widget.accountAttachments != null) _accountAttachmentAction(),
           if (_supportsLifecycle &&
               _persistedExperiment.status != ExperimentStatus.archived)
             _resultStatusAction(),

@@ -71,6 +71,7 @@ class ExperimentDetailScreen extends StatefulWidget {
     this.initialTaskId,
     this.plateTemplateRepository,
     this.documentExchangeService,
+    this.accountAttachments,
     this.attachmentFileStore = const FileAttachmentFileStore(),
     this.attachmentExchange = const PlatformAttachmentExchangeService(),
     super.key,
@@ -94,6 +95,7 @@ class ExperimentDetailScreen extends StatefulWidget {
   final String? initialTaskId;
   final PlateTemplateRepository? plateTemplateRepository;
   final DocumentExchangeService? documentExchangeService;
+  final AccountAttachmentStore? accountAttachments;
   final AttachmentFileStore attachmentFileStore;
   final AttachmentExchangeService attachmentExchange;
 
@@ -776,7 +778,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
           icon: const Icon(Icons.analytics_outlined),
           label: const Text('분석·내보내기'),
         ),
-        if (!_cloudSync) ...[
+        if (widget.accountAttachments != null) ...[
+          const SizedBox(height: 8),
+          _accountAttachmentAction(),
+        ] else if (!_cloudSync) ...[
           const SizedBox(height: 8),
           OutlinedButton.icon(
               onPressed: _isSaving ? null : _openAttachments,
@@ -1031,31 +1036,47 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         analysis: analysis);
   }
 
+  Widget _accountAttachmentAction() => OutlinedButton.icon(
+      key: const ValueKey('account-attachments'),
+      onPressed: _isSaving || _isReloading ? null : _openAttachments,
+      icon: const Icon(Icons.attach_file),
+      label: const Text('사진·원본 파일'));
+
   Future<void> _openAttachments() async {
-    if (_isSaving) return;
-    if (!_isLocked && !await _save(showMessage: false)) return;
+    if (_isSaving || _isReloading) return;
+    if (_cloudSync && widget.accountAttachments == null) return;
+    if (!_cloudSync && !_isLocked && !await _save(showMessage: false)) return;
+    if (!mounted) return;
     try {
+      final desktop = widget.exitGuard != null;
       final plate =
           await (widget.plateRepository ?? const FilePlateRepository())
               .loadPlate(widget.experiment.id);
       if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => ExperimentAttachmentsScreen(
-                experiment: _persistedExperiment,
-                plate: plate,
-                readOnly: _persistedExperiment.isReadOnly,
-                fileStore: widget.attachmentFileStore,
-                exchange: widget.attachmentExchange,
-                onChanged: (updated) async {
-                  await widget.onChanged(updated);
-                  if (mounted) {
-                    setState(() {
-                      _persistedExperiment = updated;
-                      _lastSavedAt = updated.updatedAt;
-                    });
-                  }
-                },
-              )));
+      Widget screen(BuildContext context) => ExperimentAttachmentsScreen(
+            desktop: desktop,
+            account: widget.accountAttachments,
+            experiment: _persistedExperiment,
+            plate: plate,
+            readOnly: _persistedExperiment.isReadOnly,
+            fileStore: widget.attachmentFileStore,
+            exchange: widget.attachmentExchange,
+            onChanged: (updated) async {
+              await widget.onChanged(updated);
+              if (mounted) {
+                setState(() {
+                  _persistedExperiment = updated;
+                  _lastSavedAt = updated.updatedAt;
+                });
+              }
+            },
+          );
+      if (desktop) {
+        await showWorkspaceDialog<void>(context: context, builder: screen);
+      } else {
+        await Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: screen));
+      }
     } on Object catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -2115,7 +2136,10 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
               widget.canScheduleReminders
                   ? '시간·알림 설정은 해당 단계 시작·완료 시에도 저장됩니다.'
                   : '계정 실험은 종료 알림을 지원하지 않습니다.',
-              style: Theme.of(context).textTheme.bodySmall),
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(fontSize: 13)),
         ],
       );
 

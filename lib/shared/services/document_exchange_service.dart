@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
+
+import 'picked_bytes.dart';
 
 class ImportedTextDocument {
   const ImportedTextDocument({required this.name, required this.content});
@@ -61,20 +64,18 @@ class PlatformDocumentExchangeService implements DocumentExchangeService {
   }) async {
     final result = await FilePicker.pickFiles(
       allowMultiple: false,
+      withReadStream: kIsWeb,
       type: FileType.custom,
       allowedExtensions: allowedExtensions,
     );
-    if (result == null || result.xFiles.isEmpty) {
+    if (result == null || result.files.isEmpty) {
       return null;
     }
 
-    final file = result.xFiles.single;
-    if (maxBytes != null && await file.length() > maxBytes) {
-      throw const FormatException('선택한 파일이 지원 크기를 초과합니다.');
-    }
+    final file = result.files.single;
     return ImportedTextDocument(
       name: file.name,
-      content: await file.readAsString(),
+      content: utf8.decode(await readPickedBytes(file, maxBytes: maxBytes)),
     );
   }
 }

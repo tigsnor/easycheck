@@ -1,12 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/presentation/workspace_dialog.dart';
+import '../../../shared/presentation/workspace_motion.dart';
 import '../../../shared/services/document_exchange_service.dart';
 import '../../experiments/domain/experiment.dart';
 import '../../plates/domain/plate.dart';
 import '../data/attachment_exchange_service.dart';
 import '../data/attachment_file_store.dart';
 import '../domain/experiment_attachment.dart';
+
+String _message(Object error) => switch (error) {
+      StateError() => error.message,
+      FormatException() => error.message,
+      _ => error.toString(),
+    };
 
 class ExperimentAttachmentsScreen extends StatefulWidget {
   const ExperimentAttachmentsScreen(
@@ -15,9 +23,13 @@ class ExperimentAttachmentsScreen extends StatefulWidget {
       required this.fileStore,
       required this.exchange,
       this.plate,
+      this.account,
+      this.desktop = false,
       this.readOnly = false,
       super.key});
   final Experiment experiment;
+  final AccountAttachmentStore? account;
+  final bool desktop;
   final Plate? plate;
   final bool readOnly;
   final Future<void> Function(Experiment) onChanged;
@@ -31,6 +43,12 @@ class ExperimentAttachmentsScreen extends StatefulWidget {
 class _ExperimentAttachmentsScreenState
     extends State<ExperimentAttachmentsScreen> {
   late Experiment _experiment = widget.experiment;
+  AccountAttachments? _snapshot;
+  bool get _cloud => widget.account != null;
+  bool get _readOnly =>
+      widget.readOnly || (_cloud && (_snapshot?.readOnly ?? true));
+  List<ExperimentAttachment> get _items =>
+      _cloud ? _snapshot?.active ?? [] : _experiment.attachments;
   bool _busy = false;
   String? _error;
   Map<String, String> _fileErrors = {};
@@ -46,6 +64,20 @@ class _ExperimentAttachmentsScreenState
       _busy = true;
       _error = null;
     });
+    if (widget.account case final account?) {
+      // Only request the contents on preview or explicit original sharing.
+      try {
+        final data = await account.load();
+        if (mounted) setState(() => _snapshot = data);
+      } on Object catch (error) {
+        if (mounted) {
+          setState(() => _error = '첨부 목록을 불러오지 못했습니다. ${_message(error)}');
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     final errors = <String, String>{};
     for (final attachment in _experiment.attachments) {
       try {
@@ -62,9 +94,29 @@ class _ExperimentAttachmentsScreenState
     }
   }
 
+  Future<bool> _saveAccount(ExperimentAttachment item,
+      {AttachmentBlob? blob, bool removed = false}) async {
+    if (_busy || _readOnly) return false;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final data =
+          await widget.account!.save(item, blob: blob, removed: removed);
+      if (mounted) setState(() => _snapshot = data);
+      return true;
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = '저장하지 못했습니다. ${_message(error)}');
+      return false;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<bool> _save(
       List<ExperimentAttachment> attachments, String summary) async {
-    if (_busy || widget.readOnly) return false;
+    if (_busy || _readOnly) return false;
     setState(() {
       _busy = true;
       _error = null;
@@ -97,7 +149,7 @@ class _ExperimentAttachmentsScreenState
   }
 
   Future<void> _add(bool imageOnly) async {
-    if (_busy || widget.readOnly) return;
+    if (_busy || _readOnly) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -130,37 +182,52 @@ class _ExperimentAttachmentsScreenState
 
   Future<void> _edit(ExperimentAttachment attachment,
       {AttachmentBlob? blob}) async {
-    if (_busy || widget.readOnly) return;
-    await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        isDismissible: false,
-        enableDrag: false,
-        builder: (_) => _AttachmentEditor(
-            isNew: blob != null,
-            attachment: attachment,
-            plate: widget.plate,
-            onSave: (updated) async {
-              // Write immutable bytes first. Retrying never rewrites a valid original.
-              if (blob != null) await widget.fileStore.write(blob);
-              final saved = await _save([
-                for (final a in _experiment.attachments)
-                  if (a.id != updated.id) a,
-                updated,
-              ], '첨부 ${blob == null ? '정보 수정' : '추가'}: ${updated.fileName}');
-              if (saved) _fileErrors.remove(updated.id);
-              return saved;
-            }));
+    if (_busy || _readOnly) return;
+    Widget editor(BuildContext context) => _AttachmentEditor(
+        isNew: blob != null,
+        attachment: attachment,
+        plate: widget.plate,
+        onSave: (updated) async {
+          if (_cloud) {
+            if (!await _saveAccount(updated, blob: blob)) {
+              throw StateError(_error ?? '목록을 확인해 주세요.');
+            }
+            return true;
+          }
+          // Write immutable bytes first. Retrying never rewrites a valid original.
+          if (blob != null) await widget.fileStore.write(blob);
+          final saved = await _save([
+            for (final a in _experiment.attachments)
+              if (a.id != updated.id) a,
+            updated,
+          ], '첨부 ${blob == null ? '정보 수정' : '추가'}: ${updated.fileName}');
+          if (saved) _fileErrors.remove(updated.id);
+          return saved;
+        });
+    if (widget.desktop) {
+      await showWorkspaceDialog<void>(
+          context: context, builder: editor, maxWidth: 600, expand: false);
+    } else {
+      await showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          sheetAnimationStyle: WorkspaceMotion.sheet(context),
+          isDismissible: false,
+          enableDrag: false,
+          builder: editor);
+    }
   }
 
   Future<void> _remove(ExperimentAttachment attachment) async {
-    if (_busy || widget.readOnly) return;
+    if (_busy || _readOnly) return;
     final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
                 title: const Text('첨부를 제거할까요?'),
-                content: Text(
-                    '${attachment.fileName}\n이 실험의 첨부 목록과 이후 백업에서 제외합니다. 기기에 선택했던 원본은 변경하지 않습니다.'),
+                content: Text(_cloud
+                    ? '${attachment.fileName}\n같은 계정의 모든 기기에서 휴지통으로 이동합니다. 복원할 수 있으며 저장 용량은 유지됩니다.'
+                    : '${attachment.fileName}\n이 실험의 첨부 목록과 이후 백업에서 제외합니다. 기기에 선택했던 원본은 변경하지 않습니다.'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(context, false),
@@ -171,6 +238,10 @@ class _ExperimentAttachmentsScreenState
                       child: const Text('제거'))
                 ]));
     if (confirmed == true && mounted) {
+      if (_cloud) {
+        await _saveAccount(attachment, removed: true);
+        return;
+      }
       await _save(
           _experiment.attachments.where((a) => a.id != attachment.id).toList(),
           '첨부 제거: ${attachment.fileName}');
@@ -184,7 +255,8 @@ class _ExperimentAttachmentsScreenState
       _error = null;
     });
     try {
-      final bytes = await widget.fileStore.read(attachment);
+      final bytes = await (widget.account?.read(attachment) ??
+          widget.fileStore.read(attachment));
       if (!mounted) return;
       setState(() => _busy = false);
       await showDialog<void>(
@@ -210,7 +282,9 @@ class _ExperimentAttachmentsScreenState
                         child: const Text('닫기')),
                   ]))));
     } on Object catch (error) {
-      if (mounted) setState(() => _error = '원본을 확인하지 못했습니다: $error');
+      if (mounted) {
+        setState(() => _error = '원본을 확인하지 못했습니다. ${_message(error)}');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -227,14 +301,18 @@ class _ExperimentAttachmentsScreenState
       _error = null;
     });
     try {
-      final bytes = await widget.fileStore.read(attachment);
+      final bytes = await (widget.account?.read(attachment) ??
+          widget.fileStore.read(attachment));
+      if (!mounted) return;
       final result = await widget.exchange
           .share(name: attachment.fileName, bytes: bytes, origin: origin);
       if (mounted && result == DocumentShareStatus.unavailable) {
         setState(() => _error = '이 기기에서는 원본 공유를 사용할 수 없습니다.');
       }
     } on Object catch (error) {
-      if (mounted) setState(() => _error = '원본을 공유하지 못했습니다: $error');
+      if (mounted) {
+        setState(() => _error = '원본을 공유하지 못했습니다. ${_message(error)}');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -244,22 +322,36 @@ class _ExperimentAttachmentsScreenState
   Widget build(BuildContext context) => PopScope(
       canPop: !_busy,
       child: Scaffold(
-        appBar: AppBar(title: const Text('사진·원본 파일'), actions: [
-          IconButton(
-              tooltip: '원본 상태 다시 확인',
-              onPressed: _busy ? null : _checkFiles,
-              icon: const Icon(Icons.refresh))
-        ]),
+        appBar: AppBar(
+            automaticallyImplyLeading: !widget.desktop,
+            title: const Text('사진·원본 파일'),
+            actions: [
+              IconButton(
+                  key: const ValueKey('refresh-attachments'),
+                  tooltip: _cloud ? '첨부 목록 새로고침' : '원본 상태 다시 확인',
+                  onPressed: _busy ? null : _checkFiles,
+                  icon: const Icon(Icons.refresh)),
+              if (widget.desktop)
+                IconButton(
+                    tooltip: '닫기',
+                    onPressed: _busy ? null : () => Navigator.maybePop(context),
+                    icon: const Icon(Icons.close))
+            ]),
         body: SafeArea(
             child: ListView(padding: const EdgeInsets.all(16), children: [
           Text(_experiment.title,
               style: Theme.of(context).textTheme.titleMedium),
           Text(
-              '첨부 ${_experiment.attachments.length}개 · ${_size(_experiment.attachments.fold(0, (sum, a) => sum + a.byteLength))}'),
-          const Text(
-              '선택한 원본을 앱에 복사합니다. 파일당 10MB, 전체 실험의 첨부 원본 합계 50MB까지 지원합니다.'),
-          if (widget.readOnly) const Text('완료된 실험: 첨부 조회와 원본 공유만 가능합니다.'),
-          if (!widget.readOnly)
+              '첨부 ${_items.length}개 · ${_size(_items.fold(0, (sum, a) => sum + a.byteLength))}'),
+          if (_cloud)
+            const Text(
+                '같은 계정의 기기에서 공유됩니다. 파일당 10 MiB, 휴지통 포함 계정당 50 MiB·500개까지 보관합니다.')
+          else
+            const Text(
+                '선택한 원본을 앱에 복사합니다. 파일당 10MB, 전체 실험의 첨부 원본 합계 50MB까지 지원합니다.'),
+          if (_readOnly && (!_cloud || _snapshot != null))
+            const Text('완료된 실험: 첨부 조회와 원본 공유만 가능합니다.'),
+          if (!_readOnly)
             Wrap(spacing: 8, children: [
               FilledButton.icon(
                   key: const ValueKey('add-attachment-photo'),
@@ -279,11 +371,11 @@ class _ExperimentAttachmentsScreenState
                 child: Text(_error!,
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error))),
-          if (_experiment.attachments.isEmpty)
+          if (_items.isEmpty && !_busy && _error == null)
             const Padding(
                 padding: EdgeInsets.all(16),
                 child: Text('장비 결과 파일이나 실험 사진을 추가해 원본과 관찰 내용을 함께 보관하세요.')),
-          for (final a in _experiment.attachments)
+          for (final a in _items)
             Card(
                 child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -313,7 +405,7 @@ class _ExperimentAttachmentsScreenState
                                     onPressed:
                                         _busy ? null : () => _share(a, anchor),
                                     child: const Text('원본 공유'))),
-                            if (!widget.readOnly) ...[
+                            if (!_readOnly) ...[
                               TextButton(
                                   key: ValueKey('edit-attachment-${a.id}'),
                                   onPressed: _busy ? null : () => _edit(a),
@@ -325,6 +417,23 @@ class _ExperimentAttachmentsScreenState
                             ],
                           ]),
                         ]))),
+          if (_snapshot case final data? when data.removed.isNotEmpty) ...[
+            const Divider(),
+            Text('휴지통 · ${data.removed.length}개',
+                style: Theme.of(context).textTheme.titleMedium),
+            for (final item in data.removed)
+              ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(item.fileName),
+                  subtitle:
+                      Text('${item.targetLabel} · ${_size(item.byteLength)}'),
+                  trailing: _readOnly
+                      ? null
+                      : TextButton(
+                          key: ValueKey('restore-attachment-${item.id}'),
+                          onPressed: _busy ? null : () => _saveAccount(item),
+                          child: const Text('복원'))),
+          ]
         ])),
       ));
 }
@@ -446,8 +555,8 @@ class _AttachmentEditorState extends State<_AttachmentEditor> {
       if (mounted) await _pop();
     } on Object catch (error) {
       if (mounted) {
-        setState(
-            () => _error = '저장하지 못했습니다. 선택한 파일과 입력은 유지됩니다. 다시 시도해주세요. $error');
+        setState(() => _error =
+            '저장하지 못했습니다. 선택한 파일과 입력은 유지됩니다. 다시 시도해주세요. ${_message(error)}');
       }
     } finally {
       if (mounted) setState(() => _saving = false);

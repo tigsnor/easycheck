@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import '../attachments/data/attachment_store.dart';
+import '../attachments/domain/experiment_attachment.dart';
 import '../experiments/domain/experiment.dart';
+
+part 'cloud_attachment_store.dart';
 
 typedef CloudExperiment = ({
   String id,
@@ -254,6 +259,9 @@ class PlateCloudClient {
         // A proxy can return a non-object response.
       }
       if (response.statusCode == 404 && code == 'PGRST202') {
+        if (path.contains('lab_attachment')) {
+          throw const CloudFailure('서버에 첨부파일 동기화 SQL을 먼저 적용해 주세요.');
+        }
         if (path == 'rpc/load_lab_plate') throw const CloudPlateUnavailable();
         if (path == 'rpc/load_lab_note') throw const CloudNoteUnavailable();
         if (path == 'rpc/save_lab_note' &&
@@ -272,11 +280,24 @@ class PlateCloudClient {
       if (code == 'PT409') {
         throw CloudFailure(
             switch (path) {
+              'rpc/save_lab_attachment' =>
+                '첨부 정보 또는 실험 상태가 변경되었습니다. 목록을 새로고침해 주세요.',
               'rpc/save_lab_plate' => '다른 기기에서 이 Plate를 수정했습니다.',
               'rpc/save_lab_note' => '다른 기기에서 이 실험 노트를 수정했습니다.',
               _ => '다른 기기에서 이 well을 수정했습니다.',
             },
             conflict: true);
+      }
+      if (path == 'rpc/save_lab_attachment') {
+        if (code == 'PT413') {
+          throw const CloudFailure('휴지통 포함 계정 한도는 50 MiB, 500개입니다.');
+        }
+        if (response.statusCode == 413) {
+          throw const CloudFailure('전송 용량을 초과했습니다. 더 작은 파일을 선택해 주세요.');
+        }
+        if (code == '22023') {
+          throw const CloudFailure('파일 정보와 원본 크기, 설명 길이를 확인해 주세요.');
+        }
       }
       if (path == 'rpc/save_lab_note') {
         if (response.statusCode == 413) {

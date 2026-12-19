@@ -476,6 +476,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
       editor = ExperimentDetailScreen(
         key: ObjectKey(noteRepository),
         exitGuard: guard,
+        accountAttachments: CloudAttachmentStore(client, experiment.id),
         experiment: note,
         recovery: recovery,
         onChanged: (updated) async {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:easycheck/features/attachments/data/attachment_store.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -57,6 +58,34 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('account originals never pass through local files or note saves',
+      (tester) async {
+    final store = _AccountFiles();
+    await tester.pumpWidget(MaterialApp(
+        home: ExperimentAttachmentsScreen(
+            experiment: attachedExperiment(attachments: []),
+            account: store,
+            fileStore: files,
+            exchange: exchange,
+            onChanged: (_) async => fail('must not save the note'))));
+    await tester.pumpAndSettle();
+    await tap(tester, 'add-attachment-file');
+    await tap(tester, 'save-attachment');
+    final id = store.data.active.single.id;
+    expect(files.writes, 0);
+    await tap(tester, 'share-attachment-$id');
+    expect(exchange.sharedBytes, attachmentBlob().bytes);
+    await tap(tester, 'remove-attachment-$id');
+    await tap(tester, 'confirm-remove-attachment');
+    expect(store.data.active, isEmpty);
+    await tap(tester, 'restore-attachment-$id');
+    expect(store.data.active.single.id, id);
+    store.locked = true;
+    await tap(tester, 'refresh-attachments');
+    expect(find.byKey(const ValueKey('add-attachment-file')), findsNothing);
+    expect(find.byKey(ValueKey('share-attachment-$id')), findsOneWidget);
+  });
 
   testWidgets(
       'imports original with description and well link, edits metadata and shares exact bytes',
@@ -348,4 +377,26 @@ void main() {
     expect(repo.experiments.single.attachments.single.digest,
         attachmentBlob().digest);
   });
+}
+
+class _AccountFiles implements AccountAttachmentStore {
+  bool locked = false;
+  AccountAttachments data = (active: [], removed: [], readOnly: false);
+  late AttachmentBlob original;
+  @override
+  Future<AccountAttachments> load() async =>
+      (active: data.active, removed: data.removed, readOnly: locked);
+  @override
+  Future<Uint8List> read(ExperimentAttachment item) async => original.bytes;
+  @override
+  Future<AccountAttachments> save(ExperimentAttachment item,
+      {AttachmentBlob? blob, bool removed = false}) async {
+    if (blob != null) original = blob;
+    data = (
+      active: removed ? [] : [item],
+      removed: removed ? [item] : [],
+      readOnly: locked
+    );
+    return data;
+  }
 }
