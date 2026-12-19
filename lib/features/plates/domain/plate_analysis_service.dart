@@ -28,6 +28,12 @@ class PlateAnalysisReport {
   final Map<String, PlateAnalysisControl> controlByUnit;
 
   bool get hasResults => measuredWellCount > 0;
+
+  /// One occurrence per affected series, even when the same reason recurs.
+  List<String> get referenceWarnings => [
+        for (final item in series)
+          if (item.replicateCount > 0) ...?item.reference?.warnings,
+      ];
 }
 
 class PlateAnalysisControl {

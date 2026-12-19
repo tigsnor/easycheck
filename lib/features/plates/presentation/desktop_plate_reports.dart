@@ -184,6 +184,10 @@ class _DesktopSeriesTable extends StatelessWidget {
                 style: theme.textTheme.titleMedium
                     ?.copyWith(fontWeight: FontWeight.w700)),
           ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: AnalysisWarningSummary(report: report),
+          ),
           ColoredBox(
             color: theme.colorScheme.surfaceContainer,
             child: const ListTile(

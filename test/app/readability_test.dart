@@ -10,6 +10,7 @@ import 'package:easycheck/features/plates/presentation/widgets/plate_grid.dart';
 import 'package:easycheck/shared/presentation/save_status_indicator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../features/experiments/presentation/experiments_home_screen_test.dart'
@@ -75,7 +76,11 @@ void main() {
       expect(inputs.focusedBorder!.borderSide.width,
           greaterThan(inputs.enabledBorder!.borderSide.width));
       expect(inputs.errorBorder!.borderSide.color, theme.colorScheme.error);
-      expect(theme.textTheme.bodySmall!.fontSize, greaterThanOrEqualTo(13));
+      final mobile = width < 600;
+      expect(theme.textTheme.bodyMedium!.fontSize, mobile ? 16 : 14);
+      expect(theme.textTheme.bodyLarge!.fontSize, 16);
+      expect(theme.textTheme.bodySmall!.fontSize, mobile ? 14 : 13);
+      expect(theme.textTheme.labelMedium!.fontSize, mobile ? 14 : 13);
       final size = theme.filledButtonTheme.style!.minimumSize!.resolve({})!;
       expect(size.height, greaterThanOrEqualTo(width < 600 ? 48 : 40));
       for (final style in [
@@ -224,6 +229,56 @@ void main() {
     expect(tester.getBottomRight(error).dy, lessThan(480));
     expect(repo.experiments, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'compact results show all 96 wells and accessible warning reasons',
+      (tester) async {
+    narrow(tester);
+    final base = Plate(id: 'p', experimentId: 'e', name: 'Results');
+    final repo = plates.FakePlateRepository()
+      ..plate = base.copyWith(wells: [
+        base.wells.first.copyWith(resultValue: 0, resultUnit: 'OD'),
+        base.wells[1].copyWith(resultValue: 1, resultUnit: 'RFU'),
+        base.wells[2]
+            .copyWith(resultValue: 2, resultUnit: 'other', excluded: true),
+        ...base.wells.skip(3),
+      ]);
+    for (final large in [false, true]) {
+      await tester.pumpWidget(app(
+          PlateEditorScreen(
+              experimentId: 'e',
+              repository: repo,
+              initialResultsView: true,
+              templateRepository: plates.FakePlateTemplateRepository()),
+          large: large));
+      await tester.pumpAndSettle();
+      expect(find.text('분석 경고 4건 보기'), findsOneWidget);
+      if (!large) {
+        expect(tester.getCenter(key('plate-cells-view')).dy,
+            tester.getCenter(key('plate-results-view')).dy);
+        expect(
+            tester.getBottomRight(key('well-H12')).dy,
+            lessThanOrEqualTo(
+                tester.getBottomRight(find.byType(ListView).first).dy));
+        expect(key('well-H12').hitTestable(), findsOneWidget);
+      }
+      expect(tester.getTopLeft(key('well-A1')).dx, greaterThanOrEqualTo(0));
+      expect(tester.getBottomRight(key('well-H12')).dx, lessThanOrEqualTo(320));
+      final dot = find.descendant(of: key('well-A1'), matching: find.text('●'));
+      expect(
+          tester.renderObject<RenderParagraph>(dot).text.style!.fontSize, 12);
+      await tap(tester, key('analysis-warning-action'));
+      final summary = key('analysis-warning-summary');
+      expect(summary, findsOneWidget);
+      expect(
+          find.descendant(of: summary, matching: find.textContaining('2개 조건')),
+          findsNWidgets(2));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(summary, findsNothing);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets(

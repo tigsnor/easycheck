@@ -44,8 +44,9 @@ ThemeData buildEasyCheckTheme() {
   return base.copyWith(
     scaffoldBackgroundColor: background,
     textTheme: text.copyWith(
+      bodyMedium: text.bodyMedium?.copyWith(fontSize: 16),
       bodySmall: text.bodySmall?.copyWith(fontSize: 14, color: secondaryInk),
-      labelMedium: text.labelMedium?.copyWith(fontSize: 13),
+      labelMedium: text.labelMedium?.copyWith(fontSize: 14),
       labelSmall: text.labelSmall?.copyWith(fontSize: 13),
     ),
     appBarTheme: const AppBarTheme(

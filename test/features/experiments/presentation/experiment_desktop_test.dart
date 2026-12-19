@@ -72,6 +72,49 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final desktop in [true, false]) {
+    testWidgets(
+        'complete input still links to analysis warnings, desktop=$desktop',
+        (tester) async {
+      plates.plate = plates.plate.copyWith(wells: [
+        plates.plate.wells.first.copyWith(resultValue: 0, resultUnit: 'RFU'),
+        ...plates.plate.wells.skip(1)
+      ]);
+      if (desktop) {
+        await open(tester);
+      } else {
+        await tester.binding.setSurfaceSize(const Size(360, 780));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(MaterialApp(
+            home: ExperimentDetailScreen(
+          experiment: original,
+          reloadFromServer: () async => original,
+          plateRepository: plates,
+          onChanged: (note) async => saved.add(note),
+        )));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('결과 요약'), findsOneWidget);
+      await tab(tester, 'results');
+      expect(find.text(desktop ? '100%' : '입력 대상 1개 중 1개 완료 · 0개 남음'),
+          findsOneWidget);
+      expect(find.text('분석 경고 2건 보기'), findsOneWidget);
+      await tap(tester, key('analysis-warning-action'));
+      expect(key('analysis-warning-summary'), findsOneWidget);
+      expect(saved, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(
+          find.descendant(
+              of: key('plate-results-view'), matching: find.text('결과 입력')),
+          findsOneWidget);
+      if (!desktop) {
+        await tap(tester, key('analysis-warning-action'));
+        expect(key('analysis-warning-summary'), findsOneWidget);
+      }
+    });
+  }
+
   testWidgets(
       'mobile shares Plate reads and refreshes both tabs without losing the memo',
       (tester) async {
@@ -85,6 +128,7 @@ void main() {
     await tester.enterText(field, 'reference');
     await tab(tester, 'results');
     expect(plates.reads, 1);
+    expect(key('analysis-warning-action'), findsNothing);
     final plate = plates.plate;
     plates.plate = plate.copyWith(wells: [
       plate.wells.first.copyWith(
@@ -93,6 +137,7 @@ void main() {
     ]);
     await tap(tester, find.byTooltip('현황 다시 불러오기'));
     expect(find.text('입력 대상 1개 중 1개 완료 · 0개 남음'), findsOneWidget);
+    expect(find.text('분석 경고 2건 보기'), findsOneWidget);
     await tab(tester, 'design');
     expect(plates.reads, 2);
     expect(tester.widget<TextField>(field).decoration!.helperText,

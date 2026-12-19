@@ -72,9 +72,8 @@ class _ProtocolChangeReviewScreenState
       setState(() => _invalid = true);
       _focus.requestFocus();
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          Scrollable.ensureVisible(_reasonKey.currentContext!,
-              alignment: .1, duration: const Duration(milliseconds: 200));
+        if (_reasonKey.currentContext case final errorContext?) {
+          Scrollable.ensureVisible(errorContext, alignment: .7);
         }
       });
       return;
@@ -91,23 +90,28 @@ class _ProtocolChangeReviewScreenState
       if (widget.beforeType != widget.afterType)
         Text('유형 변경: ${widget.beforeType} → ${widget.afterType}'),
       const SizedBox(height: 12),
-      Container(
-          key: _reasonKey,
-          child: TextField(
-              key: const ValueKey('protocol-change-reason'),
-              controller: _reason,
-              focusNode: _focus,
-              autofocus: widget.desktop,
-              onChanged: (value) {
-                if (_invalid && value.trim().isNotEmpty) {
-                  setState(() => _invalid = false);
-                }
-              },
-              minLines: 2,
-              maxLines: 5,
-              decoration: InputDecoration(
-                  labelText: '변경 사유',
-                  errorText: _invalid ? '변경 사유를 입력해주세요.' : null)))
+      TextField(
+          key: const ValueKey('protocol-change-reason'),
+          controller: _reason,
+          focusNode: _focus,
+          autofocus: widget.desktop,
+          onChanged: (value) {
+            if (_invalid && value.trim().isNotEmpty) {
+              setState(() => _invalid = false);
+            }
+          },
+          minLines: 2,
+          maxLines: 5,
+          decoration: InputDecoration(
+              labelText: '변경 사유',
+              error: _invalid
+                  ? Text('변경 사유를 입력해주세요.',
+                      key: _reasonKey,
+                      style: Theme.of(context)
+                              .inputDecorationTheme
+                              .errorStyle ??
+                          TextStyle(color: Theme.of(context).colorScheme.error))
+                  : null))
     ];
     return PopScope(
         canPop: _allowPop,

@@ -519,11 +519,8 @@ extension _DesktopPlate on _PlateEditorScreenState {
 class _PlateChecks {
   _PlateChecks(this.plate)
       : validation = const PlateValidationService().validate(plate),
-        analysisWarnings = [
-          for (final series
-              in const PlateAnalysisService().analyze(plate).series)
-            if (series.replicateCount > 0) ...?series.reference?.warnings,
-        ];
+        analysisWarnings =
+            const PlateAnalysisService().analyze(plate).referenceWarnings;
   final Plate plate;
   final PlateValidationReport validation;
   final List<String> analysisWarnings;

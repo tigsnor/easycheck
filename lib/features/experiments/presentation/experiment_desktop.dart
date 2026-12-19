@@ -120,7 +120,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                     : _plateActionLabel('96-well Plate'),
                 Icons.grid_on_outlined,
                 3),
-            tab('results', '결과', Icons.bar_chart, 2),
+            tab('results', '결과 요약', Icons.bar_chart, 2),
           ]),
     );
     final heading = Row(children: [
@@ -337,9 +337,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
           ),
           OutlinedButton.icon(
             key: const ValueKey('open-result-analysis'),
-            onPressed: _isSaving
-                ? null
-                : () => _saveAndOpenPlate(analysis: true, results: true),
+            onPressed: _openNoteAnalysis,
             icon: const Icon(Icons.analytics_outlined),
             label: const Text('분석·내보내기'),
           ),
@@ -381,6 +379,8 @@ extension _DesktopNote on _ExperimentDetailScreenState {
       if (p != null)
         Text(
             '미입력 ${p.target - p.entered}칸   ·   분석 제외 ${p.excluded}칸   ·   미사용 ${p.unused}칸'),
+      if (plate != null && p != null && p.entered > 0)
+        AnalysisWarningAction(plate: plate, onPressed: _openNoteAnalysis),
       if (_section != 2)
         Align(
             alignment: Alignment.centerRight,

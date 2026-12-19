@@ -26,6 +26,8 @@ ThemeData _desktopTheme(ThemeData base) {
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
     ),
     textTheme: base.textTheme.copyWith(
+      bodyMedium: base.textTheme.bodyMedium?.copyWith(fontSize: 14),
+      labelMedium: base.textTheme.labelMedium?.copyWith(fontSize: 13),
       bodySmall: base.textTheme.bodySmall?.copyWith(fontSize: 13),
       titleLarge: base.textTheme.titleLarge
           ?.copyWith(fontSize: 20, fontWeight: FontWeight.w700),

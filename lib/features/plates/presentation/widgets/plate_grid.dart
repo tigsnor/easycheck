@@ -34,6 +34,7 @@ class PlateGrid extends StatefulWidget {
     required this.onRectangleSelected,
     this.initialResultsView = false,
     this.missingResultAction,
+    this.analysisWarningAction,
     this.roundControls,
     this.desktop = false,
     this.selectionLocked = false,
@@ -57,6 +58,7 @@ class PlateGrid extends StatefulWidget {
   final void Function(WellPosition start, WellPosition end) onRectangleSelected;
   final bool initialResultsView;
   final Widget? missingResultAction;
+  final Widget? analysisWarningAction;
   final Widget? roundControls;
 
   /// Uses a bounded workspace and keeps the grid and header controls visible.
@@ -374,55 +376,38 @@ class _PlateGridState extends State<PlateGrid> {
     final progress = plate.resultProgress;
     final units = _resultUnits;
     final fit = widget.requestedCellSize == null;
+    final compact = MediaQuery.sizeOf(context).width <
+        MediaQuery.textScalerOf(context).scale(370);
+    Widget viewChip(PlateView view, String label, IconData icon) => ChoiceChip(
+          key: ValueKey('plate-${view.name}-view'),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          labelPadding: const EdgeInsets.symmetric(horizontal: 2),
+          label: Text(label),
+          avatar: compact || view == _currentView ? null : Icon(icon, size: 18),
+          selected: view == _currentView,
+          onSelected: (_) => _changeView(view),
+        );
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding:
+            EdgeInsets.symmetric(horizontal: 14, vertical: compact ? 8 : 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 8, children: [
-            ChoiceChip(
-              key: const ValueKey('plate-cells-view'),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-              label: const Text('세포'),
-              avatar: const Icon(Icons.biotech_outlined, size: 18),
-              selected: _showCells,
-              onSelected: (_) => _changeView(PlateView.cells),
-            ),
-            ChoiceChip(
-              key: const ValueKey('plate-medium-view'),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-              label: const Text('배지'),
-              avatar: const Icon(Icons.science_outlined, size: 18),
-              selected: _currentView == PlateView.medium,
-              onSelected: (_) => _changeView(PlateView.medium),
-            ),
-            ChoiceChip(
-              key: const ValueKey('plate-results-view'),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-              label: const Text('결과'),
-              avatar: const Icon(Icons.fact_check_outlined, size: 18),
-              selected: _showResults,
-              onSelected: (_) => _changeView(PlateView.results),
-            ),
+            viewChip(PlateView.cells, '세포', Icons.biotech_outlined),
+            viewChip(PlateView.medium, '배지', Icons.science_outlined),
+            viewChip(PlateView.results, '결과 입력', Icons.fact_check_outlined),
           ]),
           if (_showResults) ...[
             if (widget.roundControls case final controls?) controls,
             const SizedBox(height: 6),
             Text(
-                '입력 대상 ${progress.target}개 중 ${progress.entered}개 완료 · ${progress.target - progress.entered}개 남음',
-                key: const ValueKey('plate-results-progress')),
-            Text('분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개'),
+                compact
+                    ? '입력 ${progress.entered}/${progress.target} · 남은 칸 ${progress.target - progress.entered}'
+                    : '입력 대상 ${progress.target}개 중 ${progress.entered}개 완료 · ${progress.target - progress.entered}개 남음',
+                key: const ValueKey('plate-results-progress'),
+                style: compact ? Theme.of(context).textTheme.bodySmall : null),
+            if (widget.analysisWarningAction case final action?) action,
             if (widget.missingResultAction case final action?) action,
-            if (fit) const Text('전체 보기: ● 입력됨 / — 미입력 / × 제외 / · 빈 well'),
-            if (units.isNotEmpty)
-              Text(
-                  "${units.length > 1 ? '단위 혼합' : '결과 단위'}: ${units.join(' · ')}"),
-            Text(_selectedResultUnit == null
-                ? '격자는 반올림 표시 · 칸을 눌러 원값 확인'
-                : '반올림 표시 · 밑줄은 선택한 칸과 같은 단위'),
-            const SizedBox(height: 6),
           ],
           Row(children: [
             Expanded(
@@ -434,11 +419,13 @@ class _PlateGridState extends State<PlateGrid> {
             ..._zoomButtons(),
           ]),
           Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: EdgeInsets.only(bottom: compact ? 0 : 8),
               child: Row(children: [
                 Expanded(
                     child: Text(
-                        fit ? '길게 누르고 끌어 범위 선택' : '길게 누르고 끌어 범위 선택\n밀어서 이동',
+                        fit
+                            ? (compact ? '길게 눌러 끌기' : '길게 누르고 끌어 범위 선택')
+                            : '길게 누르고 끌어 범위 선택\n밀어서 이동',
                         key: const ValueKey('plate-interaction-hint'),
                         style: Theme.of(context).textTheme.bodySmall)),
                 TextButton.icon(
@@ -448,6 +435,29 @@ class _PlateGridState extends State<PlateGrid> {
                     icon: const Icon(Icons.my_location_outlined, size: 18)),
               ])),
           LayoutBuilder(builder: _table),
+          if (_showResults) ...[
+            const SizedBox(height: 8),
+            Text('분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개',
+                style: Theme.of(context).textTheme.bodySmall),
+            if (fit)
+              DefaultTextStyle(
+                style: Theme.of(context).textTheme.bodySmall!,
+                child: const Wrap(spacing: 8, children: [
+                  Text('● 입력됨'),
+                  Text('— 미입력'),
+                  Text('× 제외'),
+                  Text('· 미사용'),
+                ]),
+              ),
+            if (units.isNotEmpty)
+              Text(
+                  "${units.length > 1 ? '단위 혼합' : '결과 단위'}: ${units.join(' · ')}"),
+            Text(
+                _selectedResultUnit == null
+                    ? '반올림 표시 · 탭하여 원값 확인'
+                    : '반올림 표시 · 밑줄은 같은 단위',
+                style: Theme.of(context).textTheme.bodySmall),
+          ],
           if (widget.plate.wells.any((w) => w.hasMemo)) _memoLegend(),
           if (!_showResults) _conditionLegend(),
         ]),
@@ -567,7 +577,7 @@ class _PlateGridState extends State<PlateGrid> {
                                 child: Text(switch (view) {
                                   PlateView.cells => '세포',
                                   PlateView.medium => '배지',
-                                  PlateView.results => '결과',
+                                  PlateView.results => '결과 입력',
                                 }),
                               ),
                             ),
@@ -714,7 +724,9 @@ class _PlateGridState extends State<PlateGrid> {
       _cellSize = (pitch - _spacing) *
           PlateEditorController.desktopZoomFactor(widget.requestedCellSize);
     } else {
-      _spacing = _defaultSpacing;
+      _spacing = fit
+          ? math.min(_defaultSpacing, constraints.maxWidth / columns * .18)
+          : _defaultSpacing;
       final fitSize =
           (constraints.maxWidth - _spacing * (columns - 1)) / columns;
       final scale =
@@ -1073,7 +1085,7 @@ class _PlateGridState extends State<PlateGrid> {
                               fontSize: widget.desktop
                                   ? 13
                                   : size < 40
-                                      ? 10
+                                      ? 12
                                       : 14,
                               fontWeight: FontWeight.w800))))),
         ),
@@ -1402,7 +1414,7 @@ class _WellCell extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                            fontSize: large ? (size >= 64 ? 14 : 12) : 8,
+                            fontSize: size >= 64 ? 14 : 12,
                             height: 1.15,
                             fontWeight: FontWeight.w600,
                             color: foreground),
@@ -1418,7 +1430,9 @@ class _WellCell extends StatelessWidget {
                             : markEmpty
                                 ? Icon(Icons.check_rounded,
                                     color: colors.onPrimary, size: size - 4)
-                                : Text(content)),
+                                : FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(content))),
                   ),
                 )),
     );

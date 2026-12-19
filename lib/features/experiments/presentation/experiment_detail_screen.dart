@@ -39,6 +39,7 @@ import '../../plates/data/plate_repository.dart';
 import '../../plates/domain/plate.dart';
 import '../../plates/templates/data/plate_template_repository.dart';
 import '../../plates/presentation/plate_editor_screen.dart';
+import '../../plates/presentation/widgets/analysis_warnings.dart';
 import '../data/experiment_repository.dart';
 import '../domain/experiment.dart';
 
@@ -360,7 +361,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             NavigationDestination(
                 key: ValueKey('experiment-section-results'),
                 icon: Icon(Icons.analytics_outlined),
-                label: '결과'),
+                label: '결과 요약'),
           ],
         ),
         body: SafeArea(
@@ -744,6 +745,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             label: const Text('결과 확인으로 이동')),
       ];
 
+  VoidCallback? get _openNoteAnalysis =>
+      _isSaving || _isReloading || _hasServerConflict
+          ? null
+          : () => _saveAndOpenPlate(analysis: true, results: true);
+
   List<Widget> _resultsContent() => [
         if (_hasUnsavedChanges) ...[
           _plateSaveHint,
@@ -752,6 +758,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         ExperimentResultSummary(
           plate: _readSummary,
           onRefresh: _refreshSummary,
+          onOpenAnalysis: _openNoteAnalysis,
           onFillMissing: _isLocked || _isSaving ? null : _fillMissingResults,
         ),
         const SizedBox(height: 12),
@@ -764,9 +771,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         const SizedBox(height: 8),
         OutlinedButton.icon(
           key: const ValueKey('open-result-analysis'),
-          onPressed: _isSaving
-              ? null
-              : () => _saveAndOpenPlate(analysis: true, results: true),
+          onPressed: _openNoteAnalysis,
           icon: const Icon(Icons.analytics_outlined),
           label: const Text('분석·내보내기'),
         ),

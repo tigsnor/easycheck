@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 
 import '../../../plates/domain/plate.dart';
 import '../../../plates/domain/well.dart';
+import '../../../plates/presentation/widgets/analysis_warnings.dart';
 
 class ExperimentResultSummary extends StatelessWidget {
   const ExperimentResultSummary(
       {super.key,
       required this.plate,
       required this.onRefresh,
+      required this.onOpenAnalysis,
       this.onFillMissing});
   final VoidCallback? onFillMissing;
+  final VoidCallback? onOpenAnalysis;
   final Future<Plate?> plate;
   final VoidCallback onRefresh;
 
@@ -65,6 +68,9 @@ class ExperimentResultSummary extends StatelessWidget {
                           minHeight: 6,
                           borderRadius: BorderRadius.circular(4),
                         ),
+                      if (plate != null && progress.entered > 0)
+                        AnalysisWarningAction(
+                            plate: plate, onPressed: onOpenAnalysis),
                       if (missing.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         if (missing.length <= 6)

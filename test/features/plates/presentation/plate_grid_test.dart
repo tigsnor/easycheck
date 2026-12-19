@@ -36,7 +36,8 @@ void main() {
       ValueChanged<WellPosition>? onRangeSelect}) async {
     await tester.pumpWidget(MaterialApp(
         home: MediaQuery(
-      data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+      data: MediaQueryData.fromView(tester.view)
+          .copyWith(textScaler: TextScaler.linear(textScale)),
       child: Scaffold(
           body: SingleChildScrollView(
               child: PlateGrid(
@@ -102,6 +103,18 @@ void main() {
     }
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('A5 well.*빈 well')), findsOneWidget);
+  });
+
+  testWidgets('short progress label retains zero and missing counts on phones',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.reset);
+    await showGrid(tester, cellSize: null);
+    await tester.tap(find.byKey(const ValueKey('plate-results-view')));
+    await tester.pumpAndSettle();
+    expect(find.text('입력 1/2 · 남은 칸 1'), findsOneWidget);
+    expect(find.text('분석 제외 2개 · 미사용 92개'), findsOneWidget);
   });
 
   testWidgets(

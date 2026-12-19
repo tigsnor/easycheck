@@ -103,13 +103,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsOneWidget);
     expect(find.text('기준 경고 2건'), findsOneWidget);
+    final summary = key('analysis-warning-summary');
+    expect(within('analysis-warning-summary', '분석 경고 2건'), findsOneWidget);
+    expect(
+        find.descendant(of: summary, matching: find.textContaining('보정 없이 원값')),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: summary, matching: find.textContaining('정규화하지 않습니다')),
+        findsOneWidget);
+    expect(tester.getBottomLeft(summary).dy,
+        lessThan(tester.getTopLeft(find.text('실험군 · 조건')).dy));
     expect(tester.getCenter(find.text('농도별 차트')).dx,
         greaterThan(tester.getCenter(find.text('실험군 · 조건')).dx));
     expect(find.text('CV (%)'), findsOneWidget);
     await tester.tap(key('analysis-series-0'));
     await tester.pumpAndSettle();
     expect(find.text('평균 · 2'), findsOneWidget);
-    expect(find.textContaining('Control 기준 없음'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: key('analysis-series-0'),
+            matching: find.textContaining('Control 기준 없음')),
+        findsOneWidget);
     await tester.tap(key('edit-reference-g-OD'));
     await tester.pumpAndSettle();
     expect(find.text('분석 기준 설정'), findsOneWidget);

@@ -12,6 +12,7 @@ import '../domain/cell_condition.dart';
 import 'widgets/cell_condition_sheet.dart';
 
 import 'widgets/analysis_reference_sheet.dart';
+import 'widgets/analysis_warnings.dart';
 import 'widgets/plate_grid.dart';
 import 'widgets/round_comparison.dart';
 import 'widgets/desktop_result_form.dart';
@@ -465,6 +466,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     final plate = _plate;
 
     if (_desktop) return _desktopEditor(plate);
+    final short = MediaQuery.sizeOf(context).height < 800;
     return PopScope(
       canPop:
           _allowPop || (!_reviewingDraft && !_isSaving && _failedPlate == null),
@@ -473,6 +475,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
+          titleSpacing: MediaQuery.sizeOf(context).width < 370 ? 4 : null,
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -533,7 +536,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                       ? const Center(child: CircularProgressIndicator())
                       : ListView(
                           controller: _mobileScroll,
-                          padding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
+                          padding:
+                              EdgeInsets.fromLTRB(20, short ? 4 : 20, 20, 96),
                           children: [
                             ..._notices(),
                             _PlateWorkspaceIntro(
@@ -541,9 +545,13 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                               report: _plateValidationService.validate(plate),
                               onOpenOverview: _showPlateOverview,
                             ),
-                            const SizedBox(height: 18),
+                            SizedBox(height: short ? 4 : 18),
                             PlateGrid(
                               roundControls: _roundControls(plate),
+                              analysisWarningAction: AnalysisWarningAction(
+                                plate: plate,
+                                onPressed: _locked ? null : _showPlateAnalysis,
+                              ),
                               missingResultAction:
                                   _editorController.view == PlateView.results
                                       ? _missingResultAction(plate)
@@ -1365,6 +1373,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             if (picker != null) picker,
             const Text(
                 '세포·배지·용매 조건과 결과 단위가 같은 well끼리 분석합니다. 배지·용매 미지정은 조건 일치를 보장하지 않습니다.'),
+            AnalysisWarningSummary(report: report),
             ...referenceActions,
             const SizedBox(height: 12),
             _PlateAnalysisCard(
@@ -4114,7 +4123,7 @@ class _PlateContextActionBar extends StatelessWidget {
                           : '${switch (view) {
                               PlateView.cells => '세포',
                               PlateView.medium => '배지',
-                              PlateView.results => '결과'
+                              PlateView.results => '결과 입력'
                             }} 작업 · well을 선택하세요',
                       style: Theme.of(
                         context,
