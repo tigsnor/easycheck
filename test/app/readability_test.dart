@@ -77,8 +77,12 @@ void main() {
           greaterThan(inputs.enabledBorder!.borderSide.width));
       expect(inputs.errorBorder!.borderSide.color, theme.colorScheme.error);
       final mobile = width < 600;
-      expect(theme.textTheme.bodyMedium!.fontSize, mobile ? 16 : 14);
+      expect(theme.textTheme.bodyMedium!.fontSize, mobile ? 15 : 14);
       expect(theme.textTheme.bodyLarge!.fontSize, 16);
+      expect(theme.textTheme.titleLarge!.fontSize, mobile ? 18 : 20);
+      if (mobile) {
+        expect(theme.appBarTheme.titleTextStyle!.fontSize, 20);
+      }
       expect(theme.textTheme.bodySmall!.fontSize, mobile ? 14 : 13);
       expect(theme.textTheme.labelMedium!.fontSize, mobile ? 14 : 13);
       final size = theme.filledButtonTheme.style!.minimumSize!.resolve({})!;

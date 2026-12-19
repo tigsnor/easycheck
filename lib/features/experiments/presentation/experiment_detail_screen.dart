@@ -372,7 +372,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                   controller: _mobileScroll,
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
                   children: [
                     ..._notices(),
                     if (_section != 0) ...[
@@ -642,9 +642,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         TextField(
           controller: _titleController,
           enabled: _editingEnabled,
-          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
+          style: Theme.of(context).textTheme.titleLarge,
           decoration: InputDecoration(
             border: InputBorder.none,
             hintText: '실험 제목',
@@ -1831,7 +1829,7 @@ class _SaveScope extends StatelessWidget {
     final colors = theme.colorScheme;
     return DefaultTextStyle(
       style:
-          theme.textTheme.bodyMedium!.copyWith(color: colors.onSurfaceVariant),
+          theme.textTheme.bodySmall!.copyWith(color: colors.onSurfaceVariant),
       child: Wrap(spacing: 8, runSpacing: 2, children: [
         Text(label,
             style: TextStyle(
@@ -2170,19 +2168,19 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
                 children: [
-                  Expanded(
-                    child: Text(
-                      '실험 실행 체크리스트',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                          ),
-                    ),
-                  ),
-                  Flexible(
-                      child: Text(
-                          '$completedCount/${tasks.length} 완료${skippedCount == 0 ? '' : ' · $skippedCount 생략'}')),
+                  Text('실행 체크리스트',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                  Text(
+                      '$completedCount/${tasks.length} 완료${skippedCount == 0 ? '' : ' · $skippedCount 생략'}',
+                      style: Theme.of(context).textTheme.bodySmall),
                 ],
               ),
             ),
@@ -2340,13 +2338,6 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
                   _deadlineLabel(widget.tasks[index]),
                   _executionMetadataLabel(widget.tasks[index]),
                   widget.recordStatus(widget.tasks[index]),
-                  _executionActions(index, 'focused'),
-                  TextButton(
-                      key: ValueKey(
-                          'focused-task-time-${widget.tasks[index].id}'),
-                      onPressed:
-                          widget.enabled ? () => _configureTimer(index) : null,
-                      child: const Text('예정 시간 설정')),
                   if (!widget.tasks[index].isFinished &&
                       widget.tasks[index].startedAt != null)
                     _runningLabel(widget.tasks[index])!,
@@ -2364,6 +2355,13 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
                             ? '시작하고 저장'
                             : '완료하고 저장')),
                   ],
+                  _executionActions(index, 'focused'),
+                  TextButton(
+                      key: ValueKey(
+                          'focused-task-time-${widget.tasks[index].id}'),
+                      onPressed:
+                          widget.enabled ? () => _configureTimer(index) : null,
+                      child: const Text('예정 시간 설정')),
                 ])),
     ];
   }

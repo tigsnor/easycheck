@@ -44,7 +44,9 @@ ThemeData buildEasyCheckTheme() {
   return base.copyWith(
     scaffoldBackgroundColor: background,
     textTheme: text.copyWith(
-      bodyMedium: text.bodyMedium?.copyWith(fontSize: 16),
+      titleLarge:
+          text.titleLarge?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
+      bodyMedium: text.bodyMedium?.copyWith(fontSize: 15),
       bodySmall: text.bodySmall?.copyWith(fontSize: 14, color: secondaryInk),
       labelMedium: text.labelMedium?.copyWith(fontSize: 14),
       labelSmall: text.labelSmall?.copyWith(fontSize: 13),
@@ -55,7 +57,7 @@ ThemeData buildEasyCheckTheme() {
       elevation: 0,
       centerTitle: false,
       titleTextStyle:
-          TextStyle(color: ink, fontSize: 24, fontWeight: FontWeight.w700),
+          TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.w700),
     ),
     cardTheme: const CardThemeData(color: Colors.white),
     dialogTheme: const DialogThemeData(backgroundColor: Colors.white),

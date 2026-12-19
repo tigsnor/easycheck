@@ -62,7 +62,7 @@ class SaveStatusIndicator extends StatelessWidget {
               key: const ValueKey('save-status-label'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: color,
                     fontWeight: FontWeight.w700,
                   ),

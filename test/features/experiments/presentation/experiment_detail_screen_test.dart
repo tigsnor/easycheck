@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:easycheck/app/theme.dart';
 import 'package:easycheck/features/experiments/data/experiment_repository.dart';
 import 'package:easycheck/features/experiments/domain/experiment.dart';
 import 'package:easycheck/features/experiments/presentation/experiment_detail_screen.dart';
@@ -6,6 +7,39 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('long mobile title leaves the primary task action visible',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.reset);
+    final note = Experiment(
+        id: 'narrow',
+        tasks: const [ExperimentTask(id: 'first', title: '실험 준비')],
+        title: '공동 프로젝트 주간 측정 데이터 확인 및 장비 비교 기록 · 1차',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildEasyCheckTheme(),
+        home: ExperimentDetailScreen(
+            experiment: note,
+            reloadFromServer: () async => note,
+            onChanged: (_) async {})));
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const ValueKey('experiment-section-execution')));
+    await tester.pumpAndSettle();
+    final start = find.text('시작하고 저장');
+    expect(start.hitTestable(), findsOneWidget);
+    expect(
+        tester
+            .getBottomLeft(find.ancestor(
+                of: start,
+                matching: find.byWidgetPredicate((w) => w is FilledButton)))
+            .dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(NavigationBar)).dy));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('retrying after reverting a failed account edit clears the error',
       (tester) async {
     final original = Experiment(
@@ -354,7 +388,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const PageStorageKey('all-experiment-tasks')));
     await tester.pumpAndSettle();
-    expect(find.text('실험 실행 체크리스트'), findsOneWidget);
+    expect(find.text('실행 체크리스트'), findsOneWidget);
     expect(find.text('0/7 완료'), findsOneWidget);
 
     final taskTitle = find.byKey(const ValueKey('task-title-default-0'));

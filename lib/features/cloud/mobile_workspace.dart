@@ -70,7 +70,7 @@ class _MobileWorkspace extends StatelessWidget {
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
       itemCount: 1 + items.length,
       itemBuilder: (context, index) {
         if (index == 0) {
@@ -88,13 +88,15 @@ class _MobileWorkspace extends StatelessWidget {
               spacing: 8,
               runSpacing: 4,
               children: [
-                Text(item.title, style: theme.textTheme.titleMedium),
+                Text(item.title,
+                    style: theme.textTheme.titleMedium?.copyWith(fontSize: 15)),
                 if (item.status case final status?)
                   ExperimentStatusBadge(status),
               ],
             ),
             subtitle: Text(_experimentSubtitle(item),
-                style: theme.textTheme.bodySmall),
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             trailing: const Icon(Icons.chevron_right),
             onTap: busy ? null : () => onOpen(item),
           ),
@@ -118,12 +120,12 @@ class _MobileWorkspace extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall)),
         ]),
-        const SizedBox(height: 22),
+        const SizedBox(height: 12),
         Row(children: [
           Expanded(
               child: Text('내 실험',
-                  style: theme.textTheme.headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.w700))),
+                  style: theme.textTheme.titleLarge
+                      ?.copyWith(fontSize: 20, fontWeight: FontWeight.w700))),
           IconButton(
             onPressed: busy ? null : onRefresh,
             tooltip: '실험 목록 새로고침',
