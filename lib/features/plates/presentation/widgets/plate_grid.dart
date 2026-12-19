@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../../shared/models/well_position.dart';
 import '../../../../shared/presentation/observation_editor.dart'
     show observationMarkerColor;
@@ -948,7 +949,9 @@ class _PlateGridState extends State<PlateGrid> {
     final target = _wellKeys[position]?.currentContext;
     if (target != null && target.mounted) {
       await Scrollable.ensureVisible(target,
-          duration: const Duration(milliseconds: 200), alignment: .5);
+          duration: WorkspaceMotion.duration(
+              context, const Duration(milliseconds: 200)),
+          alignment: .5);
     }
     if (!mounted) return;
     // Reveal the entire table last so centering a distant well cannot scroll
@@ -956,7 +959,9 @@ class _PlateGridState extends State<PlateGrid> {
     final table = _tableKey.currentContext;
     if (table != null && table.mounted) {
       await Scrollable.ensureVisible(table,
-          duration: const Duration(milliseconds: 200), alignment: 0);
+          duration: WorkspaceMotion.duration(
+              context, const Duration(milliseconds: 200)),
+          alignment: 0);
     }
   }
 

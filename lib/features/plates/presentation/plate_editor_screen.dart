@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../shared/presentation/workspace_motion.dart';
 import '../domain/group_concentrations.dart';
 import '../../../shared/data/draft_journal.dart';
 import '../domain/plate_recovery.dart';
@@ -1168,6 +1169,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     }
     return showModalBottomSheet<T>(
       context: context,
+      sheetAnimationStyle: WorkspaceMotion.sheet(context),
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: !editing,
@@ -1200,6 +1202,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     }
     await showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: WorkspaceMotion.sheet(context),
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
@@ -1234,6 +1237,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     }
     await showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: WorkspaceMotion.sheet(context),
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
@@ -1818,6 +1822,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     final positions = {..._selectedPositions};
     final draft = await showModalBottomSheet<CellConditionDraft>(
       context: context,
+      sheetAnimationStyle: WorkspaceMotion.sheet(context),
       isScrollControlled: true,
       useSafeArea: true,
       isDismissible: false,
@@ -1857,6 +1862,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     final positions = {..._selectedPositions};
     final draft = await showModalBottomSheet<AssayConditionDraft>(
       context: context,
+      sheetAnimationStyle: WorkspaceMotion.sheet(context),
       isScrollControlled: true,
       useSafeArea: true,
       isDismissible: false,
@@ -2164,9 +2170,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _failedPlate != null && _mobileScroll.hasClients) {
-          _mobileScroll.animateTo(0,
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOut);
+          WorkspaceMotion.revealStart(context, _mobileScroll);
         }
       });
       return false;
@@ -2284,6 +2288,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     }
     await showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: WorkspaceMotion.sheet(context),
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
@@ -2761,6 +2766,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
     }
     await showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: WorkspaceMotion.sheet(context),
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => FractionallySizedBox(
@@ -4109,85 +4115,90 @@ class _PlateContextActionBar extends StatelessWidget {
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Row(children: [
-                    Expanded(
-                        child: Text(
-                      hasSelection
-                          ? '$selectedCount개 well 선택됨 · $selectionLabel'
-                          : '${switch (view) {
-                              PlateView.cells => '세포',
-                              PlateView.medium => '배지',
-                              PlateView.results => '결과 입력'
-                            }} 작업 · well을 선택하세요',
-                      style: Theme.of(
-                        context,
-                      )
-                          .textTheme
-                          .labelLarge
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    )),
-                    if (observationAction case final action?) action,
-                    if (onRestoreSelection != null)
-                      IconButton(
-                          tooltip: '직전 선택 복구',
-                          onPressed: isSaving ? null : onRestoreSelection,
-                          icon: const Icon(Icons.restore)),
-                    if (hasSelection)
-                      IconButton(
-                          key: const ValueKey('clear-selection-action'),
-                          tooltip: '선택 해제',
-                          onPressed: isSaving ? null : onClearSelection,
-                          icon: const Icon(Icons.deselect)),
-                  ])),
-              if (resultWell case final well?) _ResultReadout(well),
-              const SizedBox(height: 6),
-              Row(
-                key: ValueKey('plate-actions-${view.name}'),
+          child: WorkspaceFeedback(
+              change: (view, selectionLabel),
+              enabled: selectedCount <= 1,
+              duration: WorkspaceMotion.selection,
+              highlight: true,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (compact) ...[
-                    Expanded(child: primary),
-                    Expanded(child: secondary),
-                  ] else
-                    Expanded(
-                        child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(children: [primary, secondary, ...more]),
-                    )),
-                  PopupMenuButton<_ContextActionButton>(
-                    key: const ValueKey('plate-selection-more'),
-                    tooltip: '선택 작업 더보기',
-                    onSelected: (action) => action.onPressed?.call(),
-                    itemBuilder: (context) => [
-                      for (final action in more)
-                        PopupMenuItem(
-                          value: action,
-                          enabled: action.onPressed != null,
-                          child: Row(children: [
-                            Icon(action.icon, size: 20),
-                            const SizedBox(width: 12),
-                            Flexible(child: Text(action.label)),
-                          ]),
-                        ),
-                    ],
-                    child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: ConstrainedBox(
-                          constraints:
-                              const BoxConstraints(minHeight: 48, minWidth: 48),
-                          child:
-                              const Center(widthFactor: 1, child: Text('더보기')),
+                  Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(children: [
+                        Expanded(
+                            child: Text(
+                          hasSelection
+                              ? '$selectedCount개 well 선택됨 · $selectionLabel'
+                              : '${switch (view) {
+                                  PlateView.cells => '세포',
+                                  PlateView.medium => '배지',
+                                  PlateView.results => '결과 입력'
+                                }} 작업 · well을 선택하세요',
+                          style: Theme.of(
+                            context,
+                          )
+                              .textTheme
+                              .labelLarge
+                              ?.copyWith(fontWeight: FontWeight.w700),
                         )),
+                        if (observationAction case final action?) action,
+                        if (onRestoreSelection != null)
+                          IconButton(
+                              tooltip: '직전 선택 복구',
+                              onPressed: isSaving ? null : onRestoreSelection,
+                              icon: const Icon(Icons.restore)),
+                        if (hasSelection)
+                          IconButton(
+                              key: const ValueKey('clear-selection-action'),
+                              tooltip: '선택 해제',
+                              onPressed: isSaving ? null : onClearSelection,
+                              icon: const Icon(Icons.deselect)),
+                      ])),
+                  if (resultWell case final well?) _ResultReadout(well),
+                  const SizedBox(height: 6),
+                  Row(
+                    key: ValueKey('plate-actions-${view.name}'),
+                    children: [
+                      if (compact) ...[
+                        Expanded(child: primary),
+                        Expanded(child: secondary),
+                      ] else
+                        Expanded(
+                            child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(children: [primary, secondary, ...more]),
+                        )),
+                      PopupMenuButton<_ContextActionButton>(
+                        key: const ValueKey('plate-selection-more'),
+                        tooltip: '선택 작업 더보기',
+                        onSelected: (action) => action.onPressed?.call(),
+                        itemBuilder: (context) => [
+                          for (final action in more)
+                            PopupMenuItem(
+                              value: action,
+                              enabled: action.onPressed != null,
+                              child: Row(children: [
+                                Icon(action.icon, size: 20),
+                                const SizedBox(width: 12),
+                                Flexible(child: Text(action.label)),
+                              ]),
+                            ),
+                        ],
+                        child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                  minHeight: 48, minWidth: 48),
+                              child: const Center(
+                                  widthFactor: 1, child: Text('더보기')),
+                            )),
+                      ),
+                    ],
                   ),
                 ],
-              ),
-            ],
-          ),
+              )),
         ),
       ),
     );
@@ -4425,7 +4436,9 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
         final field = _exclusionField.currentContext;
         if (field != null) {
           Scrollable.ensureVisible(field,
-              alignment: .1, duration: const Duration(milliseconds: 200));
+              alignment: .1,
+              duration: WorkspaceMotion.duration(
+                  context, const Duration(milliseconds: 200)));
         }
       });
       return;

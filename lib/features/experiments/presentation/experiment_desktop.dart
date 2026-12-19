@@ -35,7 +35,8 @@ extension _DesktopNote on _ExperimentDetailScreenState {
               // Reuse the read while typing and changing note tabs. Leaving
               // the Plate, a manual refresh or a note reload invalidates it.
               future: _readSummary,
-              builder: (context, snapshot) => _noteBody(snapshot),
+              builder: (context, snapshot) => WorkspaceFeedback(
+                  change: _section, child: _noteBody(snapshot)),
             ),
           ),
         ],
@@ -68,7 +69,10 @@ extension _DesktopNote on _ExperimentDetailScreenState {
       final color = selected ? colors.primary : colors.onSurfaceVariant;
       final button = Semantics(
         selected: selected,
-        child: DecoratedBox(
+        child: AnimatedContainer(
+          duration:
+              WorkspaceMotion.duration(context, WorkspaceMotion.confirmation),
+          curve: Curves.easeOut,
           decoration: BoxDecoration(
             border: Border(
                 bottom: BorderSide(
@@ -527,8 +531,12 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       const Text('실행 단계', style: _noteHeading),
-                      _NoteBadge(
-                          '$completed / ${tasks.length} 완료${skipped == 0 ? '' : ' · $skipped 생략'}'),
+                      WorkspaceFeedback(
+                          change: (completed, skipped),
+                          highlight: true,
+                          duration: WorkspaceMotion.task,
+                          child: _NoteBadge(
+                              '$completed / ${tasks.length} 완료${skipped == 0 ? '' : ' · $skipped 생략'}')),
                     ]),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   OutlinedButton.icon(
@@ -604,13 +612,17 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
             : Tooltip(
                 message: _dateTimeLabel(date),
                 child: Text(_dateTimeLabel(date).split(' ').last)));
-    final status = task.isCompleted
+    final badge = task.isCompleted
         ? const ExperimentStatusBadge(ExperimentStatus.completed)
         : running
             ? const ExperimentStatusBadge(ExperimentStatus.inProgress)
             : _NoteBadge(task.isSkipped ? '생략' : '대기',
                 color: const Color(0xff475569),
                 background: const Color(0xfff1f5f9));
+    final status = WorkspaceFeedback(
+        change: (task.isCompleted, running, task.isSkipped),
+        duration: WorkspaceMotion.task,
+        child: badge);
     final toggle = _executionEnabled ? () => _toggleTimer(index) : null;
     final key = ValueKey('focused-task-${task.id}');
     final title =

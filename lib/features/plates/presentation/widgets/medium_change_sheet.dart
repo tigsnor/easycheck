@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../dilution/domain/medium_change_plan.dart';
 import '../../domain/assay_condition.dart';
 import '../../domain/plate_medium_change_service.dart';
@@ -136,7 +137,9 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
       final target = _feedbackKey.currentContext;
       if (target != null) {
         Scrollable.ensureVisible(target,
-            alignment: .1, duration: const Duration(milliseconds: 200));
+            alignment: .1,
+            duration: WorkspaceMotion.duration(
+                context, const Duration(milliseconds: 200)));
       }
     });
   }

@@ -314,20 +314,25 @@ extension _DesktopPlate on _PlateEditorScreenState {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(
-            child: Tooltip(
-                message: selection,
-                child: Text(
-                    single
-                        ? wells.single.label
-                        : wells.isEmpty
-                            ? '96-well Plate'
-                            : '${wells.length}칸 선택',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        color: primary,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w700)))),
+            child: WorkspaceFeedback(
+                change: (view, selection),
+                enabled: wells.length <= 1,
+                duration: WorkspaceMotion.selection,
+                highlight: true,
+                child: Tooltip(
+                    message: selection,
+                    child: Text(
+                        single
+                            ? wells.single.label
+                            : wells.isEmpty
+                                ? '96-well Plate'
+                                : '${wells.length}칸 선택',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: primary,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700))))),
         if (_wellObservationAction() case final action?) action,
         if (_editorController.canRestoreSelection)
           IconButton(
@@ -347,7 +352,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
       ]),
       if (single && view == PlateView.results) _resultStatus(wells.single),
       const Divider(height: 16),
-      Expanded(child: panel),
+      Expanded(child: WorkspaceFeedback(change: view, child: panel)),
       if (editable &&
           view != PlateView.results &&
           match.length > positions.length)

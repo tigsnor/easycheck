@@ -53,8 +53,10 @@ class _MobileWorkspace extends StatelessWidget {
               child: ValueListenableBuilder(
                 valueListenable: search,
                 builder: (context, value, _) {
-                  return _experimentList(
-                      context, value.text.trim().toLowerCase());
+                  return WorkspaceFeedback(
+                      change: filter,
+                      child: _experimentList(
+                          context, value.text.trim().toLowerCase()));
                 },
               ),
             ),

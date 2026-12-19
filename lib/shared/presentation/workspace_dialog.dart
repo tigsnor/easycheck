@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'workspace_motion.dart';
 import 'package:flutter/services.dart';
 
 /// Bounded workspace for desktop editors. Editors with their own header omit
@@ -13,6 +14,7 @@ Future<T?> showWorkspaceDialog<T>({
   bool expand = true,
 }) =>
     showDialog<T>(
+      animationStyle: WorkspaceMotion.dialog(context),
       context: context,
       barrierDismissible: barrierDismissible,
       builder: (dialogContext) {

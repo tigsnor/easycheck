@@ -324,6 +324,8 @@ class _DesktopWorkspace extends StatelessWidget {
                             padding: const EdgeInsets.only(bottom: 4),
                             child: Material(
                               color: active ? _tint : Colors.white,
+                              animationDuration: WorkspaceMotion.duration(
+                                  context, WorkspaceMotion.confirmation),
                               borderRadius: BorderRadius.circular(8),
                               child: Semantics(
                                   selected: active,

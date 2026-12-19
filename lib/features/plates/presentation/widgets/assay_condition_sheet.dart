@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/workspace_motion.dart';
 import '../../domain/assay_condition.dart';
 import '../../domain/well.dart';
 import 'condition_edit_action.dart';
@@ -352,7 +353,8 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
         if (field != null) {
           Scrollable.ensureVisible(field,
               alignment: 0.1,
-              duration: const Duration(milliseconds: 200),
+              duration: WorkspaceMotion.duration(
+                  context, const Duration(milliseconds: 200)),
               curve: Curves.easeOut);
         }
       });
@@ -365,7 +367,9 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _mergeErrorField.currentContext != null) {
           Scrollable.ensureVisible(_mergeErrorField.currentContext!,
-              alignment: .1, duration: const Duration(milliseconds: 200));
+              alignment: .1,
+              duration: WorkspaceMotion.duration(
+                  context, const Duration(milliseconds: 200)));
         }
       });
       return;

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'workspace_motion.dart';
+
 enum SaveStatus { saved, unsaved, saving, failed }
 
 class SaveStatusIndicator extends StatelessWidget {
@@ -53,7 +55,11 @@ class SaveStatusIndicator extends StatelessWidget {
     final content = Row(
       mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
       children: [
-        Icon(icon, size: compact ? 14 : 20, color: color),
+        WorkspaceFeedback(
+            change: (status, savedAt),
+            enabled: status == SaveStatus.saved,
+            duration: WorkspaceMotion.confirmation,
+            child: Icon(icon, size: compact ? 14 : 20, color: color)),
         const SizedBox(width: 6),
         if (compact)
           Flexible(

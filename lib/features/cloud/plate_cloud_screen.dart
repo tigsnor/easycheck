@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../shared/presentation/workspace_motion.dart';
 import '../../shared/data/draft_journal.dart';
 import '../../shared/data/recovery_store.dart';
 import '../../shared/presentation/workspace_exit_guard.dart';

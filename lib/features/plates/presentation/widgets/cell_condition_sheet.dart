@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../../shared/models/cell_number.dart';
 import '../../../../shared/presentation/scientific_cell_input.dart';
 import '../../domain/cell_condition.dart';
@@ -361,7 +362,8 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
         if (field != null) {
           Scrollable.ensureVisible(field,
               alignment: 0.1,
-              duration: const Duration(milliseconds: 200),
+              duration: WorkspaceMotion.duration(
+                  context, const Duration(milliseconds: 200)),
               curve: Curves.easeOut);
         }
       });
@@ -374,7 +376,9 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _mergeErrorField.currentContext != null) {
           Scrollable.ensureVisible(_mergeErrorField.currentContext!,
-              alignment: .1, duration: const Duration(milliseconds: 200));
+              alignment: .1,
+              duration: WorkspaceMotion.duration(
+                  context, const Duration(milliseconds: 200)));
         }
       });
       return;

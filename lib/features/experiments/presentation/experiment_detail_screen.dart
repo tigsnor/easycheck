@@ -1,3 +1,4 @@
+import '../../../shared/presentation/workspace_motion.dart';
 import '../domain/protocol_presets.dart';
 import 'widgets/protocol_preset_review_screen.dart';
 import 'widgets/protocol_change_review_screen.dart';
@@ -367,26 +368,28 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         body: SafeArea(
           child: _isReloading
               ? const Center(child: CircularProgressIndicator())
-              : ListView(
-                  key: PageStorageKey('experiment-section-$_section'),
-                  controller: _mobileScroll,
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-                  children: [
-                    ..._notices(),
-                    if (_section != 0) ...[
-                      Text(_titleController.text,
-                          style: Theme.of(context).textTheme.titleLarge),
-                      const SizedBox(height: 8),
+              : WorkspaceFeedback(
+                  change: _section,
+                  child: ListView(
+                    key: PageStorageKey('experiment-section-$_section'),
+                    controller: _mobileScroll,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                    children: [
+                      ..._notices(),
+                      if (_section != 0) ...[
+                        Text(_titleController.text,
+                            style: Theme.of(context).textTheme.titleLarge),
+                        const SizedBox(height: 8),
+                      ],
+                      ...switch (_section) {
+                        0 => _designContent(),
+                        1 => _executionContent(),
+                        _ => _resultsContent(),
+                      },
                     ],
-                    ...switch (_section) {
-                      0 => _designContent(),
-                      1 => _executionContent(),
-                      _ => _resultsContent(),
-                    },
-                  ],
-                ),
+                  )),
         ),
       ),
     );
@@ -1269,9 +1272,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         // Inserting the error card can shift the list during layout.
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _saveError != null && _mobileScroll.hasClients) {
-            _mobileScroll.animateTo(0,
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOut);
+            WorkspaceMotion.revealStart(context, _mobileScroll);
           }
         });
       }
@@ -1562,8 +1563,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   void _showSaveFailure() {
     if (_mobileScroll.hasClients) {
-      _mobileScroll.animateTo(0,
-          duration: const Duration(milliseconds: 240), curve: Curves.easeOut);
+      WorkspaceMotion.revealStart(context, _mobileScroll);
     }
   }
 
@@ -2178,9 +2178,13 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
                           .textTheme
                           .titleMedium
                           ?.copyWith(fontWeight: FontWeight.w700)),
-                  Text(
-                      '$completedCount/${tasks.length} 완료${skippedCount == 0 ? '' : ' · $skippedCount 생략'}',
-                      style: Theme.of(context).textTheme.bodySmall),
+                  WorkspaceFeedback(
+                      change: (completedCount, skippedCount),
+                      highlight: true,
+                      duration: WorkspaceMotion.task,
+                      child: Text(
+                          '$completedCount/${tasks.length} 완료${skippedCount == 0 ? '' : ' · $skippedCount 생략'}',
+                          style: Theme.of(context).textTheme.bodySmall)),
                 ],
               ),
             ),

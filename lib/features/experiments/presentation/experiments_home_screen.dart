@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../shared/presentation/workspace_motion.dart';
 import '../data/deleted_experiment_repository.dart';
 import 'dart:convert';
 import '../../../shared/models/cell_number.dart';
@@ -1012,6 +1013,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
       setState(() => _isPreparingBackup = false);
       final request = await showModalBottomSheet<_BackupRestoreRequest>(
         context: context,
+        sheetAnimationStyle: WorkspaceMotion.sheet(context),
         isScrollControlled: true,
         showDragHandle: true,
         builder: (_) => _BackupRestoreSheet(
@@ -1110,6 +1112,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
     var retryCleanup = false;
     await showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: WorkspaceMotion.sheet(context),
       isScrollControlled: true,
       useSafeArea: true,
       isDismissible: false,
@@ -2215,7 +2218,8 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
         Scrollable.ensureVisible(
           _titleField.currentContext!,
           alignment: .1,
-          duration: const Duration(milliseconds: 200),
+          duration: WorkspaceMotion.duration(
+              context, const Duration(milliseconds: 200)),
           curve: Curves.easeOut,
         );
       });
@@ -2229,7 +2233,9 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _cellField.currentContext != null) {
           Scrollable.ensureVisible(_cellField.currentContext!,
-              alignment: .1, duration: const Duration(milliseconds: 200));
+              alignment: .1,
+              duration: WorkspaceMotion.duration(
+                  context, const Duration(milliseconds: 200)));
         }
       });
       return;

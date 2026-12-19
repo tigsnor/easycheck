@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'workspace_motion.dart';
 
 import 'workspace_dialog.dart';
 
@@ -19,6 +20,7 @@ Future<T?> showWorkspaceForm<T>(
             maxWidth: 640,
             expand: false)
         : showDialog<T>(
+            animationStyle: WorkspaceMotion.dialog(context),
             context: context,
             barrierDismissible: barrierDismissible,
             builder: builder);

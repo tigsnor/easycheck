@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/workspace_motion.dart';
 import '../../domain/experiment.dart';
 import '../../domain/protocol_editing.dart';
 import 'protocol_desktop.dart';
@@ -100,18 +101,22 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
         final position = _scroll.position;
         final bottom = top + _rowExtent - position.viewportDimension;
         if (top < position.pixels || bottom > position.pixels) {
-          _scroll.animateTo(
-            (top < position.pixels ? top : bottom)
-                .clamp(0, position.maxScrollExtent),
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOut,
-          );
+          final target = (top < position.pixels ? top : bottom)
+              .clamp(0.0, position.maxScrollExtent);
+          if (MediaQuery.disableAnimationsOf(this.context)) {
+            _scroll.jumpTo(target);
+          } else {
+            _scroll.animateTo(target,
+                duration: WorkspaceMotion.task, curve: Curves.easeOut);
+          }
         }
       }
       final context = _keys[id]?.currentContext;
       if (context != null) {
         Scrollable.ensureVisible(context,
-            alignment: .1, duration: const Duration(milliseconds: 200));
+            alignment: .1,
+            duration: WorkspaceMotion.duration(
+                context, const Duration(milliseconds: 200)));
       }
     });
   }
