@@ -28,7 +28,8 @@ void main() {
   }
 
   Future<void> showGrid(WidgetTester tester,
-      {double textScale = 1,
+      {Plate? plate,
+      double textScale = 1,
       double? cellSize = 48,
       Set<WellPosition> selection = const {},
       ValueChanged<WellPosition>? onSelect,
@@ -39,7 +40,7 @@ void main() {
       child: Scaffold(
           body: SingleChildScrollView(
               child: PlateGrid(
-        plate: sample(),
+        plate: plate ?? sample(),
         selectedPositions: selection,
         requestedCellSize: cellSize,
         onZoomOut: null,
@@ -54,6 +55,27 @@ void main() {
     )));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('narrow cells never truncate a negative result or exponent',
+      (tester) async {
+    final base = sample();
+    final plate = base.copyWith(wells: [
+      base.wells[0].copyWith(resultValue: -0.00284),
+      ...base.wells.skip(1),
+    ]);
+    for (final (size, text) in [(48.0, '●'), (64.0, '-0.00284')]) {
+      await showGrid(tester, plate: plate, cellSize: size);
+      await tester.tap(find.byKey(const ValueKey('plate-results-view')));
+      await tester.pumpAndSettle();
+      expect(
+          find.descendant(
+              of: find.byKey(const ValueKey('well-A1')),
+              matching: find.text(text)),
+          findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'A1 well.*-0\.00284 OD450')),
+          findsOneWidget);
+    }
+  });
 
   testWidgets(
       'compact selection preserves measured, pending and excluded marks',

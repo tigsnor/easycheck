@@ -207,8 +207,8 @@ class _DesktopWorkspace extends StatelessWidget {
           Row(children: [
             const Expanded(
                 child: Text('내 실험',
-                    style: TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.bold))),
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
             IconButton.filled(
               key: const ValueKey('workspace-create'),
               tooltip: '새 실험 만들기',
@@ -314,7 +314,8 @@ class _DesktopWorkspace extends StatelessWidget {
                                                   ],
                                                   const SizedBox(height: 4),
                                                   Text(
-                                                      _experimentSubtitle(item),
+                                                      _experimentSubtitle(item,
+                                                          stacked: true),
                                                       style: Theme.of(context)
                                                           .textTheme
                                                           .bodySmall),

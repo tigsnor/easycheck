@@ -24,7 +24,9 @@ void main() {
         base.wells[1].copyWith(resultValue: 0, resultUnit: 'OD'),
         base.wells[2].copyWith(resultTarget: true),
         base.wells[3].copyWith(resultValue: 5, excluded: true),
-        ...base.wells.skip(4)
+        base.wells[4],
+        base.wells[5].copyWith(resultValue: 1.2e-12, resultUnit: 'RFU'),
+        ...base.wells.skip(6)
       ]);
       final repository = FakePlateRepository()..plate = plate;
       await tester.pumpWidget(MaterialApp(
@@ -41,7 +43,8 @@ void main() {
         'A2': '0 OD',
         'A3': '미입력',
         'A4': '분석 제외',
-        'A5': '미사용'
+        'A5': '미사용',
+        'A6': '1.2e-12 RFU'
       }.entries) {
         await tester.ensureVisible(key('well-${item.key}'));
         await tester.pumpAndSettle();
@@ -49,6 +52,12 @@ void main() {
         await tester.pumpAndSettle();
         final label = tester.widget<Text>(key('selected-result-readout')).data!;
         expect(label, contains(item.value));
+        if (item.key == 'A1') {
+          expect(key('same-unit-A6'), findsOneWidget);
+          expect(key('same-unit-A2'), findsNothing);
+        } else if (item.key == 'A2') {
+          expect(key('same-unit-A6'), findsNothing);
+        }
         if (item.key == 'A4') expect(label, contains('단위 없음'));
         expect(tester.getBottomRight(key('selected-result-readout')).dy,
             lessThan(tester.view.physicalSize.height));

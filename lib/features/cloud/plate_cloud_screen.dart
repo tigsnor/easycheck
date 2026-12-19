@@ -24,14 +24,15 @@ part 'mobile_workspace.dart';
 String _errorText(Object error) =>
     error is CloudFailure ? error.message : '요청을 처리하지 못했습니다. 다시 시도해 주세요.';
 
-String _experimentSubtitle(CloudExperiment experiment) {
+String _experimentSubtitle(CloudExperiment experiment, {bool stacked = false}) {
   final date = (experiment.updatedAt ?? experiment.createdAt)?.toLocal();
   final code = experiment.id.split('-').first;
   if (date == null) return '#$code';
   String two(int n) => n.toString().padLeft(2, '0');
   final time = '${date.year}.${two(date.month)}.${two(date.day)} '
       '${two(date.hour)}:${two(date.minute)}';
-  return '$time ${experiment.updatedAt == null ? '생성' : '수정'}  ·  #$code';
+  final separator = stacked ? '\n' : '  ·  ';
+  return '$time ${experiment.updatedAt == null ? '생성' : '수정'}$separator#$code';
 }
 
 enum _ListFilter {

@@ -111,7 +111,7 @@ void main() {
       expect(
           find.descendant(
               of: well('A1'),
-              matching: find.text(before.width < 32 ? '●' : '0.1235')),
+              matching: find.text(before.width < 39 ? '●' : '0.1235')),
           findsOneWidget);
       expect(
           find.bySemanticsLabel(RegExp(r'A1 well.*0\.12345')), findsOneWidget);

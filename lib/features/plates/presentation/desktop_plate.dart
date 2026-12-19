@@ -360,17 +360,19 @@ extension _DesktopPlate on _PlateEditorScreenState {
     return Column(children: [
       field(_cellLabel(plate, well), well.cellCondition?.label ?? '미지정'),
       field(_mediumLabel(plate, well), well.assayCondition?.label ?? '미지정'),
-      field(
-          '입력 상태',
-          _panelDirty && _editorController.view == PlateView.results
-              ? '수정 중 · 미저장'
-              : !well.isUsed
-                  ? '미사용'
-                  : well.excluded
-                      ? '분석 제외'
-                      : well.resultValue == null
-                          ? '미입력'
-                          : '입력 완료'),
+      if (_panelDirty && _editorController.view == PlateView.results)
+        field('입력 상태', '수정 중 · 미저장')
+      else if (_editorController.view != PlateView.results ||
+          (well.resultValue != null && !well.excluded))
+        field(
+            '입력 상태',
+            !well.isUsed
+                ? '미사용'
+                : well.excluded
+                    ? '분석 제외'
+                    : well.resultValue == null
+                        ? '미입력'
+                        : '입력 완료'),
       if (_readOnly &&
           _editorController.view != PlateView.results &&
           well.resultValue != null)

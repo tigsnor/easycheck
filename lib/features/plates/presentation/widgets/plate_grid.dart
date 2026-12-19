@@ -351,6 +351,14 @@ class _PlateGridState extends State<PlateGrid> {
     _moveDrag(pointer);
   }
 
+  String? get _selectedResultUnit {
+    if (!_showResults || widget.selectedPositions.length != 1) return null;
+    final well = widget.plate.wellAt(widget.selectedPositions.single);
+    final unit = well.resultUnit?.trim();
+    if (well.resultValue == null || unit == null || unit.isEmpty) return null;
+    return _resultUnits.length > 1 ? unit : null;
+  }
+
   Set<String> get _resultUnits => widget.plate.wells
       .where((w) => w.resultValue != null)
       .map((w) => w.resultUnit?.trim().isNotEmpty == true
@@ -410,7 +418,9 @@ class _PlateGridState extends State<PlateGrid> {
             if (units.isNotEmpty)
               Text(
                   "${units.length > 1 ? '단위 혼합' : '결과 단위'}: ${units.join(' · ')}"),
-            const Text('격자는 반올림 표시 · 칸을 눌러 원값 확인'),
+            Text(_selectedResultUnit == null
+                ? '격자는 반올림 표시 · 칸을 눌러 원값 확인'
+                : '반올림 표시 · 밑줄은 선택한 칸과 같은 단위'),
             const SizedBox(height: 6),
           ],
           Row(children: [
@@ -595,7 +605,8 @@ class _PlateGridState extends State<PlateGrid> {
               Expanded(
                 flex: 2,
                 child: Tooltip(
-                  message: "칸을 선택하면 원값과 단위를 볼 수 있습니다.\n${units.join(' · ')}",
+                  message:
+                      "칸을 선택하면 원값과 단위를 볼 수 있습니다. 단위가 섞이면 같은 단위에 밑줄을 표시합니다.\n${units.join(' · ')}",
                   child: Text(
                     unitLabel == null
                         ? '${widget.plate.rowCount} × ${widget.plate.columnCount}'
@@ -813,6 +824,7 @@ class _PlateGridState extends State<PlateGrid> {
       required double viewportHeight,
       required bool fit}) {
     final columns = widget.plate.columnCount;
+    final selectedUnit = _selectedResultUnit;
     final grid = SizedBox(
         key: _gridKey,
         width: width,
@@ -831,7 +843,8 @@ class _PlateGridState extends State<PlateGrid> {
             itemBuilder: (context, index) => _cell(
                 (index ~/ columns + 1) * (columns + 1) + index % columns + 1,
                 columns + 1,
-                _cellSize)));
+                _cellSize,
+                selectedUnit: selectedUnit)));
     final vertical = SizedBox(
         width: width,
         height: viewportHeight,
@@ -967,7 +980,7 @@ class _PlateGridState extends State<PlateGrid> {
     );
   }
 
-  Widget _cell(int index, int columns, double size) {
+  Widget _cell(int index, int columns, double size, {String? selectedUnit}) {
     final row = index ~/ columns;
     final column = index % columns;
     if (row == 0 && column == 0) return const SizedBox.shrink();
@@ -1059,6 +1072,10 @@ class _PlateGridState extends State<PlateGrid> {
         if (!widget.selectionLocked) widget.onRangeSelected(position);
       },
     );
+    final sameUnit = selectedUnit != null &&
+        well.resultValue != null &&
+        !widget.selectedPositions.contains(position) &&
+        well.resultUnit?.trim() == selectedUnit;
     final touch = GestureDetector(
         key: _wellKeys.putIfAbsent(position, GlobalKey.new),
         excludeFromSemantics: true,
@@ -1075,23 +1092,37 @@ class _PlateGridState extends State<PlateGrid> {
         onLongPressMoveUpdate: (details) => _moveDrag(details.globalPosition),
         onLongPressEnd: (_) => _stopDrag(),
         onLongPressCancel: _stopDrag,
-        child: !well.hasMemo
+        child: !well.hasMemo && !sameUnit
             ? cell
             : Stack(fit: StackFit.passthrough, children: [
                 cell,
-                Positioned(
-                    right: 0,
-                    top: 0,
+                if (sameUnit)
+                  Positioned(
+                    bottom: 1,
+                    left: size * .2,
+                    right: size * .2,
                     child: IgnorePointer(
                       child: Container(
-                          key: ValueKey('well-memo-marker-${well.label}'),
-                          width: size >= 36 ? 9 : 6,
-                          height: size >= 36 ? 9 : 6,
-                          decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: observationMarkerColor,
-                              border: Border.all(color: Colors.white))),
-                    )),
+                        key: ValueKey('same-unit-${well.label}'),
+                        height: size >= 32 ? 3 : 2,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                if (well.hasMemo)
+                  Positioned(
+                      right: 0,
+                      top: 0,
+                      child: IgnorePointer(
+                        child: Container(
+                            key: ValueKey('well-memo-marker-${well.label}'),
+                            width: size >= 36 ? 9 : 6,
+                            height: size >= 36 ? 9 : 6,
+                            decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: observationMarkerColor,
+                                border: Border.all(color: Colors.white))),
+                      )),
               ]));
     if (!widget.desktop) return touch;
     // Select on primary button down, even for a drag shorter than the normal
@@ -1274,7 +1305,7 @@ class _WellCell extends StatelessWidget {
     final foreground = readableForeground(background);
     final value = results
         ? hasResult
-            ? _shortNumber(well.resultValue!)
+            ? _gridNumber(well.resultValue!)
             : well.excluded
                 ? '제외'
                 : assigned
@@ -1381,7 +1412,7 @@ class _WellCell extends StatelessWidget {
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Text(
-          measured && size >= 32 ? value : content,
+          measured ? value : content,
           style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w600,
@@ -1396,6 +1427,24 @@ class _WellCell extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  // Allow roughly 6 logical pixels per digit at the smallest legible size.
+  // Never ellipsize a sign, significant digit or exponent.
+  String _gridNumber(double number) {
+    final available = size -
+        (desktop
+            ? 6
+            : selected
+                ? 12
+                : 8);
+    bool fits(String text) =>
+        text.length * 6 - (text.contains('.') ? 3 : 0) <= available;
+    final rounded = _shortNumber(number);
+    if (fits(rounded)) return rounded;
+    final scientific = number.toStringAsExponential(2);
+    if (fits(scientific)) return scientific;
+    return well.excluded ? '×' : '●';
   }
 
   String _shortNumber(double value) {
