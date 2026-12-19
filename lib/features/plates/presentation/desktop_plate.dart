@@ -42,7 +42,9 @@ extension _DesktopPlate on _PlateEditorScreenState {
     );
     final panel = Card(
         child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+      padding: stacked
+          ? const EdgeInsets.symmetric(horizontal: 14, vertical: 4)
+          : const EdgeInsets.fromLTRB(14, 8, 14, 12),
       child: AbsorbPointer(
           absorbing: _blocked,
           child:
@@ -261,7 +263,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
           key: key,
           // A null padding would remove the Padding element and reset the draft.
           padding:
-              EdgeInsets.only(top: compactForm && single && editable ? 8 : 0),
+              EdgeInsets.only(top: compactForm && single && editable ? 4 : 0),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (view == PlateView.results && !_readOnly && !single)
@@ -351,7 +353,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
               icon: const Icon(Icons.close)),
       ]),
       if (single && view == PlateView.results) _resultStatus(wells.single),
-      const Divider(height: 16),
+      Divider(height: compactForm ? 8 : 16),
       Expanded(child: WorkspaceFeedback(change: view, child: panel)),
       if (editable &&
           view != PlateView.results &&
@@ -415,7 +417,10 @@ extension _DesktopPlate on _PlateEditorScreenState {
                     style: TextStyle(
                         color: theme.colorScheme.tertiary,
                         fontWeight: FontWeight.w700)),
-                Text('저장하거나 되돌린 후 다른 칸을 선택하세요.',
+                Text(
+                    WorkspaceLayout.stacked(context)
+                        ? '저장 또는 되돌린 뒤 이동하세요.'
+                        : '저장하거나 되돌린 후 다른 칸을 선택하세요.',
                     style: theme.textTheme.bodySmall),
               ],
             ),

@@ -717,6 +717,15 @@ void main() {
           find.textContaining('기록값 0.125 RFU').hitTestable(), findsOneWidget);
       expect(key('desktop-result-save').hitTestable(), findsOneWidget);
       expect(key('desktop-result-reset').hitTestable(), findsOneWidget);
+      final viewport =
+          Scrollable.of(tester.element(key('desktop-result-save'))).context;
+      final bottom = tester
+          .getBottomLeft(
+              find.byElementPredicate((element) => element == viewport))
+          .dy;
+      for (final id in ['desktop-result-save', 'desktop-result-reset']) {
+        expect(tester.getBottomLeft(key(id)).dy, lessThanOrEqualTo(bottom));
+      }
       expect(key('well-H12').hitTestable(), findsOneWidget);
     }
     await tapTarget(tester, find.text('결과 범례'));
