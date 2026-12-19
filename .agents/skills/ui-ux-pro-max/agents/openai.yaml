@@ -1,0 +1,6 @@
+interface:
+  display_name: "UI/UX Pro Max"
+  short_description: "웹·모바일 UI 설계와 UX, 접근성, 반응형 레이아웃 검토"
+  default_prompt: "Use $ui-ux-pro-max to review this interface and suggest improvements for the target platform."
+policy:
+  allow_implicit_invocation: true
