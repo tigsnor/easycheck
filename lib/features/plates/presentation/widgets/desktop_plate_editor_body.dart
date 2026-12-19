@@ -16,12 +16,6 @@ class DesktopPlateEditorBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide(color: colors.outlineVariant),
-    );
     final top = Padding(
         padding: const EdgeInsets.fromLTRB(24, 12, 16, 12), child: header);
     final body = Padding(
@@ -38,41 +32,27 @@ class DesktopPlateEditorBody extends StatelessWidget {
           runSpacing: 8,
           children: actions),
     );
-    return Theme(
-      data: theme.copyWith(
-        inputDecorationTheme: theme.inputDecorationTheme.copyWith(
-          filled: true,
-          isDense: true,
-          fillColor: colors.surfaceContainerLowest,
-          border: border,
-          enabledBorder: border,
-          focusedBorder: border.copyWith(
-              borderSide: BorderSide(color: colors.primary, width: 2)),
-        ),
-      ),
-      child: LayoutBuilder(builder: (context, constraints) {
-        final compact = constraints.maxWidth < 580 ||
-            constraints.maxHeight < MediaQuery.textScalerOf(context).scale(360);
-        final content = Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            top,
-            const Divider(height: 1),
-            if (compact)
-              body
-            else
-              Flexible(
-                  child: SingleChildScrollView(primary: false, child: body)),
-            const Divider(height: 1),
-            footer,
-          ],
-        );
-        return compact
-            ? SingleChildScrollView(primary: false, child: content)
-            : content;
-      }),
-    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final compact = constraints.maxWidth < 580 ||
+          constraints.maxHeight < MediaQuery.textScalerOf(context).scale(360);
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          top,
+          const Divider(height: 1),
+          if (compact)
+            body
+          else
+            Flexible(child: SingleChildScrollView(primary: false, child: body)),
+          const Divider(height: 1),
+          footer,
+        ],
+      );
+      return compact
+          ? SingleChildScrollView(primary: false, child: content)
+          : content;
+    });
   }
 }
 

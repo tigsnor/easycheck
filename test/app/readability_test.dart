@@ -1,3 +1,6 @@
+import 'package:easycheck/features/cloud/plate_cloud_client.dart';
+import 'package:easycheck/features/cloud/plate_cloud_screen.dart';
+import 'package:easycheck/features/plates/presentation/widgets/desktop_plate_editor_body.dart';
 import 'package:easycheck/app/theme.dart';
 import 'package:easycheck/features/experiments/presentation/experiments_home_screen.dart';
 import 'package:easycheck/features/plates/domain/plate.dart';
@@ -45,6 +48,54 @@ void main() {
             child: child!),
         home: child,
       );
+
+  testWidgets(
+      'account fields and plate dialogs share visible borders and button sizing',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final width in [390.0, 1280.0]) {
+      tester.view.physicalSize = Size(width, 850);
+      await tester.pumpWidget(app(PlateCloudScreen(
+          createClient: () =>
+              PlateCloudClient('https://ui.invalid', 'sb_publishable_demo'))));
+      await tester.pumpAndSettle();
+      final theme = Theme.of(tester.element(find.byType(TextField).first));
+      final inputs = theme.inputDecorationTheme;
+      expect(inputs.enabledBorder, isA<OutlineInputBorder>());
+      for (final border in [
+        inputs.enabledBorder,
+        inputs.focusedBorder,
+        inputs.errorBorder,
+        inputs.focusedErrorBorder
+      ]) {
+        expect(contrast(border!.borderSide.color, Colors.white),
+            greaterThanOrEqualTo(3));
+      }
+      expect(inputs.focusedBorder!.borderSide.width,
+          greaterThan(inputs.enabledBorder!.borderSide.width));
+      expect(inputs.errorBorder!.borderSide.color, theme.colorScheme.error);
+      expect(theme.textTheme.bodySmall!.fontSize, greaterThanOrEqualTo(13));
+      final size = theme.filledButtonTheme.style!.minimumSize!.resolve({})!;
+      expect(size.height, greaterThanOrEqualTo(width < 600 ? 48 : 40));
+      for (final style in [
+        theme.outlinedButtonTheme.style!,
+        theme.textButtonTheme.style!
+      ]) {
+        expect(style.minimumSize!.resolve({})!.height, size.height);
+        expect(style.shape!.resolve({}),
+            theme.filledButtonTheme.style!.shape!.resolve({}));
+      }
+    }
+    await tester.pumpWidget(app(const Scaffold(
+        body: DesktopPlateEditorBody(
+            header: Text('Title'), actions: [], children: [TextField()]))));
+    final dialog = Theme.of(tester.element(find.byType(TextField)));
+    expect(
+        contrast(dialog.inputDecorationTheme.enabledBorder!.borderSide.color,
+            Colors.white),
+        greaterThanOrEqualTo(3));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   test(
       'theme text and action colors remain readable on the surfaces actually used',

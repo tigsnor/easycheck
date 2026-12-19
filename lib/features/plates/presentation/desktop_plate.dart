@@ -166,7 +166,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
                     : status),
             if (_panelDirty && !_blocked && !compact)
               const Flexible(
-                  child: Text('  $dirtyHint', style: TextStyle(fontSize: 12))),
+                  child: Text('  $dirtyHint', style: TextStyle(fontSize: 13))),
           ]),
           Wrap(
               alignment: WrapAlignment.end,
@@ -332,7 +332,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
           child: TextButton.icon(
             style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 5),
-                minimumSize: const Size(0, 36),
+                minimumSize: const Size(0, 40),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 textStyle:
                     const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
@@ -477,7 +477,7 @@ class _PlateTool extends StatelessWidget {
         style: OutlinedButton.styleFrom(
           backgroundColor: colors.surface,
           foregroundColor: colors.onSurface,
-          minimumSize: const Size(0, 38),
+          minimumSize: const Size(0, 40),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           shape:
@@ -520,7 +520,7 @@ class _PlateTool extends StatelessWidget {
                             color: alert
                                 ? const Color(0xFF854000)
                                 : colors.onPrimaryContainer,
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.w700)),
                   ]),
                 ),

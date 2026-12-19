@@ -211,7 +211,7 @@ class _ResultImportPreviewSheetState extends State<ResultImportPreviewSheet> {
                                 '${entry.before.label}${entry.before.excluded ? ' ×' : ''}\n${entry.label}',
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
-                                    fontSize: 12, color: Color(0xFF1F2937))),
+                                    fontSize: 13, color: Color(0xFF1F2937))),
                           ),
                         ),
                       );

@@ -99,7 +99,8 @@ class _MobileWorkspace extends StatelessWidget {
               runSpacing: 4,
               children: [
                 Text(item.title, style: theme.textTheme.titleMedium),
-                if (item.status case final status?) _StatusBadge(status),
+                if (item.status case final status?)
+                  ExperimentStatusBadge(status),
               ],
             ),
             subtitle: Text(_subtitle(item), style: theme.textTheme.bodySmall),
@@ -169,12 +170,6 @@ class _MobileWorkspace extends StatelessWidget {
                       onPressed: search.clear,
                       icon: const Icon(Icons.close),
                     ),
-              filled: true,
-              fillColor: theme.colorScheme.surfaceContainerLowest,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(color: theme.colorScheme.outlineVariant),
-              ),
             ),
           ),
           if (experiments.any((e) => e.status != null)) ...[

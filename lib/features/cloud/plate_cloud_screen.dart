@@ -10,6 +10,7 @@ import '../../shared/presentation/workspace_exit_guard.dart';
 import '../../shared/presentation/workspace_form.dart';
 import '../../shared/presentation/workspace_dialog.dart';
 import '../experiments/domain/experiment.dart';
+import '../experiments/presentation/widgets/experiment_status_badge.dart';
 import '../experiments/presentation/experiment_detail_screen.dart';
 import '../plates/presentation/plate_editor_screen.dart';
 import 'account_templates.dart';
@@ -75,9 +76,12 @@ class _StatusMenu extends StatelessWidget {
         child: Container(
           constraints: const BoxConstraints(minHeight: 44),
           decoration: BoxDecoration(
-            border:
-                Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-            borderRadius: BorderRadius.circular(8),
+            border: Border.fromBorderSide(Theme.of(context)
+                    .inputDecorationTheme
+                    .enabledBorder
+                    ?.borderSide ??
+                BorderSide(color: Theme.of(context).colorScheme.outline)),
+            borderRadius: BorderRadius.circular(10),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(children: [
@@ -94,37 +98,6 @@ class _StatusMenu extends StatelessWidget {
           ]),
         ),
       );
-}
-
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge(this.status);
-  final ExperimentStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final (bg, fg) = switch (status) {
-      ExperimentStatus.inProgress => (
-          colors.primaryContainer,
-          colors.onPrimaryContainer
-        ),
-      ExperimentStatus.correcting => (
-          colors.tertiaryContainer,
-          colors.onTertiaryContainer
-        ),
-      _ => (colors.secondaryContainer, colors.onSecondaryContainer),
-    };
-    final label = status == ExperimentStatus.archived
-        ? '보관됨'
-        : _ListFilter.values.firstWhere((f) => f.status == status).label;
-    return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration:
-            BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
-        child: Text(label,
-            style: theme.textTheme.labelMedium?.copyWith(color: fg)));
-  }
 }
 
 class _EmptyExperiments extends StatelessWidget {

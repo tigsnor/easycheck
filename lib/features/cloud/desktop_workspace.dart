@@ -4,11 +4,7 @@ const _edge = Color(0xffdce5ef);
 const _tint = Color(0xffe1f4f0);
 
 ThemeData _desktopTheme(ThemeData base) {
-  const radius = BorderRadius.all(Radius.circular(8));
-  const shape = RoundedRectangleBorder(borderRadius: radius);
-  const border = OutlineInputBorder(
-      borderSide: BorderSide(color: Color(0xffcbd8e5)), borderRadius: radius);
-  final primary = base.colorScheme.primary;
+  const actionSize = Size(0, 40);
   return base.copyWith(
     visualDensity: VisualDensity.standard,
     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -28,35 +24,33 @@ ThemeData _desktopTheme(ThemeData base) {
       fillColor: Colors.white,
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-      border: border,
-      enabledBorder: border,
-      focusedBorder:
-          border.copyWith(borderSide: BorderSide(color: primary, width: 1.5)),
     ),
     textTheme: base.textTheme.copyWith(
-      bodySmall: base.textTheme.bodySmall?.copyWith(fontSize: 12),
+      bodySmall: base.textTheme.bodySmall?.copyWith(fontSize: 13),
       titleLarge: base.textTheme.titleLarge
           ?.copyWith(fontSize: 20, fontWeight: FontWeight.w700),
     ),
     filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 38),
-            shape: shape,
-            padding: const EdgeInsets.symmetric(horizontal: 16))),
+        style: (base.filledButtonTheme.style ?? const ButtonStyle()).copyWith(
+            minimumSize: const WidgetStatePropertyAll(actionSize),
+            padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 16)))),
     outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 36),
-            shape: shape,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            side: const BorderSide(color: _edge))),
+        style: (base.outlinedButtonTheme.style ?? const ButtonStyle()).copyWith(
+            minimumSize: const WidgetStatePropertyAll(actionSize),
+            padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 12)))),
     textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-            minimumSize: const Size(0, 36),
-            shape: shape,
-            padding: const EdgeInsets.symmetric(horizontal: 10))),
+        style: (base.textButtonTheme.style ?? const ButtonStyle()).copyWith(
+            minimumSize: const WidgetStatePropertyAll(actionSize),
+            padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 10)))),
     iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
-            minimumSize: const Size(34, 34), shape: shape, iconSize: 19)),
+            minimumSize: const Size.square(40),
+            shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(10))),
+            iconSize: 19)),
   );
 }
 
@@ -328,7 +322,8 @@ class _DesktopWorkspace extends StatelessWidget {
                                                   if (item.status
                                                       case final status?) ...[
                                                     const SizedBox(height: 4),
-                                                    _StatusBadge(status),
+                                                    ExperimentStatusBadge(
+                                                        status),
                                                   ],
                                                   if (date != null) ...[
                                                     const SizedBox(height: 4),

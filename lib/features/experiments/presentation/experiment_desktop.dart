@@ -63,15 +63,8 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     final title = _titleController.text.trim();
     final plateOpen = _desktopPlate != null;
     final current = plateOpen ? 3 : _section;
-    final status = switch (
-        _cloudSync && _isSaving ? _persistedExperiment.status : _status) {
-      ExperimentStatus.draft => '초안',
-      ExperimentStatus.planned => '계획됨',
-      ExperimentStatus.inProgress => '진행 중',
-      ExperimentStatus.completed => '완료',
-      ExperimentStatus.archived => '보관됨',
-      ExperimentStatus.correcting => '정정 중',
-    };
+    final status =
+        _cloudSync && _isSaving ? _persistedExperiment.status : _status;
     Widget tab(String key, String label, IconData icon, int index) {
       final selected = current == index;
       final color = selected ? colors.primary : colors.onSurfaceVariant;
@@ -139,7 +132,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                         style: const TextStyle(
                             fontSize: 22, fontWeight: FontWeight.w700))),
                 const SizedBox(width: 10),
-                _NoteBadge(status),
+                ExperimentStatusBadge(status),
               ])),
               if (compact) tabs,
               if (!plateOpen) ...[
@@ -473,7 +466,7 @@ class _NoteBadge extends StatelessWidget {
             color: background, borderRadius: BorderRadius.circular(6)),
         child: Text(label,
             style: TextStyle(
-                color: color, fontSize: 12, fontWeight: FontWeight.w700)),
+                color: color, fontSize: 13, fontWeight: FontWeight.w700)),
       );
 }
 
@@ -568,10 +561,9 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
                 message: _dateTimeLabel(date),
                 child: Text(_dateTimeLabel(date).split(' ').last)));
     final status = task.isCompleted
-        ? const _NoteBadge('완료')
+        ? const ExperimentStatusBadge(ExperimentStatus.completed)
         : running
-            ? const _NoteBadge('진행 중',
-                color: Color(0xff92400e), background: Color(0xffffefd5))
+            ? const ExperimentStatusBadge(ExperimentStatus.inProgress)
             : _NoteBadge(task.isSkipped ? '생략' : '대기',
                 color: const Color(0xff475569),
                 background: const Color(0xfff1f5f9));

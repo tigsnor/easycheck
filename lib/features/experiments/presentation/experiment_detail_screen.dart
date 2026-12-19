@@ -12,6 +12,7 @@ import '../../reminders/presentation/reminder_status_card.dart';
 import '../../reminders/presentation/task_timer_settings.dart';
 import '../../reminders/presentation/task_record_status.dart';
 import '../../reminders/domain/task_reminder_target.dart';
+import 'widgets/experiment_status_badge.dart';
 import 'widgets/experiment_result_summary.dart';
 import 'widgets/experiment_revision_screen.dart';
 import '../../../shared/models/well_position.dart';

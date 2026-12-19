@@ -33,6 +33,12 @@ ThemeData buildEasyCheckTheme() {
     errorContainer: const Color(0xFFFEE4E2),
     onErrorContainer: const Color(0xFF7A271A),
   );
+  const shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(10)));
+  const field = OutlineInputBorder(
+    borderRadius: BorderRadius.all(Radius.circular(10)),
+    borderSide: BorderSide(color: Color(0xFF71849A)),
+  );
   final base = ThemeData(useMaterial3: true, colorScheme: colors);
   final text = base.textTheme.apply(bodyColor: ink, displayColor: ink);
   return base.copyWith(
@@ -40,7 +46,7 @@ ThemeData buildEasyCheckTheme() {
     textTheme: text.copyWith(
       bodySmall: text.bodySmall?.copyWith(fontSize: 14, color: secondaryInk),
       labelMedium: text.labelMedium?.copyWith(fontSize: 13),
-      labelSmall: text.labelSmall?.copyWith(fontSize: 12),
+      labelSmall: text.labelSmall?.copyWith(fontSize: 13),
     ),
     appBarTheme: const AppBarTheme(
       backgroundColor: background,
@@ -79,30 +85,40 @@ ThemeData buildEasyCheckTheme() {
       checkmarkColor: colors.onPrimaryContainer,
     ),
     inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: Colors.white,
+      border: field,
+      enabledBorder: field,
+      focusedBorder: field.copyWith(
+          borderSide: BorderSide(color: colors.primary, width: 2)),
+      errorBorder: field.copyWith(borderSide: BorderSide(color: colors.error)),
+      focusedErrorBorder:
+          field.copyWith(borderSide: BorderSide(color: colors.error, width: 2)),
+      disabledBorder:
+          field.copyWith(borderSide: BorderSide(color: colors.outlineVariant)),
       labelStyle: const TextStyle(color: secondaryInk),
       hintStyle: const TextStyle(color: secondaryInk),
       helperStyle: const TextStyle(color: secondaryInk, fontSize: 14),
       errorStyle: TextStyle(color: colors.error, fontSize: 14),
-      enabledBorder:
-          UnderlineInputBorder(borderSide: BorderSide(color: colors.outline)),
-      focusedBorder: UnderlineInputBorder(
-          borderSide: BorderSide(color: colors.primary, width: 2)),
     ),
     filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
       disabledForegroundColor: secondaryInk,
       disabledBackgroundColor: colors.surfaceContainerHighest,
+      shape: shape,
       minimumSize: const Size(0, 48),
     )),
     outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
       disabledForegroundColor: secondaryInk,
       side: BorderSide(color: colors.outline),
+      shape: shape,
       minimumSize: const Size(0, 48),
     )),
     textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
       disabledForegroundColor: secondaryInk,
+      shape: shape,
       minimumSize: const Size(0, 48),
     )),
   );
