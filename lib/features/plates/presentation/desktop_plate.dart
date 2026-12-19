@@ -101,6 +101,8 @@ extension _DesktopPlate on _PlateEditorScreenState {
     final checks = identical(_lastChecks?.plate, plate)
         ? _lastChecks!
         : (_lastChecks = _PlateChecks(plate));
+    final showConditionHint =
+        _panelDirty && !_blocked && _editorController.view != PlateView.results;
     const dirtyHint = '입력을 적용하거나 취소한 뒤 선택을 변경하세요.';
     final compact = MediaQuery.sizeOf(context).width < 1360;
     final status = _PlateSaveStatus(
@@ -198,10 +200,10 @@ extension _DesktopPlate on _PlateEditorScreenState {
                 _editorController.view != PlateView.results)
               Text('${plate.roundNumber}회차  '),
             Flexible(
-                child: _panelDirty && !_blocked && compact
+                child: showConditionHint && compact
                     ? Tooltip(message: dirtyHint, child: status)
                     : status),
-            if (_panelDirty && !_blocked && !compact)
+            if (showConditionHint && !compact)
               const Flexible(
                   child: Text('  $dirtyHint', style: TextStyle(fontSize: 13))),
           ]),
@@ -343,7 +345,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
               onPressed: _locked ? null : _clearSelection,
               icon: const Icon(Icons.close)),
       ]),
-      if (single && view == PlateView.results) _ResultReadout(wells.single),
+      if (single && view == PlateView.results) _resultStatus(wells.single),
       const Divider(height: 16),
       Expanded(child: panel),
       if (editable &&
@@ -389,6 +391,34 @@ extension _DesktopPlate on _PlateEditorScreenState {
             onPressed: _locked ? null : action,
           ));
 
+  // Keep a single header slot so toggling the compact footer and draft
+  // message together never remounts the focused form below it.
+  Widget _resultStatus(Well well) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!_panelDirty || well.resultValue != null || well.excluded)
+          _ResultReadout(well),
+        if (_panelDirty && !_blocked)
+          Semantics(
+            liveRegion: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('수정 중 · 미저장',
+                    style: TextStyle(
+                        color: theme.colorScheme.tertiary,
+                        fontWeight: FontWeight.w700)),
+                Text('저장하거나 되돌린 후 다른 칸을 선택하세요.',
+                    style: theme.textTheme.bodySmall),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _details(Plate plate, Well well) {
     Widget field(String name, String value) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
@@ -407,10 +437,8 @@ extension _DesktopPlate on _PlateEditorScreenState {
     return Column(children: [
       field(_cellLabel(plate, well), well.cellCondition?.label ?? '미지정'),
       field(_mediumLabel(plate, well), well.assayCondition?.label ?? '미지정'),
-      if (_panelDirty && _editorController.view == PlateView.results)
-        field('입력 상태', '수정 중 · 미저장')
-      else if (_editorController.view != PlateView.results ||
-          (well.resultValue != null && !well.excluded))
+      if (_editorController.view != PlateView.results ||
+          (!_panelDirty && well.resultValue != null && !well.excluded))
         field(
             '입력 상태',
             !well.isUsed

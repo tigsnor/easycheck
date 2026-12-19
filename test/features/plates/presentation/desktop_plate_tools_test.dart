@@ -127,8 +127,13 @@ void main() {
     }
     expect(find.text('안내 1'), findsOneWidget);
     expect(find.textContaining('경고 '), findsNothing);
-    await tester.enterText(key('desktop-result-value'), '0.5');
+    final input = key('desktop-result-value');
+    await tester.showKeyboard(input);
+    final focus = FocusManager.instance.primaryFocus;
+    await tester.enterText(input, '0.5');
     await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, '0.5');
+    expect(FocusManager.instance.primaryFocus, same(focus));
     for (final tool in [
       'desktop-result-import',
       'show-analysis-action',

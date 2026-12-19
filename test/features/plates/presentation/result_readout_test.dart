@@ -61,14 +61,22 @@ void main() {
         if (item.key == 'A4') expect(label, contains('단위 없음'));
         expect(tester.getBottomRight(key('selected-result-readout')).dy,
             lessThan(tester.view.physicalSize.height));
-        if (desktop && item.key == 'A1') {
+        if (desktop && (item.key == 'A1' || item.key == 'A3')) {
           await tester.enterText(key('desktop-result-value'), '2.56');
           await tester.pumpAndSettle();
-          expect(find.textContaining('수정 중'), findsWidgets);
-          expect(tester.widget<Text>(key('selected-result-readout')).data,
-              contains(item.value));
+          expect(find.text('수정 중 · 미저장'), findsOneWidget);
+          expect(find.text('저장하거나 되돌린 후 다른 칸을 선택하세요.'), findsOneWidget);
+          if (item.key == 'A1') {
+            expect(tester.widget<Text>(key('selected-result-readout')).data,
+                contains(item.value));
+          } else {
+            expect(key('selected-result-readout'), findsNothing);
+          }
           await tester.tap(key('desktop-result-reset'));
           await tester.pumpAndSettle();
+          expect(find.text('수정 중 · 미저장'), findsNothing);
+          expect(tester.widget<Text>(key('selected-result-readout')).data,
+              contains(item.value));
         }
       }
       expect(find.textContaining('단위 혼합'), findsWidgets);

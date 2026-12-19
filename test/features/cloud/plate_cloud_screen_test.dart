@@ -495,7 +495,7 @@ void main() {
     await tapTarget(tester, key('apply-note-recovery'));
     expect(tester.widget<TextField>(title).controller!.text, '개인 기기의 미저장 제목');
     expect(store.noteRevision, 0);
-    await tapTarget(tester, find.widgetWithText(TextButton, '저장'));
+    await tapTarget(tester, key('save-experiment-note'));
     expect(store.noteRevision, 1);
     expect(drafts.buckets.values.single, isEmpty);
   }, variant: desktop);
@@ -542,7 +542,7 @@ void main() {
       expect(store.note!.revisions.last.reason, '기록과 대조');
       await tapTarget(tester, key('experiment-section-design'));
       await tester.enterText(key('desktop-note-title'), '정정 후 제목');
-      await tapTarget(tester, find.widgetWithText(TextButton, '저장'));
+      await tapTarget(tester, key('save-experiment-note'));
       expect(store.note!.revisions.last.before!.title, 'Alpha');
       await tapTarget(tester, key('experiment-section-results'));
       await tapTarget(tester, key('complete-experiment'));
@@ -750,7 +750,7 @@ void main() {
       expect(tester.widget<TextField>(title).controller!.text, '새 제목');
       expect(FocusManager.instance.primaryFocus, same(focus));
       expect(tester.getTopRight(title).dx, lessThanOrEqualTo(width));
-      expect(find.text('저장').hitTestable(), findsOneWidget);
+      expect(find.text('노트 저장').hitTestable(), findsOneWidget);
     }
     await tapTarget(tester, key('workspace-list'));
     await tapTarget(tester, key('workspace-open-b'));
@@ -1168,7 +1168,7 @@ void main() {
       final input = field('실행·관찰 메모');
       await reveal(input);
       await tester.enterText(input, text);
-      await tapTarget(tester, find.widgetWithText(TextButton, '저장'));
+      await tapTarget(tester, key('save-experiment-note'));
     }
 
     await signIn(tester, phone);
@@ -1176,7 +1176,7 @@ void main() {
     expect(find.byType(ExperimentDetailScreen), findsOneWidget);
     expect(notebook.noteRevision, 0);
     await tapTarget(tester, key('experiment-section-execution'));
-    expect(find.textContaining('종료 알림은 아직 지원하지 않습니다.'), findsOneWidget);
+    expect(find.text('계정 실험은 종료 알림을 지원하지 않습니다.'), findsOneWidget);
     await tapTarget(tester, key('focused-task-time-default-0'));
     expect(key('task-reminder-enabled'), findsNothing);
     await tap(tester, '취소');
@@ -1287,7 +1287,7 @@ void main() {
     await tester.scrollUntilVisible(input, 240,
         scrollable: find.byType(Scrollable).first);
     await tester.enterText(input, '이 기기의 미저장 기록');
-    final save = find.widgetWithText(TextButton, '저장');
+    final save = key('save-experiment-note');
     await tapTarget(tester, save);
     expect(notebook.note!.notes, '다른 기기에서 기록');
     expect(notebook.noteRevision, 1);
@@ -1320,7 +1320,7 @@ void main() {
         .experiment;
     final other = _SharedNotebookClient(notebook);
     final title = key('desktop-note-title');
-    final save = find.widgetWithText(TextButton, '저장');
+    final save = key('save-experiment-note');
     final project = field('프로젝트');
     await tester.enterText(title, '이 기기의 제목');
     await tester.enterText(project, '이 기기의 프로젝트');
@@ -1381,7 +1381,7 @@ void main() {
         .widget<ExperimentDetailScreen>(find.byType(ExperimentDetailScreen))
         .experiment;
     final title = key('desktop-note-title');
-    final save = find.widgetWithText(TextButton, '저장');
+    final save = key('save-experiment-note');
     await tester.enterText(title, '수정 중');
     await _SharedNotebookClient(notebook).saveNote(displayed.id, 0,
         displayed.copyWith(title: '변경된 제목', notes: '서버 메모').toJson());
@@ -1432,7 +1432,7 @@ void main() {
 
     await findInput();
     await tester.enterText(input, '복구할 메모');
-    final save = find.widgetWithText(TextButton, '저장');
+    final save = key('save-experiment-note');
     notebook.note = displayed.copyWith(title: '잘못된 기록');
     notebook.noteRevision++;
     await tapTarget(tester, save);

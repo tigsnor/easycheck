@@ -130,6 +130,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
               _status == ExperimentStatus.completed ||
               _status == ExperimentStatus.archived));
   late String _savedFingerprint;
+  // Only loading or saving the whole note can advance the memo baseline.
+  late String _savedMemo;
   (String, String)? _lastRecovery;
   List<RecoveryDraft> _noteRecoveries = const [];
   bool _restoringNote = false;
@@ -222,6 +224,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     _researcherController.text = experiment.researcher ?? '';
     _notesController.text =
         _cloudSync ? experiment.notes : experiment.notesWithoutCellCountLine;
+    _savedMemo = _notesController.text.trim();
     _status = experiment.status;
     _experimentType = experiment.experimentType;
     _tasks = !_cloudSync &&
@@ -335,9 +338,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
               _lockedNoteAction()
             else
               TextButton(
-                onPressed: _isSaving || _isReloading || _hasServerConflict
-                    ? null
-                    : _save,
+                key: const ValueKey('save-experiment-note'),
+                onPressed: _canSaveNote ? _save : null,
                 child: Text(_isSaving ? '저장 중…' : '저장'),
               ),
           ],
@@ -389,7 +391,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     );
   }
 
-  List<Widget> _notices({bool desktop = false}) => [
+  List<Widget> _notices() => [
         if (_hasNoteRecovery) _recoveryNotice(),
         if (_pendingTask != null && _saveError != null) ...[
           Card(
@@ -425,11 +427,11 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
                       ]))),
           const SizedBox(height: 12),
         ],
-        if ((!desktop && _hasUnsavedChanges) || _saveError != null) ...[
+        if (_saveError != null) ...[
           SaveStatusIndicator(
             status: _saveStatus,
             savedAt: _lastSavedAt,
-            onRetry: _saveError == null || _hasServerConflict || _isLocked
+            onRetry: _hasServerConflict || _isLocked
                 ? null
                 : _failedCompletion
                     ? _completeNote
@@ -610,6 +612,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
 
   Widget _checklist() => _ExperimentChecklistCard(
         desktop: widget.exitGuard != null,
+        readOnly: _isLocked,
         lastFinishedTaskMessage: _lastFinishedTaskMessage,
         onManage: _canManageProtocol ? _manageProtocol : null,
         canRecord: !_hasEditedSavedProtocol,
@@ -683,7 +686,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
               _isLocked ? () => _openPlate(readOnly: true) : _saveAndOpenPlate,
           icon: const Icon(Icons.grid_on_rounded),
           label: Text(
-            _isLocked ? '96-well Plate 보기' : '96-well Plate 열기',
+            _isLocked
+                ? '96-well Plate 보기'
+                : _plateActionLabel('96-well Plate 열기'),
           ),
         ),
         const SizedBox(height: 12),
@@ -710,16 +715,25 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         Card(
           child: Padding(
             padding: const EdgeInsets.all(18),
-            child: TextField(
-              controller: _notesController,
-              enabled: _editingEnabled,
-              minLines: 8,
-              maxLines: 16,
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                labelText: '실행·관찰 메모',
-                hintText: '실험 조건, 세포주, 처리 시간, 관찰 내용을 메모하세요.',
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!_isLocked) ...[
+                  _memoSaveHint(),
+                  const SizedBox(height: 12)
+                ],
+                TextField(
+                  controller: _notesController,
+                  enabled: _editingEnabled,
+                  minLines: 8,
+                  maxLines: 16,
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    labelText: '실행·관찰 메모',
+                    hintText: '실험 조건, 세포주, 처리 시간, 관찰 내용을 메모하세요.',
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -731,6 +745,10 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       ];
 
   List<Widget> _resultsContent() => [
+        if (_hasUnsavedChanges) ...[
+          _plateSaveHint,
+          const SizedBox(height: 8),
+        ],
         ExperimentResultSummary(
           plate: _readSummary,
           onRefresh: _refreshSummary,
@@ -821,6 +839,23 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       setState(() => _status = previous);
     }
   }
+
+  bool get _canSaveNote =>
+      !_isSaving && !_isReloading && !_isLocked && !_hasServerConflict;
+
+  Widget _memoSaveHint() {
+    final dirty = _notesController.text.trim() != _savedMemo;
+    return _SaveScope(
+      dirty ? '본문 미저장' : '본문 수동 저장',
+      widget.exitGuard == null ? '상단 저장 버튼 사용' : '상단 노트 저장 또는 Ctrl / Cmd + S',
+      highlight: dirty,
+    );
+  }
+
+  String _plateActionLabel(String label) =>
+      _hasUnsavedChanges ? '노트 저장 후 Plate 열기' : label;
+
+  static const _plateSaveHint = Text('노트를 먼저 저장한 뒤 Plate로 이동합니다.');
 
   bool get _hasUnsavedChanges =>
       !_isLocked &&
@@ -1486,6 +1521,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     }
     _persistedExperiment = updated;
     _savedFingerprint = savingFingerprint;
+    _savedMemo = updated.notes;
     _pendingProtocolRevision = null;
     _pendingProtocolType = null;
     _savingProtocol = false;
@@ -1507,11 +1543,14 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       return true;
     }
 
-    if (showMessage) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(
-        content: Text(_cloudSync ? '실험 노트를 서버에 저장했습니다.' : '실험 노트를 저장했습니다.'),
+    final hasNewEdits = _hasUnsavedChanges;
+    if (showMessage || hasNewEdits) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(hasNewEdits
+            ? '저장 중에 추가한 변경은 아직 저장되지 않았습니다.'
+            : _cloudSync
+                ? '실험 노트를 서버에 저장했습니다.'
+                : '실험 노트를 저장했습니다.'),
       ));
     }
 
@@ -1774,11 +1813,37 @@ class _ExperimentHistoryCard extends StatelessWidget {
   }
 }
 
+class _SaveScope extends StatelessWidget {
+  const _SaveScope(this.label, this.detail, {this.highlight = false});
+
+  final String label;
+  final String detail;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return DefaultTextStyle(
+      style:
+          theme.textTheme.bodyMedium!.copyWith(color: colors.onSurfaceVariant),
+      child: Wrap(spacing: 8, runSpacing: 2, children: [
+        Text(label,
+            style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: highlight ? colors.tertiary : colors.primary)),
+        Text(detail),
+      ]),
+    );
+  }
+}
+
 class _ExperimentChecklistCard extends StatefulWidget {
   const _ExperimentChecklistCard({
     required this.tasks,
     required this.onManage,
     required this.canRecord,
+    required this.readOnly,
     required this.protocolDraftPending,
     required this.onChanged,
     required this.enabled,
@@ -1794,6 +1859,7 @@ class _ExperimentChecklistCard extends StatefulWidget {
 
   final VoidCallback? onManage;
   final bool canRecord, protocolDraftPending;
+  final bool readOnly;
   final bool historyEnabled;
   final bool canScheduleReminders;
   final bool desktop;
@@ -2036,6 +2102,20 @@ class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
 }
 
 class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
+  Widget _taskSaveHints() => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
+        children: [
+          const _SaveScope('즉시 저장', '시작·완료 시각, 단계별 관찰 메모'),
+          const _SaveScope('노트 저장 필요', '단계 구성·예정 시간 변경'),
+          Text(
+              widget.canScheduleReminders
+                  ? '시간·알림 설정은 해당 단계 시작·완료 시에도 저장됩니다.'
+                  : '계정 실험은 종료 알림을 지원하지 않습니다.',
+              style: Theme.of(context).textTheme.bodySmall),
+        ],
+      );
+
   Timer? _ticker;
   bool get _executionEnabled => widget.enabled && widget.canRecord;
 
@@ -2101,7 +2181,10 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
+            if (!widget.readOnly)
+              Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+                  child: _taskSaveHints()),
             TextButton.icon(
                 key: const ValueKey('edit-protocol-steps'),
                 onPressed: widget.onManage,
@@ -2277,11 +2360,6 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
                             : '완료하고 저장')),
                   ],
                 ])),
-      Padding(
-          padding: const EdgeInsets.all(8),
-          child: Text(widget.canScheduleReminders
-              ? '시작·완료 시각과 이 단계의 시간·알림 설정은 함께 저장됩니다. 단계 관찰 메모는 즉시 저장됩니다. 노트 본문과 다른 변경 사항은 상단 저장을 눌러 주세요. 완료 해제는 확인 후 저장합니다.'
-              : '시작·완료 시각과 단계 관찰 메모는 서버에 바로 저장됩니다. 노트 본문과 다른 단계 설정은 상단 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.')),
     ];
   }
 

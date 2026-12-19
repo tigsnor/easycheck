@@ -184,7 +184,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
     expect(saved, isEmpty);
-    await tap(tester, find.widgetWithText(TextButton, '저장'));
+    await tap(tester, key('save-experiment-note'));
     expect(saved.single.tasks.map((t) => t.title),
         ['내용 변경', '첫 단계 편집', '세 번째', '새 단계']);
     expect(saved.single.tasks[1].plannedMinutes, 10);
@@ -211,7 +211,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('변경 후 5개')).dx));
     await tap(tester, key('apply-protocol-preset'));
     expect(saved, isEmpty);
-    await tap(tester, find.widgetWithText(TextButton, '저장'));
+    await tap(tester, key('save-experiment-note'));
     await tap(tester, key('confirm-protocol-change'));
     expect(find.text('변경 사유를 입력해주세요.'), findsOneWidget);
     await tester.enterText(key('protocol-change-reason'), '사유 입력');
@@ -297,7 +297,7 @@ void main() {
     await tap(tester, find.text('계속 편집'));
     await tap(tester, find.widgetWithText(FilledButton, '추가'));
     expect(saved, isEmpty);
-    await tap(tester, find.widgetWithText(TextButton, '저장'));
+    await tap(tester, key('save-experiment-note'));
     expect(saved.single.tasks.last.title, '검토');
     expect(saved.single.resources.single.name, '테스트 기록');
   });
@@ -308,10 +308,16 @@ void main() {
     await tab(tester, 'execution');
     expect(tester.getTopLeft(memo).dx,
         greaterThan(tester.getTopRight(find.text('실행 단계')).dx));
+    expect(find.text('노트 저장'), findsOneWidget);
+    expect(find.text('즉시 저장'), findsOneWidget);
+    expect(find.text('본문 수동 저장'), findsOneWidget);
+    expect(find.text('본문 미저장'), findsNothing);
     await tester.enterText(memo, '작성 중');
     await tester.tap(key('focused-task-first'));
     await tester.pumpAndSettle();
     expect(saved.single.notes, isEmpty);
+    expect(find.text('본문 미저장'), findsOneWidget);
+    expect(find.text('노트 저장 후 Plate 열기'), findsWidgets);
     expect(saved.single.tasks.single.startedAt, isNotNull);
     await tab(tester, 'design');
     await tab(tester, 'execution');
@@ -322,10 +328,97 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(saved.last.notes, '작성 중');
+    expect(find.text('본문 미저장'), findsNothing);
+    expect(find.text('노트 저장 후 Plate 열기'), findsNothing);
     expect(
         saved.last.tasks.single.startedAt, saved.first.tasks.single.startedAt);
     expect(plates.reads, 1);
     expect(await guard.requestExit(), isTrue);
+  });
+
+  testWidgets('only a changed note announces the write before Plate navigation',
+      (tester) async {
+    var fail = true;
+    await open(tester, onSave: (note) async {
+      if (fail) throw StateError('offline');
+      saved.add(note);
+    });
+    final title = key('desktop-note-title');
+    expect(find.text('노트 저장 후 Plate 열기'), findsNothing);
+    await tester.enterText(title, '변경');
+    await tester.pumpAndSettle();
+    expect(
+        find.descendant(
+            of: key('experiment-section-plate'),
+            matching: find.text('노트 저장 후 Plate 열기')),
+        findsOneWidget);
+    await tab(tester, 'results');
+    expect(find.text('노트를 먼저 저장한 뒤 Plate로 이동합니다.'), findsOneWidget);
+    await tab(tester, 'plate');
+    expect(find.byType(PlateEditorScreen), findsNothing);
+    expect(find.text('서버 저장 실패'), findsWidgets);
+    await tab(tester, 'design');
+    expect(tester.widget<TextField>(title).controller!.text, '변경');
+    fail = false;
+    await tab(tester, 'plate');
+    expect(saved.single.title, '변경');
+    expect(find.byType(PlateEditorScreen), findsOneWidget);
+  });
+
+  testWidgets('typing during the Plate save keeps the newer draft in the note',
+      (tester) async {
+    final gate = Completer<void>();
+    await open(tester, onSave: (note) async {
+      saved.add(note);
+      await gate.future;
+    });
+    await tab(tester, 'execution');
+    await tester.enterText(memo, '첫 입력');
+    await tester.pump();
+    await tester.tap(key('experiment-section-plate'));
+    await tester.pump();
+    await tester.enterText(memo, '추가 입력');
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(saved.single.notes, '첫 입력');
+    expect(find.byType(PlateEditorScreen), findsNothing);
+    expect(tester.widget<TextField>(memo).controller!.text, '추가 입력');
+    expect(find.text('본문 미저장'), findsOneWidget);
+    expect(find.text('저장 중에 추가한 변경은 아직 저장되지 않았습니다.'), findsOneWidget);
+    await tab(tester, 'plate');
+    expect(saved.last.notes, '추가 입력');
+    expect(find.byType(PlateEditorScreen), findsOneWidget);
+  });
+
+  testWidgets('mobile shows the save scope and clears it on reverting a memo',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(MaterialApp(
+        home: ExperimentDetailScreen(
+            experiment: original,
+            plateRepository: plates,
+            onChanged: (note) async => saved.add(note))));
+    await tester.pumpAndSettle();
+    await tab(tester, 'execution');
+    expect(find.text('즉시 저장'), findsOneWidget);
+    await tester.scrollUntilVisible(memo, 220,
+        scrollable: find.byType(Scrollable).first);
+    await tester.enterText(memo, '작성 중');
+    await tester.pumpAndSettle();
+    expect(find.text('본문 미저장'), findsOneWidget);
+    await tab(tester, 'results');
+    expect(find.text('저장되지 않은 변경'), findsOneWidget);
+    expect(find.text('노트를 먼저 저장한 뒤 Plate로 이동합니다.'), findsOneWidget);
+    await tab(tester, 'execution');
+    await tester.scrollUntilVisible(memo, 220,
+        scrollable: find.byType(Scrollable).first);
+    await tester.enterText(memo, '');
+    await tester.pumpAndSettle();
+    expect(find.text('본문 미저장'), findsNothing);
+    await tab(tester, 'results');
+    expect(find.text('노트를 먼저 저장한 뒤 Plate로 이동합니다.'), findsNothing);
+    expect(saved, isEmpty);
   });
 
   testWidgets('the workspace cannot replace a dirty or saving note',
@@ -339,7 +432,7 @@ void main() {
     await tester.tap(find.text('계속 편집'));
     await tester.pumpAndSettle();
     expect(await pending, isFalse);
-    await tester.tap(find.widgetWithText(TextButton, '저장'));
+    await tester.tap(key('save-experiment-note'));
     await tester.pump();
     expect(await guard.requestExit(), isFalse);
     save.complete();

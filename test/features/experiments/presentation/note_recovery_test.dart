@@ -63,7 +63,7 @@ void main() {
   final title = key('desktop-note-title');
   final review = key('review-note-recovery');
   final apply = key('apply-note-recovery');
-  final save = find.widgetWithText(TextButton, '저장');
+  final save = key('save-experiment-note');
 
   Future<void> open(WidgetTester tester,
       {bool desktop = true, Experiment? latest, DraftJournal? editor}) async {

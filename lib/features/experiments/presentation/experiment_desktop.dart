@@ -4,9 +4,6 @@ const _noteHeading = TextStyle(fontSize: 17, fontWeight: FontWeight.w700);
 const _noteDivider = Divider(height: 1, color: Color(0xffdce5ef));
 
 extension _DesktopNote on _ExperimentDetailScreenState {
-  bool get _canSaveNote =>
-      !_isSaving && !_isReloading && !_isLocked && !_hasServerConflict;
-
   Widget _desktopEditor() {
     // Never bind the note's save shortcut over the active Plate editor.
     final plate = _desktopPlate;
@@ -30,7 +27,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: _notices(desktop: true)),
+                    children: _notices()),
               ),
             ),
           Expanded(
@@ -96,7 +93,8 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                     }
                   },
             icon: narrow ? null : Icon(icon, size: 18),
-            label: Text(narrow && index == 3 ? 'Plate' : label,
+            label: Text(label,
+                textAlign: TextAlign.center,
                 style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         ),
@@ -115,7 +113,13 @@ extension _DesktopNote on _ExperimentDetailScreenState {
           children: [
             tab('design', '설계', Icons.edit_note, 0),
             tab('execution', '실행', Icons.checklist_outlined, 1),
-            tab('plate', '96-well Plate', Icons.grid_on_outlined, 3),
+            tab(
+                'plate',
+                narrow
+                    ? (_hasUnsavedChanges ? '저장 후 Plate' : 'Plate')
+                    : _plateActionLabel('96-well Plate'),
+                Icons.grid_on_outlined,
+                3),
             tab('results', '결과', Icons.bar_chart, 2),
           ]),
     );
@@ -156,6 +160,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
           _lockedNoteAction()
         else
           TextButton(
+            key: const ValueKey('save-experiment-note'),
             onPressed: _canSaveNote ? _save : null,
             style: TextButton.styleFrom(
               backgroundColor: colors.primary,
@@ -168,7 +173,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                 spacing: 6,
                 children: [
                   Icon(Icons.save_outlined, size: 18),
-                  Text('저장'),
+                  Text('노트 저장'),
                 ]),
           ),
       ],
@@ -304,6 +309,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
 
   Widget _memoCard() => _NoteCard(children: [
         const Text('실험 노트 본문', style: _noteHeading),
+        if (!_isLocked) _memoSaveHint(),
         TextField(
           controller: _notesController,
           enabled: _editingEnabled,
@@ -317,15 +323,10 @@ extension _DesktopNote on _ExperimentDetailScreenState {
             fillColor: Color(0xfff8fafc),
           ),
         ),
-        Row(children: [
-          const Expanded(child: Text('Ctrl / Cmd + S')),
-          FilledButton(
-              onPressed: _canSaveNote ? _save : null,
-              child: const Text('노트 저장')),
-        ]),
       ]);
 
   Widget _resultActions() => _NoteCard(children: [
+        if (_hasUnsavedChanges) _ExperimentDetailScreenState._plateSaveHint,
         Wrap(spacing: 10, runSpacing: 8, children: [
           FilledButton.icon(
             key: const ValueKey('open-result-plate'),
@@ -388,7 +389,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                   _isSaving ? null : () => _saveAndOpenPlate(results: true),
               icon: const Icon(Icons.arrow_forward, size: 16),
               iconAlignment: IconAlignment.end,
-              label: const Text('Plate 열기'),
+              label: Text(_plateActionLabel('Plate 열기')),
             )),
     ]);
   }
@@ -449,7 +450,9 @@ extension _DesktopNote on _ExperimentDetailScreenState {
             icon: const Icon(Icons.playlist_add_check),
             label: Text('미입력 ${missing.length}칸 채우기'),
           ),
-        const Text('좌표를 누르면 해당 칸으로 이동합니다.'),
+        Text(_hasUnsavedChanges
+            ? '좌표를 누르면 노트를 저장한 뒤 해당 칸으로 이동합니다.'
+            : '좌표를 누르면 해당 칸으로 이동합니다.'),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final w in missing)
             OutlinedButton(
@@ -542,6 +545,10 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
               ],
             ),
           ),
+          if (!widget.readOnly)
+            Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                child: _taskSaveHints()),
           if (widget.protocolDraftPending)
             const Padding(
                 padding: EdgeInsets.all(14),
@@ -579,14 +586,9 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
           _noteDivider,
           if (widget.lastFinishedTaskMessage case final message?)
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
               child: Semantics(liveRegion: true, child: Text(message)),
             ),
-          Padding(
-              padding: const EdgeInsets.all(14),
-              child: Text(
-                  '시작·완료 시각과 단계 관찰 메모는 바로 저장됩니다. 노트 본문과 다른 단계 설정은 노트 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.',
-                  style: Theme.of(context).textTheme.bodySmall)),
         ]),
       );
     });

@@ -172,6 +172,8 @@ void main() {
     gate.complete();
     await tester.pumpAndSettle();
     expect(saved!.title, 'First edit');
+    expect(find.text('저장 중에 추가한 변경은 아직 저장되지 않았습니다.'), findsOneWidget);
+    expect(find.text('실험 노트를 저장했습니다.'), findsNothing);
     expect(find.text('저장되지 않은 변경'), findsWidgets);
     await tester.pageBack();
     await tester.pumpAndSettle();
