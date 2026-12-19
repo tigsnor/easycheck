@@ -111,6 +111,7 @@ void main() {
       'phone combines status and search, finds archived matches and clears filters at logout',
       (tester) async {
     await mount(tester, const Size(390, 844));
+    expect(find.text('보관 제외 3건 / 전체 4건'), findsOneWidget);
     expect(find.text('완료'), findsOneWidget);
     expect(find.text('정정 중'), findsOneWidget);
     expect(key('mobile-open-Old'), findsNothing);
@@ -132,6 +133,36 @@ void main() {
   });
 
   const desktop = TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux});
+  testWidgets('desktop shows matching recent notes and keeps the title suffix',
+      (tester) async {
+    final client = await mount(tester, const Size(1080, 760));
+    expect(find.text('보관 제외 3건 / 전체 4건'), findsOneWidget);
+    expect(key('recent-open-Alpha'), findsOneWidget);
+    expect(key('recent-open-Old'), findsNothing);
+    expect(find.textContaining('#Alpha'), findsNWidgets(2));
+    const title = '공동 프로젝트 주간 측정 데이터 확인 및 장비 비교 기록 · 2차';
+    client.notes[title] = ExperimentStatus.draft;
+    await tap(tester, find.byTooltip('실험 목록 새로고침'));
+    expect(key('recent-open-$title'), findsNothing);
+    await tester.enterText(key('workspace-search'), '프로젝트');
+    await tester.pumpAndSettle();
+    expect(find.text('검색 결과 1건 / 전체 5건'), findsOneWidget);
+    expect(key('recent-open-Alpha'), findsNothing);
+    expect(
+        find.descendant(
+            of: key('recent-open-$title'), matching: find.text(title)),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: key('workspace-open-$title'),
+            matching: find.textContaining(RegExp('^공동.*….*2차\$'))),
+        findsOneWidget);
+    await tap(tester, key('recent-open-$title'));
+    expect(tester.widget<TextField>(key('desktop-note-title')).controller!.text,
+        title);
+    expect(tester.takeException(), isNull);
+  }, variant: desktop);
+
   testWidgets(
       'desktop archive filter leaves a dirty note mounted even when that row is hidden',
       (tester) async {

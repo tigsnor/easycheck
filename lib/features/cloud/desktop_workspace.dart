@@ -205,9 +205,9 @@ class _DesktopWorkspace extends StatelessWidget {
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Expanded(
-                child: Text('내 실험  ${experiments.length}',
-                    style: const TextStyle(
+            const Expanded(
+                child: Text('내 실험',
+                    style: TextStyle(
                         fontSize: 16, fontWeight: FontWeight.bold))),
             IconButton.filled(
               key: const ValueKey('workspace-create'),
@@ -241,11 +241,15 @@ class _DesktopWorkspace extends StatelessWidget {
             _StatusMenu(experiments, filter, onFilter),
           Row(children: [
             Expanded(
-                child: Text(
-                    experiments.any((e) => e.updatedAt != null)
-                        ? '최근 작업순'
-                        : '생성일순',
-                    style: Theme.of(context).textTheme.bodySmall)),
+                child: ValueListenableBuilder(
+              valueListenable: search,
+              builder: (context, value, _) {
+                final query = value.text.trim().toLowerCase();
+                final count = filter.matching(experiments, query).length;
+                return Text(filter.summary(query, count, experiments.length),
+                    style: Theme.of(context).textTheme.bodySmall);
+              },
+            )),
             IconButton(
                 onPressed: busy ? null : onRefresh,
                 tooltip: '실험 목록 새로고침',
@@ -269,9 +273,6 @@ class _DesktopWorkspace extends StatelessWidget {
                       itemBuilder: (context, i) {
                         final item = items[i];
                         final active = activeId == item.id;
-                        final date =
-                            (item.updatedAt ?? item.createdAt)?.toLocal();
-                        String two(int n) => n.toString().padLeft(2, '0');
                         return Padding(
                             padding: const EdgeInsets.only(bottom: 4),
                             child: Material(
@@ -303,40 +304,20 @@ class _DesktopWorkspace extends StatelessWidget {
                                                         CrossAxisAlignment
                                                             .start,
                                                     children: [
-                                                  Tooltip(
-                                                      message: item.title,
-                                                      excludeFromSemantics:
-                                                          true,
-                                                      child: Text(item.title,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          maxLines: 2,
-                                                          style: TextStyle(
-                                                              color: active
-                                                                  ? primary
-                                                                  : null,
-                                                              fontSize: 14,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w600))),
+                                                  _SidebarTitle(item.title,
+                                                      active: active),
                                                   if (item.status
                                                       case final status?) ...[
                                                     const SizedBox(height: 4),
                                                     ExperimentStatusBadge(
                                                         status),
                                                   ],
-                                                  if (date != null) ...[
-                                                    const SizedBox(height: 4),
-                                                    Text(
-                                                        '${date.year}.${two(date.month)}.${two(date.day)} ${item.updatedAt == null ? '생성' : '수정'}',
-                                                        style: Theme.of(context)
-                                                            .textTheme
-                                                            .bodySmall
-                                                            ?.copyWith(
-                                                                color: active
-                                                                    ? primary
-                                                                    : null)),
-                                                  ],
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                      _experimentSubtitle(item),
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .bodySmall),
                                                 ])),
                                           ]),
                                     ),
@@ -356,33 +337,92 @@ class _DesktopWorkspace extends StatelessWidget {
         ]));
   }
 
-  Widget _welcome(BuildContext context) => Center(
-          child: SizedBox(
-        width: 480,
-        child: Card(
+  Widget _welcome(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: SizedBox(
+          width: 640,
+          child: Card(
+            clipBehavior: Clip.antiAlias,
             child: Padding(
-                padding: const EdgeInsets.all(36),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
                     Icon(Icons.auto_stories_outlined,
-                        size: 36, color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(height: 20),
-                    Text(experiments.isEmpty ? '첫 실험을 시작하세요' : '실험 노트 이어쓰기',
-                        style: Theme.of(context).textTheme.headlineSmall),
-                    const SizedBox(height: 10),
-                    Text(experiments.isEmpty
-                        ? '실험을 만들면 같은 계정으로 휴대폰과 PC에서 노트와 Plate를 함께 볼 수 있습니다.'
-                        : '왼쪽 목록에서 실험을 선택하세요. 휴대폰에 저장한 기록이 보이지 않으면 목록을 새로고침하세요.'),
+                        size: 28, color: theme.colorScheme.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                        child: Text(
+                            experiments.isEmpty ? '첫 실험을 시작하세요' : '실험 노트 이어쓰기',
+                            style: theme.textTheme.headlineSmall)),
+                  ]),
+                  const SizedBox(height: 16),
+                  if (experiments.isEmpty) ...[
+                    const Text(
+                        '실험을 만들면 같은 계정으로 휴대폰과 PC에서 노트와 Plate를 함께 볼 수 있습니다.'),
                     const SizedBox(height: 24),
                     FilledButton.icon(
                         onPressed: busy ? null : () => onNew(context),
                         icon: const Icon(Icons.add, size: 18),
                         label: const Text('새 실험 만들기')),
-                  ],
-                ))),
-      ));
+                  ] else
+                    ValueListenableBuilder(
+                      valueListenable: search,
+                      builder: (context, value, _) {
+                        final query = value.text.trim().toLowerCase();
+                        final recent =
+                            filter.matching(experiments, query).take(3);
+                        if (recent.isEmpty) {
+                          return const Text('표시할 실험이 없습니다. 검색어나 상태 필터를 확인하세요.');
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(query.isEmpty ? '최근 실험' : '검색 결과 중 최근 실험',
+                                style: theme.textTheme.labelLarge),
+                            const SizedBox(height: 8),
+                            for (final item in recent) ...[
+                              const Divider(),
+                              ListTile(
+                                key: ValueKey('recent-open-${item.id}'),
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 6),
+                                title: Text(item.title,
+                                    style: theme.textTheme.titleMedium),
+                                subtitle: Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Wrap(
+                                      spacing: 12,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        if (item.status case final status?)
+                                          ExperimentStatusBadge(status),
+                                        Text(_experimentSubtitle(item),
+                                            style: theme.textTheme.bodySmall),
+                                      ]),
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: busy ? null : () => onOpen(item),
+                              ),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   void _shortcuts(BuildContext context) => showWorkspaceDialog<void>(
         context: context,
@@ -430,4 +470,58 @@ class _DesktopWorkspace extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// Keep the distinguishing date or run number at the end of long titles.
+class _SidebarTitle extends StatelessWidget {
+  const _SidebarTitle(this.title, {required this.active});
+  final String title;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DefaultTextStyle.of(context).style.copyWith(
+        color: active ? Theme.of(context).colorScheme.primary : null,
+        fontSize: 14,
+        fontWeight: FontWeight.w600);
+    return Tooltip(
+      message: title,
+      excludeFromSemantics: true,
+      child: LayoutBuilder(builder: (context, constraints) {
+        final painter = TextPainter(
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
+          maxLines: 2,
+        );
+        bool fits(String text) {
+          painter.text = TextSpan(text: text, style: style);
+          painter.layout(maxWidth: constraints.maxWidth);
+          return !painter.didExceedMaxLines;
+        }
+
+        var label = title;
+        if (!fits(title)) {
+          final chars = title.characters;
+          var low = 0;
+          var high = chars.length - 1;
+          label = '…';
+          while (low <= high) {
+            final length = (low + high) ~/ 2;
+            final tail = math.min(10, (length + 1) ~/ 2);
+            final candidate =
+                '${chars.take(length - tail)}…${chars.takeLast(tail)}';
+            if (fits(candidate)) {
+              label = candidate;
+              low = length + 1;
+            } else {
+              high = length - 1;
+            }
+          }
+        }
+        painter.dispose();
+        return Text(label, semanticsLabel: title, style: style, maxLines: 2);
+      }),
+    );
+  }
 }

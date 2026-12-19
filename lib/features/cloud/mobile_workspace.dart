@@ -26,16 +26,6 @@ class _MobileWorkspace extends StatelessWidget {
   final VoidCallback onSignOut, onNew;
   final ValueChanged<CloudExperiment> onOpen;
 
-  String _subtitle(CloudExperiment experiment) {
-    final date = (experiment.updatedAt ?? experiment.createdAt)?.toLocal();
-    final code = experiment.id.split('-').first;
-    if (date == null) return '#$code';
-    String two(int n) => n.toString().padLeft(2, '0');
-    final time = '${date.year}.${two(date.month)}.${two(date.day)} '
-        '${two(date.hour)}:${two(date.minute)}';
-    return '$time ${experiment.updatedAt == null ? '생성' : '수정'}  ·  #$code';
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -103,7 +93,8 @@ class _MobileWorkspace extends StatelessWidget {
                   ExperimentStatusBadge(status),
               ],
             ),
-            subtitle: Text(_subtitle(item), style: theme.textTheme.bodySmall),
+            subtitle: Text(_experimentSubtitle(item),
+                style: theme.textTheme.bodySmall),
             trailing: const Icon(Icons.chevron_right),
             onTap: busy ? null : () => onOpen(item),
           ),
@@ -181,7 +172,7 @@ class _MobileWorkspace extends StatelessWidget {
         if (count > 0)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(query.isEmpty ? '최근 실험 $count' : '검색 결과 $count',
+            child: Text(filter.summary(query, count, experiments.length),
                 style: theme.textTheme.labelLarge),
           )
         else if (!busy && error == null)
