@@ -48,6 +48,7 @@ void main() {
   testWidgets('fit view exposes one gesture and no selection mode controls',
       (tester) async {
     final controller = await showGrid(tester, fit: true);
+    expect(find.text('좌표 이동'), findsOneWidget);
     expect(find.byKey(const ValueKey('plate-scroll-mode')), findsNothing);
     expect(find.byKey(const ValueKey('plate-drag-selection')), findsNothing);
     final hint = find.byKey(const ValueKey('plate-interaction-hint'));

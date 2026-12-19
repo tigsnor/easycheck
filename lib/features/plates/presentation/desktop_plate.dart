@@ -296,6 +296,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
               onPressed: _locked ? null : _clearSelection,
               icon: const Icon(Icons.close)),
       ]),
+      if (single && view == PlateView.results) _ResultReadout(wells.single),
       const Divider(height: 16),
       Expanded(child: panel),
       if (editable &&
@@ -361,14 +362,18 @@ extension _DesktopPlate on _PlateEditorScreenState {
       field(_mediumLabel(plate, well), well.assayCondition?.label ?? '미지정'),
       field(
           '입력 상태',
-          !well.isUsed
-              ? '미사용'
-              : well.excluded
-                  ? '분석 제외'
-                  : well.resultValue == null
-                      ? '미입력'
-                      : '입력 완료'),
-      if (_readOnly && well.resultValue != null)
+          _panelDirty && _editorController.view == PlateView.results
+              ? '수정 중 · 미저장'
+              : !well.isUsed
+                  ? '미사용'
+                  : well.excluded
+                      ? '분석 제외'
+                      : well.resultValue == null
+                          ? '미입력'
+                          : '입력 완료'),
+      if (_readOnly &&
+          _editorController.view != PlateView.results &&
+          well.resultValue != null)
         field('측정값', '${well.resultValue} ${well.resultUnit ?? ''}'),
       const Divider(height: 22),
     ]);

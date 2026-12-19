@@ -107,8 +107,14 @@ void main() {
       expectSquareGrid(tester);
       expect(well('A1').hitTestable(), findsOneWidget);
       expect(well('H12').hitTestable(), findsOneWidget);
-      expect(find.text('0.1235'), findsOneWidget);
       final before = tester.getSize(well('A1'));
+      expect(
+          find.descendant(
+              of: well('A1'),
+              matching: find.text(before.width < 32 ? '●' : '0.1235')),
+          findsOneWidget);
+      expect(
+          find.bySemanticsLabel(RegExp(r'A1 well.*0\.12345')), findsOneWidget);
       await tester.tap(key('plate-zoom-in-button'));
       await tester.pumpAndSettle();
       expectSquareGrid(tester);

@@ -496,6 +496,10 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             ? null
             : _PlateContextActionBar(
                 view: _editorController.view,
+                resultWell: _editorController.view == PlateView.results &&
+                        _selectedPositions.length == 1
+                    ? _selectedWell
+                    : null,
                 onSelectMatching: _editorController
                         .matchingConditionPositions(plate)
                         .isEmpty
@@ -3922,9 +3926,36 @@ class _PlateValidationIssueRow extends StatelessWidget {
   }
 }
 
+class _ResultReadout extends StatelessWidget {
+  const _ResultReadout(this.well);
+
+  final Well well;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = well.resultValue;
+    final unit = well.resultUnit?.trim() ?? '';
+    final result = value == null
+        ? (well.isUsed ? '미입력' : '미사용')
+        : '${value == 0 ? '0' : value.toString()} ${unit.isEmpty ? '(단위 없음)' : unit}';
+    final label =
+        "${well.excluded ? '분석 제외 · ' : ''}${value == null ? '' : '기록값 '}$result";
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Text(label,
+          key: const ValueKey('selected-result-readout'),
+          style: Theme.of(context)
+              .textTheme
+              .bodyLarge
+              ?.copyWith(fontWeight: FontWeight.w700)),
+    );
+  }
+}
+
 class _PlateContextActionBar extends StatelessWidget {
   const _PlateContextActionBar({
     required this.view,
+    required this.resultWell,
     required this.onSelectMatching,
     required this.selectedPositions,
     required this.hasSingleSelection,
@@ -3945,6 +3976,7 @@ class _PlateContextActionBar extends StatelessWidget {
 
   final Set<WellPosition> selectedPositions;
   final PlateView view;
+  final Well? resultWell;
   final VoidCallback? onSelectMatching;
 
   int get selectedCount => selectedPositions.length;
@@ -4103,6 +4135,7 @@ class _PlateContextActionBar extends StatelessWidget {
                           onPressed: isSaving ? null : onClearSelection,
                           icon: const Icon(Icons.deselect)),
                   ])),
+              if (resultWell case final well?) _ResultReadout(well),
               const SizedBox(height: 6),
               Row(
                 key: ValueKey('plate-actions-${view.name}'),

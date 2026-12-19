@@ -351,16 +351,19 @@ class _PlateGridState extends State<PlateGrid> {
     _moveDrag(pointer);
   }
 
+  Set<String> get _resultUnits => widget.plate.wells
+      .where((w) => w.resultValue != null)
+      .map((w) => w.resultUnit?.trim().isNotEmpty == true
+          ? w.resultUnit!.trim()
+          : '단위 없음')
+      .toSet();
+
   @override
   Widget build(BuildContext context) {
     final plate = widget.plate;
     if (widget.desktop) return _desktopGrid(context);
     final progress = plate.resultProgress;
-    final units = plate.wells
-        .where((w) => w.resultValue != null)
-        .map((w) =>
-            w.resultUnit?.trim().isNotEmpty == true ? w.resultUnit! : '단위 미지정')
-        .toSet();
+    final units = _resultUnits;
     final fit = widget.requestedCellSize == null;
     return Card(
       child: Padding(
@@ -404,8 +407,10 @@ class _PlateGridState extends State<PlateGrid> {
             Text('분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개'),
             if (widget.missingResultAction case final action?) action,
             if (fit) const Text('전체 보기: ● 입력됨 / — 미입력 / × 제외 / · 빈 well'),
-            if (units.isNotEmpty) Text('결과 단위: ${units.join(' · ')}'),
-            const Text('표시값은 반올림됩니다. 정확한 값과 단위는 well 상세에서 확인하세요.'),
+            if (units.isNotEmpty)
+              Text(
+                  "${units.length > 1 ? '단위 혼합' : '결과 단위'}: ${units.join(' · ')}"),
+            const Text('격자는 반올림 표시 · 칸을 눌러 원값 확인'),
             const SizedBox(height: 6),
           ],
           Row(children: [
@@ -421,19 +426,17 @@ class _PlateGridState extends State<PlateGrid> {
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(children: [
                 Expanded(
-                    child: Text('길게 누르고 끌어 범위 선택\n한 번 눌러 개별 선택 · 확대 후 밀어서 이동',
+                    child: Text(
+                        fit ? '길게 누르고 끌어 범위 선택' : '길게 누르고 끌어 범위 선택\n밀어서 이동',
                         key: const ValueKey('plate-interaction-hint'),
                         style: Theme.of(context).textTheme.bodySmall)),
-                IconButton(
+                TextButton.icon(
                     key: const ValueKey('plate-coordinate-action'),
-                    tooltip: '좌표로 이동',
                     onPressed: _goToCoordinate,
-                    icon: const Icon(Icons.my_location_outlined)),
+                    label: const Text('좌표 이동'),
+                    icon: const Icon(Icons.my_location_outlined, size: 18)),
               ])),
           LayoutBuilder(builder: _table),
-          if (fit)
-            Text('전체 배치를 확인하는 보기입니다. 정확한 선택은 확대 후 진행하세요.',
-                style: Theme.of(context).textTheme.bodySmall),
           if (widget.plate.wells.any((w) => w.hasMemo)) _memoLegend(),
           if (!_showResults) _conditionLegend(),
         ]),
@@ -476,12 +479,8 @@ class _PlateGridState extends State<PlateGrid> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final fit = widget.requestedCellSize == null;
-    final units = widget.plate.wells
-        .where((w) => w.resultValue != null)
-        .map((w) =>
-            w.resultUnit?.trim().isNotEmpty == true ? w.resultUnit! : '단위 미지정')
-        .toSet()
-        .join(' · ');
+    final units = _resultUnits;
+    final unitLabel = units.length > 1 ? '단위 혼합' : units.firstOrNull;
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -594,17 +593,23 @@ class _PlateGridState extends State<PlateGrid> {
                 ),
               ),
               Expanded(
-                  child: Tooltip(
-                message: '표시값은 반올림됩니다. 정확한 값은 well 상세에서 확인하세요.\n$units',
-                child: Text(
-                    units.isEmpty
+                flex: 2,
+                child: Tooltip(
+                  message: "칸을 선택하면 원값과 단위를 볼 수 있습니다.\n${units.join(' · ')}",
+                  child: Text(
+                    unitLabel == null
                         ? '${widget.plate.rowCount} × ${widget.plate.columnCount}'
-                        : units,
+                        : units.length > 1
+                            ? '단위 혼합 · 반올림 표시'
+                            : '반올림 표시 · $unitLabel',
                     overflow: TextOverflow.ellipsis,
                     maxLines: 1,
                     textAlign: TextAlign.end,
-                    style: theme.textTheme.bodySmall),
-              )),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: units.length > 1 ? FontWeight.w700 : null),
+                  ),
+                ),
+              ),
             ] else ...[
               Expanded(
                 child: Text(
@@ -1333,7 +1338,11 @@ class _WellCell extends StatelessWidget {
                         child: large
                             ? Column(mainAxisSize: MainAxisSize.min, children: [
                                 Text(coordinate),
-                                if (value.isNotEmpty) Text(value),
+                                if (results && hasResult)
+                                  FittedBox(
+                                      fit: BoxFit.scaleDown, child: Text(value))
+                                else if (value.isNotEmpty)
+                                  Text(value),
                               ])
                             : markEmpty
                                 ? Icon(Icons.check_rounded,
@@ -1372,7 +1381,7 @@ class _WellCell extends StatelessWidget {
       child: FittedBox(
         fit: BoxFit.scaleDown,
         child: Text(
-          measured ? value : content,
+          measured && size >= 32 ? value : content,
           style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w600,
