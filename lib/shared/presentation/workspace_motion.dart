@@ -5,6 +5,7 @@ abstract final class WorkspaceMotion {
   static const confirmation = Duration(milliseconds: 120);
   static const section = Duration(milliseconds: 140);
   static const task = Duration(milliseconds: 180);
+  static const progress = Duration(milliseconds: 220);
 
   static Duration duration(BuildContext context, Duration normal) =>
       MediaQuery.disableAnimationsOf(context) ? Duration.zero : normal;
@@ -102,5 +103,38 @@ class _WorkspaceFeedbackState extends State<WorkspaceFeedback>
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+}
+
+/// The bar interpolates only changes. Announce the actual value immediately
+/// so assistive technologies never report intermediate or premature completion.
+class WorkspaceProgress extends StatelessWidget {
+  const WorkspaceProgress({
+    super.key,
+    required this.value,
+    required this.minHeight,
+    required this.borderRadius,
+  });
+
+  final double value;
+  final double minHeight;
+  final BorderRadius borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget bar(double fraction) => LinearProgressIndicator(
+          value: fraction,
+          semanticsValue: '${(value * 100).floor()}%',
+          minHeight: minHeight,
+          borderRadius: borderRadius,
+        );
+
+    if (MediaQuery.disableAnimationsOf(context)) return bar(value);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: value),
+      curve: Curves.easeOut,
+      duration: WorkspaceMotion.progress,
+      builder: (_, fraction, child) => bar(fraction),
+    );
   }
 }

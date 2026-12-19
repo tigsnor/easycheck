@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../plates/domain/plate.dart';
 import '../../../plates/domain/well.dart';
 import '../../../plates/presentation/widgets/analysis_warnings.dart';
@@ -63,7 +64,7 @@ class ExperimentResultSummary extends StatelessWidget {
                           '분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개'),
                       const SizedBox(height: 8),
                       if (progress.target > 0)
-                        LinearProgressIndicator(
+                        WorkspaceProgress(
                           value: progress.entered / progress.target,
                           minHeight: 6,
                           borderRadius: BorderRadius.circular(4),

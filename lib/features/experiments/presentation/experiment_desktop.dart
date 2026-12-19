@@ -378,7 +378,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
       else ...[
         Text('${p.entered} / ${p.target}칸 입력 완료',
             style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-        LinearProgressIndicator(
+        WorkspaceProgress(
             value: ratio, minHeight: 7, borderRadius: BorderRadius.circular(6)),
       ],
       if (p != null)

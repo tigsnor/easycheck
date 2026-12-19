@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/presentation/inline_error_panel.dart';
 import '../../../shared/presentation/workspace_dialog.dart';
 import '../../../shared/presentation/workspace_motion.dart';
 import '../../../shared/services/document_exchange_service.dart';
@@ -44,6 +45,15 @@ class _ExperimentAttachmentsScreenState
     extends State<ExperimentAttachmentsScreen> {
   late Experiment _experiment = widget.experiment;
   AccountAttachments? _snapshot;
+  String? _loadError;
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
   bool get _cloud => widget.account != null;
   bool get _readOnly =>
       widget.readOnly || (_cloud && (_snapshot?.readOnly ?? true));
@@ -60,7 +70,9 @@ class _ExperimentAttachmentsScreenState
   }
 
   Future<void> _checkFiles() async {
+    if (_busy) return;
     setState(() {
+      _loadError = null;
       _busy = true;
       _error = null;
     });
@@ -71,7 +83,8 @@ class _ExperimentAttachmentsScreenState
         if (mounted) setState(() => _snapshot = data);
       } on Object catch (error) {
         if (mounted) {
-          setState(() => _error = '첨부 목록을 불러오지 못했습니다. ${_message(error)}');
+          setState(() => _loadError = '첨부 목록을 불러오지 못했습니다. ${_message(error)}');
+          WorkspaceMotion.revealStart(context, _scroll);
         }
       } finally {
         if (mounted) setState(() => _busy = false);
@@ -104,7 +117,12 @@ class _ExperimentAttachmentsScreenState
     try {
       final data =
           await widget.account!.save(item, blob: blob, removed: removed);
-      if (mounted) setState(() => _snapshot = data);
+      if (mounted) {
+        setState(() {
+          _snapshot = data;
+          _loadError = null;
+        });
+      }
       return true;
     } on Object catch (error) {
       if (mounted) setState(() => _error = '저장하지 못했습니다. ${_message(error)}');
@@ -338,103 +356,145 @@ class _ExperimentAttachmentsScreenState
                     icon: const Icon(Icons.close))
             ]),
         body: SafeArea(
-            child: ListView(padding: const EdgeInsets.all(16), children: [
-          Text(_experiment.title,
-              style: Theme.of(context).textTheme.titleMedium),
-          Text(
-              '첨부 ${_items.length}개 · ${_size(_items.fold(0, (sum, a) => sum + a.byteLength))}'),
-          if (_cloud)
-            const Text(
-                '같은 계정의 기기에서 공유됩니다. 파일당 10 MiB, 휴지통 포함 계정당 50 MiB·500개까지 보관합니다.')
-          else
-            const Text(
-                '선택한 원본을 앱에 복사합니다. 파일당 10MB, 전체 실험의 첨부 원본 합계 50MB까지 지원합니다.'),
-          if (_readOnly && (!_cloud || _snapshot != null))
-            const Text('완료된 실험: 첨부 조회와 원본 공유만 가능합니다.'),
-          if (!_readOnly)
-            Wrap(spacing: 8, children: [
-              FilledButton.icon(
-                  key: const ValueKey('add-attachment-photo'),
-                  onPressed: _busy ? null : () => _add(true),
-                  icon: const Icon(Icons.photo_outlined),
-                  label: const Text('사진 선택')),
-              OutlinedButton.icon(
-                  key: const ValueKey('add-attachment-file'),
-                  onPressed: _busy ? null : () => _add(false),
-                  icon: const Icon(Icons.attach_file),
-                  label: const Text('파일 선택')),
-            ]),
-          if (_busy) const LinearProgressIndicator(),
-          if (_error != null)
-            Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Text(_error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error))),
-          if (_items.isEmpty && !_busy && _error == null)
-            const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('장비 결과 파일이나 실험 사진을 추가해 원본과 관찰 내용을 함께 보관하세요.')),
-          for (final a in _items)
-            Card(
-                child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(a.fileName,
-                              style: Theme.of(context).textTheme.titleSmall),
-                          Text('${a.targetLabel} · ${_size(a.byteLength)}'),
-                          Text('추가: ${_time(a.addedAt)}'),
-                          if (a.observedAt != null)
-                            Text('촬영/측정: ${_time(a.observedAt!)}'),
-                          if (a.description.isNotEmpty) Text(a.description),
-                          if (_fileErrors.containsKey(a.id))
-                            Text('원본 누락 또는 손상 · 백업에서 복원해주세요.',
-                                style: TextStyle(
-                                    color:
-                                        Theme.of(context).colorScheme.error)),
-                          Wrap(spacing: 8, children: [
-                            if (a.isPreviewableImage)
-                              TextButton(
-                                  onPressed: _busy ? null : () => _view(a),
-                                  child: const Text('사진 보기')),
-                            Builder(
-                                builder: (anchor) => TextButton(
-                                    key: ValueKey('share-attachment-${a.id}'),
-                                    onPressed:
-                                        _busy ? null : () => _share(a, anchor),
-                                    child: const Text('원본 공유'))),
-                            if (!_readOnly) ...[
-                              TextButton(
-                                  key: ValueKey('edit-attachment-${a.id}'),
-                                  onPressed: _busy ? null : () => _edit(a),
-                                  child: const Text('정보 수정')),
-                              TextButton(
-                                  key: ValueKey('remove-attachment-${a.id}'),
-                                  onPressed: _busy ? null : () => _remove(a),
-                                  child: const Text('첨부 제거')),
-                            ],
-                          ]),
-                        ]))),
-          if (_snapshot case final data? when data.removed.isNotEmpty) ...[
-            const Divider(),
-            Text('휴지통 · ${data.removed.length}개',
-                style: Theme.of(context).textTheme.titleMedium),
-            for (final item in data.removed)
-              ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(item.fileName),
-                  subtitle:
-                      Text('${item.targetLabel} · ${_size(item.byteLength)}'),
-                  trailing: _readOnly
-                      ? null
-                      : TextButton(
-                          key: ValueKey('restore-attachment-${item.id}'),
-                          onPressed: _busy ? null : () => _saveAccount(item),
-                          child: const Text('복원'))),
-          ]
-        ])),
+            child: ListView(
+                controller: _scroll,
+                padding: const EdgeInsets.all(16),
+                children: [
+              Text(_experiment.title,
+                  style: Theme.of(context).textTheme.titleMedium),
+              if (_loadError case final message?) ...[
+                const SizedBox(height: 12),
+                Semantics(
+                    liveRegion: true,
+                    child: InlineErrorPanel(message: message)),
+                Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const ValueKey('retry-attachment-list'),
+                      onPressed: _busy ? null : _checkFiles,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('목록 다시 불러오기'),
+                    )),
+                if (_snapshot != null)
+                  const Text('마지막으로 확인한 목록입니다. 다른 기기의 변경 사항이 반영되지 않았을 수 있습니다.'),
+              ],
+              const SizedBox(height: 8),
+              if (_cloud && _snapshot == null && _busy)
+                const Text('첨부 목록을 불러오는 중…'),
+              if (!_cloud || _snapshot != null)
+                Semantics(
+                  container: true,
+                  liveRegion: true,
+                  child: Text(
+                    '첨부 ${_items.length}개 · ${_size(_items.fold(0, (sum, a) => sum + a.byteLength))}',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+              const SizedBox(height: 4),
+              if (_cloud)
+                Text(
+                    '같은 계정에서만 볼 수 있습니다. 파일당 10 MiB\n계정 한도는 휴지통 포함 50 MiB·500개입니다.',
+                    style: Theme.of(context).textTheme.bodySmall)
+              else
+                const Text(
+                    '선택한 원본을 앱에 복사합니다. 파일당 10MB, 전체 실험의 첨부 원본 합계 50MB까지 지원합니다.'),
+              const SizedBox(height: 8),
+              if (_readOnly && (!_cloud || _snapshot != null))
+                const Text('완료된 실험: 첨부 조회와 원본 공유만 가능합니다.'),
+              if (!_readOnly)
+                Wrap(spacing: 8, children: [
+                  FilledButton.icon(
+                      key: const ValueKey('add-attachment-photo'),
+                      onPressed: _busy ? null : () => _add(true),
+                      icon: const Icon(Icons.photo_outlined),
+                      label: const Text('사진 선택')),
+                  OutlinedButton.icon(
+                      key: const ValueKey('add-attachment-file'),
+                      onPressed: _busy ? null : () => _add(false),
+                      icon: const Icon(Icons.attach_file),
+                      label: const Text('파일 선택')),
+                ]),
+              if (_busy) const LinearProgressIndicator(),
+              if (_error != null)
+                Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(_error!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error))),
+              if (_items.isEmpty &&
+                  !_busy &&
+                  _error == null &&
+                  _loadError == null)
+                const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text('장비 결과 파일이나 실험 사진을 추가해 원본과 관찰 내용을 함께 보관하세요.')),
+              for (final a in _items)
+                Card(
+                    child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(a.fileName,
+                                  style:
+                                      Theme.of(context).textTheme.titleSmall),
+                              Text('${a.targetLabel} · ${_size(a.byteLength)}'),
+                              Text('추가: ${_time(a.addedAt)}'),
+                              if (a.observedAt != null)
+                                Text('촬영/측정: ${_time(a.observedAt!)}'),
+                              if (a.description.isNotEmpty) Text(a.description),
+                              if (_fileErrors.containsKey(a.id))
+                                Text('원본 누락 또는 손상 · 백업에서 복원해주세요.',
+                                    style: TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .error)),
+                              Wrap(spacing: 8, children: [
+                                if (a.isPreviewableImage)
+                                  TextButton(
+                                      onPressed: _busy ? null : () => _view(a),
+                                      child: const Text('사진 보기')),
+                                Builder(
+                                    builder: (anchor) => TextButton(
+                                        key: ValueKey(
+                                            'share-attachment-${a.id}'),
+                                        onPressed: _busy
+                                            ? null
+                                            : () => _share(a, anchor),
+                                        child: const Text('원본 공유'))),
+                                if (!_readOnly) ...[
+                                  TextButton(
+                                      key: ValueKey('edit-attachment-${a.id}'),
+                                      onPressed: _busy ? null : () => _edit(a),
+                                      child: const Text('정보 수정')),
+                                  TextButton(
+                                      key:
+                                          ValueKey('remove-attachment-${a.id}'),
+                                      onPressed:
+                                          _busy ? null : () => _remove(a),
+                                      child: const Text('첨부 제거')),
+                                ],
+                              ]),
+                            ]))),
+              if (_snapshot case final data? when data.removed.isNotEmpty) ...[
+                const Divider(),
+                Text('휴지통 · ${data.removed.length}개',
+                    style: Theme.of(context).textTheme.titleMedium),
+                for (final item in data.removed)
+                  ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(item.fileName),
+                      subtitle: Text(
+                          '${item.targetLabel} · ${_size(item.byteLength)}'),
+                      trailing: _readOnly
+                          ? null
+                          : TextButton(
+                              key: ValueKey('restore-attachment-${item.id}'),
+                              onPressed:
+                                  _busy ? null : () => _saveAccount(item),
+                              child: const Text('복원'))),
+              ]
+            ])),
       ));
 }
 

@@ -59,6 +59,42 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+      'failed attachment reads never claim zero files and retry preserves the last list',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 720);
+    addTearDown(tester.view.reset);
+    final store = _AccountFiles()..loadError = true;
+    await tester.pumpWidget(MaterialApp(
+        home: ExperimentAttachmentsScreen(
+            experiment: attachedExperiment(attachments: []),
+            account: store,
+            fileStore: files,
+            exchange: exchange,
+            onChanged: (_) async => fail('loading must not write'))));
+    expect(find.textContaining('첨부 0개'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('첨부 0개'), findsNothing);
+    expect(find.textContaining('목록을 불러오지 못했습니다'), findsOneWidget);
+    expect(find.text('파일 선택'), findsNothing);
+    store.loadError = false;
+    store.data = (active: [attachment()], removed: [], readOnly: false);
+    await tap(tester, 'retry-attachment-list');
+    expect(find.text('reader.csv'), findsOneWidget);
+    store.loadError = true;
+    await tap(tester, 'refresh-attachments');
+    expect(find.text('reader.csv'), findsOneWidget);
+    expect(find.textContaining('마지막으로 확인한 목록'), findsOneWidget);
+    store.loadError = false;
+    store.data = (active: [], removed: [], readOnly: false);
+    await tap(tester, 'retry-attachment-list');
+    expect(find.textContaining('첨부 0개'), findsOneWidget);
+    expect(find.bySemanticsLabel('첨부 0개 · 0 B'), findsOneWidget);
+    expect(find.text('reader.csv'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('account originals never pass through local files or note saves',
       (tester) async {
     final store = _AccountFiles();
@@ -381,11 +417,15 @@ void main() {
 
 class _AccountFiles implements AccountAttachmentStore {
   bool locked = false;
+  bool loadError = false;
   AccountAttachments data = (active: [], removed: [], readOnly: false);
   late AttachmentBlob original;
   @override
-  Future<AccountAttachments> load() async =>
-      (active: data.active, removed: data.removed, readOnly: locked);
+  Future<AccountAttachments> load() async {
+    if (loadError) throw StateError('네트워크 오류');
+    return (active: data.active, removed: data.removed, readOnly: locked);
+  }
+
   @override
   Future<Uint8List> read(ExperimentAttachment item) async => original.bytes;
   @override

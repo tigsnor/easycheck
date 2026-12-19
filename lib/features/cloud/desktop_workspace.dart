@@ -303,82 +303,90 @@ class _DesktopWorkspace extends StatelessWidget {
                 icon: const Icon(Icons.refresh)),
           ]),
           Expanded(
-              child: ValueListenableBuilder(
-                  valueListenable: search,
-                  builder: (context, value, _) {
-                    final query = value.text.trim().toLowerCase();
-                    final items = filter.matching(experiments, query);
-                    if (items.isEmpty) {
-                      return SingleChildScrollView(
-                          padding: const EdgeInsets.only(top: 20),
-                          child: _EmptyExperiments(
-                              experiments, query, onFilter, '등록한 실험이 없습니다.'));
-                    }
-                    return ListView.builder(
-                      key: ValueKey((query, filter)),
-                      itemCount: items.length,
-                      itemBuilder: (context, i) {
-                        final item = items[i];
-                        final active = activeId == item.id;
-                        return Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Material(
-                              color: active ? _tint : Colors.white,
-                              animationDuration: WorkspaceMotion.duration(
-                                  context, WorkspaceMotion.confirmation),
-                              borderRadius: BorderRadius.circular(8),
-                              child: Semantics(
-                                  selected: active,
-                                  button: true,
-                                  child: InkWell(
-                                    key: ValueKey('workspace-open-${item.id}'),
-                                    onTap: busy || active
-                                        ? null
-                                        : () {
-                                            closeList();
-                                            onOpen(item);
-                                          },
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 11),
-                                      child: Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Icon(Icons.article_outlined,
-                                                size: 17,
-                                                color: active ? primary : null),
-                                            const SizedBox(width: 7),
-                                            Expanded(
-                                                child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                  _SidebarTitle(item.title,
-                                                      active: active),
-                                                  if (item.status
-                                                      case final status?) ...[
-                                                    const SizedBox(height: 4),
-                                                    ExperimentStatusBadge(
-                                                        status),
-                                                  ],
-                                                  const SizedBox(height: 4),
-                                                  Text(
-                                                      _experimentSubtitle(item,
-                                                          stacked: true),
-                                                      style: Theme.of(context)
-                                                          .textTheme
-                                                          .bodySmall),
-                                                ])),
-                                          ]),
-                                    ),
-                                  )),
-                            ));
-                      },
-                    );
-                  })),
+              child: WorkspaceFeedback(
+                  change: filter,
+                  child: ValueListenableBuilder(
+                      valueListenable: search,
+                      builder: (context, value, _) {
+                        final query = value.text.trim().toLowerCase();
+                        final items = filter.matching(experiments, query);
+                        if (items.isEmpty) {
+                          return SingleChildScrollView(
+                              padding: const EdgeInsets.only(top: 20),
+                              child: _EmptyExperiments(experiments, query,
+                                  onFilter, '등록한 실험이 없습니다.'));
+                        }
+                        return ListView.builder(
+                          key: ValueKey((query, filter)),
+                          itemCount: items.length,
+                          itemBuilder: (context, i) {
+                            final item = items[i];
+                            final active = activeId == item.id;
+                            return Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Material(
+                                  color: active ? _tint : Colors.white,
+                                  animationDuration: WorkspaceMotion.duration(
+                                      context, WorkspaceMotion.confirmation),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Semantics(
+                                      selected: active,
+                                      button: true,
+                                      child: InkWell(
+                                        key: ValueKey(
+                                            'workspace-open-${item.id}'),
+                                        onTap: busy || active
+                                            ? null
+                                            : () {
+                                                closeList();
+                                                onOpen(item);
+                                              },
+                                        borderRadius: BorderRadius.circular(8),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 11),
+                                          child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Icon(Icons.article_outlined,
+                                                    size: 17,
+                                                    color: active
+                                                        ? primary
+                                                        : null),
+                                                const SizedBox(width: 7),
+                                                Expanded(
+                                                    child: Column(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                      _SidebarTitle(item.title,
+                                                          active: active),
+                                                      if (item.status
+                                                          case final status?) ...[
+                                                        const SizedBox(
+                                                            height: 4),
+                                                        ExperimentStatusBadge(
+                                                            status),
+                                                      ],
+                                                      const SizedBox(height: 4),
+                                                      Text(
+                                                          _experimentSubtitle(
+                                                              item,
+                                                              stacked: true),
+                                                          style:
+                                                              Theme.of(context)
+                                                                  .textTheme
+                                                                  .bodySmall),
+                                                    ])),
+                                              ]),
+                                        ),
+                                      )),
+                                ));
+                          },
+                        );
+                      }))),
           const Divider(),
           const SizedBox(height: 6),
           Align(

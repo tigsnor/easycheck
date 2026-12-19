@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../../shared/models/well_position.dart';
 import '../../domain/plate.dart';
 import '../../domain/well.dart';
@@ -460,7 +461,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
                 key: const ValueKey('sequential-progress'),
                 style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 6),
-            LinearProgressIndicator(
+            WorkspaceProgress(
                 value: _savedWells.length / _selection.length,
                 minHeight: 5,
                 borderRadius: BorderRadius.circular(4)),

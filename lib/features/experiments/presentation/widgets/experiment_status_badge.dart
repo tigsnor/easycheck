@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/workspace_motion.dart';
 import '../../domain/experiment.dart';
 
 /// Use the same label and visual cue in lists, the note and task rows.
@@ -47,7 +48,11 @@ class ExperimentStatusBadge extends StatelessWidget {
           0xffeaecf0
         ),
     };
-    return Container(
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return AnimatedContainer(
+      key: ValueKey(reduced),
+      duration: reduced ? Duration.zero : WorkspaceMotion.task,
+      curve: Curves.easeOut,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
       decoration: BoxDecoration(
         color: Color(fill),

@@ -514,7 +514,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
         Text('${progress.entered} / ${progress.target}칸'),
       ]),
       const SizedBox(height: 12),
-      LinearProgressIndicator(
+      WorkspaceProgress(
           value: progress.target == 0 ? 0 : progress.entered / progress.target,
           borderRadius: BorderRadius.circular(4),
           minHeight: 6),
