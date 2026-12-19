@@ -17,6 +17,7 @@ import 'widgets/round_comparison.dart';
 import 'widgets/desktop_result_form.dart';
 import 'widgets/desktop_plate_editor_body.dart';
 import '../../../shared/presentation/workspace_exit_guard.dart';
+import '../../../shared/presentation/workspace_layout.dart';
 import '../../../shared/presentation/workspace_dialog.dart';
 import '../../../shared/presentation/observation_editor.dart';
 import '../../../shared/presentation/workspace_form.dart';

@@ -63,12 +63,13 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     final title = _titleController.text.trim();
     final plateOpen = _desktopPlate != null;
     final current = plateOpen ? 3 : _section;
+    final narrow = MediaQuery.sizeOf(context).width < 700;
     final status =
         _cloudSync && _isSaving ? _persistedExperiment.status : _status;
     Widget tab(String key, String label, IconData icon, int index) {
       final selected = current == index;
       final color = selected ? colors.primary : colors.onSurfaceVariant;
-      return Semantics(
+      final button = Semantics(
         selected: selected,
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -83,7 +84,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
             style: TextButton.styleFrom(
                 foregroundColor: color,
                 minimumSize: const Size(0, 42),
-                padding: const EdgeInsets.symmetric(horizontal: 12)),
+                padding: EdgeInsets.symmetric(horizontal: narrow ? 2 : 12)),
             onPressed: _isSaving || _isReloading
                 ? null
                 : () {
@@ -94,91 +95,107 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                       _selectSection(index);
                     }
                   },
-            icon: Icon(icon, size: 18),
-            label: Text(label,
+            icon: narrow ? null : Icon(icon, size: 18),
+            label: Text(narrow && index == 3 ? 'Plate' : label,
                 style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
         ),
       );
+      return narrow ? Expanded(child: button) : button;
     }
 
-    final compact = plateOpen &&
+    final compact = !narrow &&
+        plateOpen &&
         MediaQuery.sizeOf(context).height < 760 &&
         MediaQuery.textScalerOf(context).scale(14) < 21;
     final tabs = Padding(
-      padding: const EdgeInsets.only(left: 10),
-      child: Row(children: [
-        tab('design', '설계', Icons.edit_note, 0),
-        tab('execution', '실행', Icons.checklist_outlined, 1),
-        tab('plate', '96-well Plate', Icons.grid_on_outlined, 3),
-        tab('results', '결과', Icons.bar_chart, 2),
-      ]),
+      padding: EdgeInsets.only(left: narrow ? 0 : 10),
+      child: Row(
+          mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
+          children: [
+            tab('design', '설계', Icons.edit_note, 0),
+            tab('execution', '실행', Icons.checklist_outlined, 1),
+            tab('plate', '96-well Plate', Icons.grid_on_outlined, 3),
+            tab('results', '결과', Icons.bar_chart, 2),
+          ]),
     );
+    final heading = Row(children: [
+      Flexible(
+          child: Text(title.isEmpty ? '제목 없음' : title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: narrow ? 17 : 22, fontWeight: FontWeight.w700))),
+      const SizedBox(width: 8),
+      ExperimentStatusBadge(status),
+    ]);
+    final actions = <Widget>[
+      if (!plateOpen) ...[
+        if (_isReloading)
+          const Text('서버에서 불러오는 중…')
+        else
+          SaveStatusIndicator(
+            status: _saveStatus,
+            savedAt: _lastSavedAt,
+            compact: true,
+            serverBacked: _cloudSync,
+          ),
+        const SizedBox(width: 8),
+        if (_cloudSync)
+          Tooltip(
+            message: '서버에서 실험 노트 다시 읽기',
+            child: OutlinedButton.icon(
+              key: const ValueKey('reload-cloud-note'),
+              onPressed: _isSaving || _isReloading ? null : _reloadCloudNote,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('다시 불러오기'),
+            ),
+          ),
+        const SizedBox(width: 8),
+        if (_isLocked)
+          _lockedNoteAction()
+        else
+          TextButton(
+            onPressed: _canSaveNote ? _save : null,
+            style: TextButton.styleFrom(
+              backgroundColor: colors.primary,
+              foregroundColor: colors.onPrimary,
+              disabledBackgroundColor: colors.secondaryContainer,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+            ),
+            child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [
+                  Icon(Icons.save_outlined, size: 18),
+                  Text('저장'),
+                ]),
+          ),
+      ],
+    ];
     return Material(
       color: Colors.white,
       child: Column(
         children: [
           Padding(
-            padding: compact
-                ? const EdgeInsets.fromLTRB(22, 4, 16, 0)
-                : const EdgeInsets.fromLTRB(22, 12, 20, 4),
-            child: Row(children: [
-              Expanded(
-                  child: Row(children: [
-                Flexible(
-                    child: Text(title.isEmpty ? '제목 없음' : title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 22, fontWeight: FontWeight.w700))),
-                const SizedBox(width: 10),
-                ExperimentStatusBadge(status),
-              ])),
-              if (compact) tabs,
-              if (!plateOpen) ...[
-                if (_isReloading)
-                  const Text('서버에서 불러오는 중…')
-                else
-                  SaveStatusIndicator(
-                    status: _saveStatus,
-                    savedAt: _lastSavedAt,
-                    compact: true,
-                    serverBacked: _cloudSync,
-                  ),
-                const SizedBox(width: 8),
-                if (_cloudSync)
-                  Tooltip(
-                    message: '서버에서 실험 노트 다시 읽기',
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('reload-cloud-note'),
-                      onPressed:
-                          _isSaving || _isReloading ? null : _reloadCloudNote,
-                      icon: const Icon(Icons.refresh, size: 18),
-                      label: const Text('다시 불러오기'),
-                    ),
-                  ),
-                const SizedBox(width: 8),
-                if (_isLocked)
-                  _lockedNoteAction()
-                else
-                  TextButton(
-                    onPressed: _canSaveNote ? _save : null,
-                    style: TextButton.styleFrom(
-                      backgroundColor: colors.primary,
-                      foregroundColor: colors.onPrimary,
-                      disabledBackgroundColor: colors.secondaryContainer,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                    ),
-                    child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 6,
-                        children: [
-                          Icon(Icons.save_outlined, size: 18),
-                          Text('저장'),
-                        ]),
-                  ),
-              ],
-            ]),
+            padding: narrow
+                ? const EdgeInsets.fromLTRB(12, 6, 12, 0)
+                : compact
+                    ? const EdgeInsets.fromLTRB(22, 4, 16, 0)
+                    : const EdgeInsets.fromLTRB(22, 12, 20, 4),
+            child: narrow
+                ? Column(children: [
+                    heading,
+                    if (!plateOpen)
+                      Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: actions),
+                  ])
+                : Row(children: [
+                    Expanded(child: heading),
+                    if (compact) tabs,
+                    ...actions,
+                  ]),
           ),
           if (!compact) tabs,
           _noteDivider,
@@ -207,27 +224,41 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     };
     // Independently scroll long lists so the observation memo stays in reach
     // while recording later steps, including on a short laptop display.
-    Widget column(int flex, List<Widget> children) => Expanded(
+    Widget group(GlobalKey key, List<Widget> children) => Column(
+        key: key,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 16,
+        children: children);
+    final main = group(_primaryColumn, left);
+    final aside = group(_secondaryColumn, right);
+    Widget column(int flex, Widget content) => Expanded(
           flex: flex,
           child: SingleChildScrollView(
             key: PageStorageKey('${widget.experiment.id}-$_section-$flex'),
             primary: false,
             padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 16,
-                children: children),
+            child: content,
           ),
         );
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        column(58, left),
-        const SizedBox(width: 16),
-        column(42, right),
-      ]),
-    );
+    return LayoutBuilder(builder: (context, space) {
+      if (space.maxWidth < WorkspaceLayout.editorWidth) {
+        return SingleChildScrollView(
+          primary: false,
+          key: PageStorageKey('${widget.experiment.id}-$_section-stacked'),
+          padding: const EdgeInsets.all(10),
+          child: Column(spacing: 12, children: [main, aside]),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          column(58, main),
+          const SizedBox(width: 16),
+          column(42, aside),
+        ]),
+      );
+    });
   }
 
   Widget _basicInfo(AsyncSnapshot<Plate?> snapshot) => _NoteCard(children: [
@@ -258,7 +289,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
         Text(_tasks.isEmpty
             ? '등록된 단계가 없습니다.'
             : _tasks.map((task) => task.title).join(' → ')),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Wrap(alignment: WrapAlignment.spaceBetween, runSpacing: 8, children: [
           OutlinedButton.icon(
               onPressed: _canManageProtocol ? _manageProtocol : null,
               icon: const Icon(Icons.edit_note),
@@ -473,84 +504,95 @@ class _NoteBadge extends StatelessWidget {
 extension _DesktopChecklist on _ExperimentChecklistCardState {
   Widget _desktopTasks(int completed, int skipped) {
     final tasks = widget.tasks;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.all(14),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-                const Text('실행 단계', style: _noteHeading),
-                _NoteBadge(
-                    '$completed / ${tasks.length} 완료${skipped == 0 ? '' : ' · $skipped 생략'}'),
-              ]),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                OutlinedButton.icon(
-                    key: const ValueKey('edit-protocol-steps'),
-                    onPressed: widget.onManage,
-                    icon: const Icon(Icons.edit_note_outlined, size: 18),
-                    label: const Text('단계 구성 편집')),
-                FilledButton.icon(
-                    onPressed: widget.enabled ? () => _addTask(context) : null,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('단계 추가')),
-              ]),
-            ],
-          ),
-        ),
-        if (widget.protocolDraftPending)
-          const Padding(
-              padding: EdgeInsets.all(14),
-              child: Text('단계 구성을 먼저 저장한 뒤 실행하세요.')),
-        const ColoredBox(
-          color: Color(0xfff1f5f9),
-          child: Padding(
-            padding: EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-            child: DefaultTextStyle(
-              style: TextStyle(
-                  fontSize: 13,
-                  color: Color(0xff475569),
-                  fontWeight: FontWeight.w700),
-              child: Row(children: [
-                Expanded(child: Text('단계')),
-                SizedBox(width: 76, child: Text('상태')),
-                SizedBox(width: 58, child: Text('시작')),
-                SizedBox(width: 58, child: Text('완료')),
-                SizedBox(
-                    width: 48, child: Text('메모', textAlign: TextAlign.center)),
-                SizedBox(width: 100),
-              ]),
+    return LayoutBuilder(builder: (context, space) {
+      final compact =
+          space.maxWidth < MediaQuery.textScalerOf(context).scale(420);
+      return Card(
+        clipBehavior: Clip.antiAlias,
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text('실행 단계', style: _noteHeading),
+                      _NoteBadge(
+                          '$completed / ${tasks.length} 완료${skipped == 0 ? '' : ' · $skipped 생략'}'),
+                    ]),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  OutlinedButton.icon(
+                      key: const ValueKey('edit-protocol-steps'),
+                      onPressed: widget.onManage,
+                      icon: const Icon(Icons.edit_note_outlined, size: 18),
+                      label: const Text('단계 구성 편집')),
+                  FilledButton.icon(
+                      onPressed:
+                          widget.enabled ? () => _addTask(context) : null,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('단계 추가')),
+                ]),
+              ],
             ),
           ),
-        ),
-        if (tasks.isEmpty)
-          const Padding(
-              padding: EdgeInsets.all(16), child: Text('등록된 단계가 없습니다.')),
-        for (var index = 0; index < tasks.length; index++) ...[
+          if (widget.protocolDraftPending)
+            const Padding(
+                padding: EdgeInsets.all(14),
+                child: Text('단계 구성을 먼저 저장한 뒤 실행하세요.')),
+          if (!compact)
+            const ColoredBox(
+              color: Color(0xfff1f5f9),
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                child: DefaultTextStyle(
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: Color(0xff475569),
+                      fontWeight: FontWeight.w700),
+                  child: Row(children: [
+                    Expanded(child: Text('단계')),
+                    SizedBox(width: 76, child: Text('상태')),
+                    SizedBox(width: 58, child: Text('시작')),
+                    SizedBox(width: 58, child: Text('완료')),
+                    SizedBox(
+                        width: 48,
+                        child: Text('메모', textAlign: TextAlign.center)),
+                    SizedBox(width: 100),
+                  ]),
+                ),
+              ),
+            ),
+          if (tasks.isEmpty)
+            const Padding(
+                padding: EdgeInsets.all(16), child: Text('등록된 단계가 없습니다.')),
+          for (var index = 0; index < tasks.length; index++) ...[
+            _noteDivider,
+            _taskRow(index, compact: compact),
+          ],
           _noteDivider,
-          _taskRow(index),
-        ],
-        _noteDivider,
-        if (widget.lastFinishedTaskMessage case final message?)
+          if (widget.lastFinishedTaskMessage case final message?)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              child: Semantics(liveRegion: true, child: Text(message)),
+            ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-            child: Semantics(liveRegion: true, child: Text(message)),
-          ),
-        Padding(
-            padding: const EdgeInsets.all(14),
-            child: Text(
-                '시작·완료 시각과 단계 관찰 메모는 바로 저장됩니다. 노트 본문과 다른 단계 설정은 노트 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.',
-                style: Theme.of(context).textTheme.bodySmall)),
-      ]),
-    );
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                  '시작·완료 시각과 단계 관찰 메모는 바로 저장됩니다. 노트 본문과 다른 단계 설정은 노트 저장을 눌러 주세요. 종료 알림은 아직 지원하지 않습니다.',
+                  style: Theme.of(context).textTheme.bodySmall)),
+        ]),
+      );
+    });
   }
 
-  Widget _taskRow(int index) {
+  Widget _taskRow(int index, {required bool compact}) {
     final task = widget.tasks[index];
     final running = task.startedAt != null && !task.isFinished;
     Widget time(DateTime? date) => SizedBox(
@@ -569,6 +611,27 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
                 background: const Color(0xfff1f5f9));
     final toggle = _executionEnabled ? () => _toggleTimer(index) : null;
     final key = ValueKey('focused-task-${task.id}');
+    final title =
+        Text(task.title, style: const TextStyle(fontWeight: FontWeight.w700));
+    final controls = [
+      SizedBox(width: 48, child: _observationAction(index, 'task')),
+      SizedBox(
+          width: 60,
+          child: task.isFinished
+              ? Icon(task.isSkipped ? Icons.skip_next : Icons.check,
+                  size: 18, color: Theme.of(context).colorScheme.primary)
+              : running
+                  ? FilledButton(
+                      key: key,
+                      onPressed: toggle,
+                      style: FilledButton.styleFrom(padding: EdgeInsets.zero),
+                      child: const Text('완료'))
+                  : OutlinedButton(
+                      key: key,
+                      onPressed: toggle,
+                      style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
+                      child: const Text('시작'))),
+    ];
     return ExpansionTile(
       key: PageStorageKey('experiment-task-${task.id}'),
       shape: const Border(),
@@ -580,37 +643,36 @@ extension _DesktopChecklist on _ExperimentChecklistCardState {
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
       title: DefaultTextStyle.merge(
         style: const TextStyle(fontSize: 14),
-        child: Row(children: [
-          Expanded(
-              child: Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: Text(task.title,
-                      style: const TextStyle(fontWeight: FontWeight.w700)))),
-          SizedBox(
-              width: 76,
-              child: Align(alignment: Alignment.centerLeft, child: status)),
-          time(task.startedAt),
-          time(task.completedAt),
-          SizedBox(width: 48, child: _observationAction(index, 'task')),
-          SizedBox(
-              width: 60,
-              child: task.isFinished
-                  ? Icon(task.isSkipped ? Icons.skip_next : Icons.check,
-                      size: 18, color: Theme.of(context).colorScheme.primary)
-                  : running
-                      ? FilledButton(
-                          key: key,
-                          onPressed: toggle,
-                          style:
-                              FilledButton.styleFrom(padding: EdgeInsets.zero),
-                          child: const Text('완료'))
-                      : OutlinedButton(
-                          key: key,
-                          onPressed: toggle,
-                          style: OutlinedButton.styleFrom(
-                              padding: EdgeInsets.zero),
-                          child: const Text('시작'))),
-        ]),
+        child: compact
+            ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                title,
+                Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [status, ...controls]),
+                if (task.startedAt != null || task.completedAt != null)
+                  Wrap(spacing: 8, children: [
+                    if (task.startedAt != null)
+                      Text(
+                          '시작 ${_dateTimeLabel(task.startedAt!).split(' ').last}'),
+                    if (task.completedAt != null)
+                      Text(
+                          '완료 ${_dateTimeLabel(task.completedAt!).split(' ').last}'),
+                  ]),
+              ])
+            : Row(children: [
+                Expanded(
+                    child: Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: title)),
+                SizedBox(
+                    width: 76,
+                    child:
+                        Align(alignment: Alignment.centerLeft, child: status)),
+                time(task.startedAt),
+                time(task.completedAt),
+                ...controls,
+              ]),
       ),
       children: [
         if (task.isCompleted) Text(_completedLabel(task)),

@@ -15,9 +15,44 @@ extension _DesktopPlate on _PlateEditorScreenState {
     final results = _editorController.view == PlateView.results;
     final canImport = !_readOnly && !_locked;
     final notices = _notices();
+    final stacked = WorkspaceLayout.stacked(context);
+    final grid = PlateGrid(
+      desktop: true,
+      roundControls: _roundControls(plate),
+      selectionLocked: _locked,
+      onPaste: results && canImport
+          ? () => _openBulkResultImport(desktop: true, pasteClipboard: true)
+          : null,
+      onEnter: results && canImport && _selectedPositions.length == 1
+          ? _resultFocus.requestFocus
+          : null,
+      view: _editorController.view,
+      onViewChanged: _editorController.setView,
+      plate: plate,
+      selectedPositions: _selectedPositions,
+      requestedCellSize: _plateCellSize,
+      onZoomOut: _canZoomPlateOut ? _zoomPlateOut : null,
+      onFit: _plateCellSize == null ? null : _fitPlateToScreen,
+      onZoomIn: _canZoomPlateIn ? _zoomPlateIn : null,
+      onSelected: _editorController.selectWell,
+      onRangeSelected: _selectRangeTo,
+      onRectangleSelected: _editorController.selectRectangle,
+      onRowSelected: _selectRow,
+      onColumnSelected: _selectColumn,
+    );
+    final panel = Card(
+        child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+      child: AbsorbPointer(
+          absorbing: _blocked,
+          child:
+              ExcludeFocus(excluding: _blocked, child: _selectionPanel(plate))),
+    ));
     return Scaffold(
         body: Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 14),
+      padding: stacked
+          ? const EdgeInsets.fromLTRB(8, 0, 8, 8)
+          : const EdgeInsets.fromLTRB(16, 2, 16, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _desktopToolbar(plate),
         if (notices.isNotEmpty)
@@ -30,50 +65,32 @@ extension _DesktopPlate on _PlateEditorScreenState {
                   children: notices,
                 )),
           ),
-        Expanded(
-            child: LayoutBuilder(
-          builder: (context, space) =>
-              Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Expanded(
-              child: PlateGrid(
-                desktop: true,
-                roundControls: _roundControls(plate),
-                selectionLocked: _locked,
-                onPaste: results && canImport
-                    ? () => _openBulkResultImport(
-                        desktop: true, pasteClipboard: true)
-                    : null,
-                onEnter: results && canImport && _selectedPositions.length == 1
-                    ? _resultFocus.requestFocus
-                    : null,
-                view: _editorController.view,
-                onViewChanged: _editorController.setView,
-                plate: plate,
-                selectedPositions: _selectedPositions,
-                requestedCellSize: _plateCellSize,
-                onZoomOut: _canZoomPlateOut ? _zoomPlateOut : null,
-                onFit: _plateCellSize == null ? null : _fitPlateToScreen,
-                onZoomIn: _canZoomPlateIn ? _zoomPlateIn : null,
-                onSelected: _editorController.selectWell,
-                onRangeSelected: _selectRangeTo,
-                onRectangleSelected: _editorController.selectRectangle,
-                onRowSelected: _selectRow,
-                onColumnSelected: _selectColumn,
-              ),
-            ),
-            const SizedBox(width: 14),
-            SizedBox(
-              width: (space.maxWidth * .27).clamp(288.0, 320.0),
-              child: Card(
-                  child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-                child: AbsorbPointer(
-                    absorbing: _blocked,
-                    child: ExcludeFocus(
-                        excluding: _blocked, child: _selectionPanel(plate))),
-              )),
-            ),
-          ]),
+        Expanded(child: LayoutBuilder(
+          builder: (context, space) {
+            // Keep both subtrees in place, including the active text field.
+            final minHeight = stacked ? 530.0 : 310.0;
+            final height = space.maxHeight.clamp(minHeight, double.infinity);
+            return SingleChildScrollView(
+                primary: false,
+                child: SizedBox(
+                    height: height,
+                    child: Flex(
+                        direction: stacked ? Axis.vertical : Axis.horizontal,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: grid),
+                          SizedBox(width: 14, height: stacked ? 8 : 0),
+                          SizedBox(
+                            width: stacked
+                                ? null
+                                : (space.maxWidth * .27).clamp(288.0, 320.0),
+                            height: stacked
+                                ? (height * .48).clamp(258.0, 420.0)
+                                : null,
+                            child: panel,
+                          ),
+                        ])));
+          },
         )),
       ]),
     ));
@@ -147,6 +164,26 @@ extension _DesktopPlate on _PlateEditorScreenState {
             ]),
           )),
     ];
+    if (WorkspaceLayout.stacked(context)) {
+      final warnings =
+          checks.validation.warningCount + checks.analysisWarnings.length;
+      return ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 6),
+        minTileHeight: 44,
+        childrenPadding: const EdgeInsets.only(bottom: 6),
+        title: Row(children: [
+          Expanded(child: status),
+          if (warnings > 0)
+            Tooltip(
+                message: '점검 및 분석 경고 $warnings건',
+                child: const Icon(Icons.warning_amber_rounded,
+                    color: Color(0xff9a3412), size: 18)),
+          const Text('Plate 도구',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        ]),
+        children: [Wrap(spacing: 6, runSpacing: 4, children: actions)],
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Wrap(
@@ -188,6 +225,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
     final selection = wells.map((w) => w.label).join(', ');
     final key = ValueKey((plate, selection, _formEpoch));
     final editable = !_readOnly && wells.isNotEmpty;
+    final compactForm = WorkspaceLayout.compactForm(context);
     final match = _editorController.matchingConditionPositions(plate);
     final primary = Theme.of(context).colorScheme.primary;
     final panel = switch (view) {
@@ -219,13 +257,22 @@ extension _DesktopPlate on _PlateEditorScreenState {
       _ => SingleChildScrollView(
           primary: false,
           key: key,
+          // A null padding would remove the Padding element and reset the draft.
+          padding:
+              EdgeInsets.only(top: compactForm && single && editable ? 8 : 0),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (view == PlateView.results && !_readOnly)
+            if (view == PlateView.results && !_readOnly && !single)
               if (_missingResultAction(plate) case final action?) action,
             if (single) ...[
-              _details(plate, wells.single),
-              if (editable) _resultEntry(plate, wells.single),
+              if (!compactForm) _details(plate, wells.single),
+              if (editable)
+                KeyedSubtree(
+                    key: const ValueKey('well-entry'),
+                    child: _resultEntry(plate, wells.single)),
+              if (compactForm) _details(plate, wells.single),
+              if (view == PlateView.results && !_readOnly)
+                if (_missingResultAction(plate) case final action?) action,
             ] else if (wells.isEmpty) ...[
               const SizedBox(height: 14),
               Icon(Icons.grid_on_outlined, color: primary, size: 32),
@@ -307,7 +354,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
                 ? null
                 : () => _editorController.selectMatchingCondition(plate),
             child: Text('같은 조건 ${match.length}칸 선택')),
-      if (editable) ...[
+      if (editable && !(compactForm && _panelDirty)) ...[
         const Divider(height: 12),
         Wrap(alignment: WrapAlignment.center, children: [
           if (single)

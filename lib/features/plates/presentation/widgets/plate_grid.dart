@@ -10,6 +10,7 @@ import '../../../../shared/presentation/observation_editor.dart'
     show observationMarkerColor;
 import '../../../../shared/presentation/readable_foreground.dart';
 import '../../../../shared/presentation/workspace_dialog.dart';
+import '../../../../shared/presentation/workspace_layout.dart';
 import '../../../../shared/presentation/workspace_form.dart';
 import '../../domain/assay_condition.dart';
 import '../../domain/cell_condition.dart';
@@ -485,67 +486,107 @@ class _PlateGridState extends State<PlateGrid> {
             icon: const Icon(Icons.add_circle_outline)),
       ];
 
+  List<Widget> _resultLegend(ThemeData theme) {
+    final colors = theme.colorScheme;
+    return [
+      for (final (label, color) in [
+        ('입력 완료', _WellCell.resultColor),
+        ('미입력', Colors.white),
+        ('미사용', colors.surfaceContainer),
+        ('제외', _WellCell.excludedColor),
+        ('선택', colors.primary),
+      ])
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            height: 12,
+            width: 12,
+            decoration: BoxDecoration(
+              color: color,
+              border: Border.all(
+                  color: color == Colors.white
+                      ? colors.outline
+                      : colors.outlineVariant),
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(label, style: theme.textTheme.bodySmall),
+        ]),
+    ];
+  }
+
   Widget _desktopGrid(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final fit = widget.requestedCellSize == null;
+    final narrow = WorkspaceLayout.stacked(context);
     final units = _resultUnits;
     final unitLabel = units.length > 1 ? '단위 혼합' : units.firstOrNull;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: narrow
+            ? const EdgeInsets.symmetric(horizontal: 6, vertical: 4)
+            : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         child: Column(children: [
           Row(children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surfaceContainer,
-                borderRadius: BorderRadius.circular(9),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(3),
-                child: Row(children: [
-                  for (final view in PlateView.values)
-                    Semantics(
-                      selected: view == _currentView,
-                      child: TextButton(
-                        key: ValueKey('plate-${view.name}-view'),
-                        onPressed: widget.selectionLocked
-                            ? null
-                            : () => _changeView(view),
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(48, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(7)),
-                          backgroundColor:
-                              view == _currentView ? Colors.white : null,
-                          foregroundColor: view == _currentView
-                              ? colors.primary
-                              : colors.onSurfaceVariant,
-                        ),
-                        child: Text(switch (view) {
-                          PlateView.cells => '세포',
-                          PlateView.medium => '배지',
-                          PlateView.results => '결과',
-                        }),
+            Flexible(
+                flex: narrow ? 1 : 0,
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainer,
+                        borderRadius: BorderRadius.circular(9),
                       ),
-                    ),
-                ]),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-                child: Text(
-              fit
-                  ? '전체 보기'
-                  : '${(PlateEditorController.desktopZoomFactor(widget.requestedCellSize) * 100).round()}%',
-              key: const ValueKey('plate-zoom-label'),
-              textAlign: TextAlign.end,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelMedium,
-            )),
+                      child: Padding(
+                        padding: const EdgeInsets.all(3),
+                        child: Row(children: [
+                          for (final view in PlateView.values)
+                            Semantics(
+                              selected: view == _currentView,
+                              child: TextButton(
+                                key: ValueKey('plate-${view.name}-view'),
+                                onPressed: widget.selectionLocked
+                                    ? null
+                                    : () => _changeView(view),
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(48, 32),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(7)),
+                                  backgroundColor: view == _currentView
+                                      ? Colors.white
+                                      : null,
+                                  foregroundColor: view == _currentView
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
+                                ),
+                                child: Text(switch (view) {
+                                  PlateView.cells => '세포',
+                                  PlateView.medium => '배지',
+                                  PlateView.results => '결과',
+                                }),
+                              ),
+                            ),
+                        ]),
+                      ),
+                    ))),
+            if (!narrow) const SizedBox(width: 8),
+            if (!narrow)
+              Expanded(
+                  child: Text(
+                fit
+                    ? '전체 보기'
+                    : '${(PlateEditorController.desktopZoomFactor(widget.requestedCellSize) * 100).round()}%',
+                key: const ValueKey('plate-zoom-label'),
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium,
+              )),
             IconButton(
                 key: const ValueKey('plate-coordinate-action'),
                 tooltip: '좌표로 이동',
@@ -555,7 +596,7 @@ class _PlateGridState extends State<PlateGrid> {
           ]),
           if (_showResults && widget.roundControls != null)
             widget.roundControls!,
-          const Divider(height: 16),
+          Divider(height: narrow ? 6 : 16),
           Expanded(
             child: Focus(
               focusNode: _gridFocus,
@@ -563,45 +604,44 @@ class _PlateGridState extends State<PlateGrid> {
               child: LayoutBuilder(builder: _table),
             ),
           ),
-          const Divider(height: 14),
+          Divider(height: narrow ? 6 : 14),
           Row(children: [
             if (widget.plate.wells.any((w) => w.hasMemo)) _memoLegend(),
             if (_showResults) ...[
-              Expanded(
-                flex: 3,
-                child: SizedBox(
-                  height: 36,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Row(children: [
-                      for (final (label, color) in [
-                        ('입력 완료', _WellCell.resultColor),
-                        ('미입력', Colors.white),
-                        ('미사용', colors.surfaceContainer),
-                        ('제외', _WellCell.excludedColor),
-                        ('선택', colors.primary),
-                      ]) ...[
-                        Container(
-                          height: 12,
-                          width: 12,
-                          decoration: BoxDecoration(
-                            color: color,
-                            border: Border.all(
-                                color: color == Colors.white
-                                    ? colors.outline
-                                    : colors.outlineVariant),
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Text(label, style: theme.textTheme.bodySmall),
-                        const SizedBox(width: 14),
-                      ],
-                    ]),
+              if (narrow)
+                TextButton.icon(
+                  icon: const Icon(Icons.palette_outlined, size: 16),
+                  label: const Text('결과 범례'),
+                  onPressed: () => showWorkspaceDialog<void>(
+                    context: context,
+                    title: '결과 범례',
+                    expand: false,
+                    maxWidth: 420,
+                    builder: (_) => SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 12,
+                          children: [
+                            ..._resultLegend(theme),
+                            if (units.isNotEmpty)
+                              Text("결과 단위 · ${units.join(' · ')}"),
+                            const Text(
+                                '칸을 선택하면 원값과 단위를 확인할 수 있습니다. 단위가 섞여 있으면 같은 단위에 밑줄이 표시됩니다.'),
+                          ]),
+                    ),
                   ),
-                ),
-              ),
+                )
+              else
+                Expanded(
+                    flex: 3,
+                    child: SizedBox(
+                        height: 36,
+                        child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Row(
+                                spacing: 14, children: _resultLegend(theme))))),
               Expanded(
                 flex: 2,
                 child: Tooltip(

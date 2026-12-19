@@ -31,6 +31,7 @@ import 'package:flutter/services.dart';
 import '../../../shared/data/draft_journal.dart';
 import '../../../shared/presentation/review_value.dart';
 import '../../../shared/presentation/workspace_exit_guard.dart';
+import '../../../shared/presentation/workspace_layout.dart';
 import '../../../shared/presentation/workspace_dialog.dart';
 import '../../../shared/presentation/save_status_indicator.dart';
 import '../../../shared/services/document_exchange_service.dart';
@@ -99,6 +100,9 @@ class ExperimentDetailScreen extends StatefulWidget {
 }
 
 class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
+  // Keep form fields mounted when two scrolling columns join into one.
+  final _primaryColumn = GlobalKey();
+  final _secondaryColumn = GlobalKey();
   final _titleController = TextEditingController();
   final _projectController = TextEditingController();
   final _cellCountController = TextEditingController();

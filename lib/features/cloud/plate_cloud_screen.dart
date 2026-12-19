@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../shared/data/draft_journal.dart';
 import '../../shared/data/recovery_store.dart';
 import '../../shared/presentation/workspace_exit_guard.dart';
+import '../../shared/presentation/workspace_layout.dart';
 import '../../shared/presentation/workspace_form.dart';
 import '../../shared/presentation/workspace_dialog.dart';
 import '../experiments/domain/experiment.dart';
@@ -211,7 +212,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
     // Keep the editor mounted when resizing a window mid-edit.
     if (_workspace != null) return true;
     final size = MediaQuery.sizeOf(context);
-    return size.width >= 1024 &&
+    return size.width >= WorkspaceLayout.editorWidth &&
         size.height >= 560 &&
         (kIsWeb ||
             const {

@@ -108,65 +108,91 @@ class _DesktopWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // A narrow window must not dispose a form mid-edit. Keep an accessible
-    // minimum canvas until the user finishes, scrolling only below this size.
-    return Scaffold(body: LayoutBuilder(builder: (context, constraints) {
-      final width = math.max(1024.0, constraints.maxWidth);
-      final railWidth = math.min(width - 864, (width / 6).clamp(198.0, 270.0));
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: SizedBox(
-            width: width,
-            child: SingleChildScrollView(
-              child: SizedBox(
-                height: math.max(560.0, constraints.maxHeight),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      ColoredBox(
-                          color: Colors.white,
-                          child: SizedBox(
-                            height: 56,
-                            child: Row(children: [
-                              const SizedBox(width: 20),
-                              const _ProductName(),
-                              const Spacer(),
-                              const Icon(Icons.account_circle_outlined,
-                                  size: 18),
-                              const SizedBox(width: 8),
-                              ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 420),
-                                  child: Text(email,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis)),
-                              const SizedBox(width: 12),
-                              TextButton(
-                                  onPressed: busy ? null : onSignOut,
-                                  child: const Text('로그아웃')),
-                              const SizedBox(width: 16),
-                            ]),
-                          )),
-                      SizedBox(
-                          height: 2,
-                          child: busy
-                              ? const LinearProgressIndicator()
-                              : const Divider()),
-                      Expanded(
-                          child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                            SizedBox(
-                                width: railWidth,
-                                child: Material(
-                                    color: Colors.white,
-                                    child: _sidebar(context))),
-                            const VerticalDivider(width: 1),
-                            Expanded(
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
+    final width = MediaQuery.sizeOf(context).width;
+    final collapsed = width < WorkspaceLayout.sidebarWidth && editor != null;
+    final railWidth = width < WorkspaceLayout.sidebarWidth
+        ? 224.0
+        : math.min(width - 864, (width / 6).clamp(198.0, 270.0));
+    return Scaffold(
+      drawerEnableOpenDragGesture: false,
+      drawer: collapsed
+          ? Drawer(
+              backgroundColor: Colors.white,
+              child: SafeArea(
+                  child: Builder(
+                      builder: (context) => _sidebar(context, drawer: true))),
+            )
+          : null,
+      body: SafeArea(child: LayoutBuilder(builder: (context, constraints) {
+        return SingleChildScrollView(
+          primary: false,
+          child: SizedBox(
+            height: math.max(560.0, constraints.maxHeight),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ColoredBox(
+                      color: Colors.white,
+                      child: SizedBox(
+                        height: collapsed ? 48 : 56,
+                        child: Row(children: [
+                          if (collapsed)
+                            IconButton(
+                                key: const ValueKey('workspace-list'),
+                                tooltip: '실험 목록 열기',
+                                onPressed: () =>
+                                    Scaffold.of(context).openDrawer(),
+                                icon: const Icon(Icons.menu))
+                          else
+                            const SizedBox(width: 20),
+                          const Expanded(
+                              child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: _ProductName()))),
+                          if (width >= 600)
+                            Flexible(
+                                child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
                                     children: [
+                                  const Icon(Icons.account_circle_outlined,
+                                      size: 18),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                      child: Text(email,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis)),
+                                ])),
+                          const SizedBox(width: 8),
+                          TextButton(
+                              onPressed: busy ? null : onSignOut,
+                              child: const Text('로그아웃')),
+                          const SizedBox(width: 8),
+                        ]),
+                      )),
+                  SizedBox(
+                      height: 2,
+                      child: busy
+                          ? const LinearProgressIndicator()
+                          : const Divider()),
+                  Expanded(
+                      child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                        if (!collapsed) ...[
+                          SizedBox(
+                              width: railWidth,
+                              child: Material(
+                                  color: Colors.white,
+                                  child: _sidebar(context))),
+                          const VerticalDivider(width: 1),
+                        ],
+                        Expanded(
+                            key: const ValueKey('workspace-editor'),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
                                   if (error != null)
                                     Semantics(
                                         liveRegion: true,
@@ -190,20 +216,34 @@ class _DesktopWorkspace extends StatelessWidget {
                                             child: editor ?? _welcome(context),
                                           ))),
                                 ])),
-                          ])),
-                    ]),
-              ),
-            )),
-      );
-    }));
+                      ])),
+                ]),
+          ),
+        );
+      })),
+    );
   }
 
-  Widget _sidebar(BuildContext context) {
+  Widget _sidebar(BuildContext context, {bool drawer = false}) {
+    void closeList() {
+      if (drawer) Scaffold.of(context).closeDrawer();
+    }
+
     final primary = Theme.of(context).colorScheme.primary;
     return Padding(
         padding: const EdgeInsets.fromLTRB(12, 16, 12, 10),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (drawer)
+            Row(children: [
+              Expanded(
+                  child: Text(email,
+                      maxLines: 1, overflow: TextOverflow.ellipsis)),
+              IconButton(
+                  tooltip: '실험 목록 닫기',
+                  onPressed: closeList,
+                  icon: const Icon(Icons.close)),
+            ]),
           Row(children: [
             const Expanded(
                 child: Text('내 실험',
@@ -212,7 +252,12 @@ class _DesktopWorkspace extends StatelessWidget {
             IconButton.filled(
               key: const ValueKey('workspace-create'),
               tooltip: '새 실험 만들기',
-              onPressed: busy ? null : () => onNew(context),
+              onPressed: busy
+                  ? null
+                  : () {
+                      closeList();
+                      onNew(context);
+                    },
               icon: const Icon(Icons.add),
             ),
           ]),
@@ -285,7 +330,10 @@ class _DesktopWorkspace extends StatelessWidget {
                                     key: ValueKey('workspace-open-${item.id}'),
                                     onTap: busy || active
                                         ? null
-                                        : () => onOpen(item),
+                                        : () {
+                                            closeList();
+                                            onOpen(item);
+                                          },
                                     borderRadius: BorderRadius.circular(8),
                                     child: Padding(
                                       padding: const EdgeInsets.symmetric(

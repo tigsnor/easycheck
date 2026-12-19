@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../../shared/presentation/workspace_layout.dart';
 
 import '../../domain/well.dart';
 import 'result_overwrite_dialog.dart';
@@ -136,61 +137,93 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
           const SingleActivator(LogicalKeyboardKey.keyS,
               meta: true, includeRepeats: false): _save,
         },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const ValueKey('desktop-result-value'),
-              controller: _value,
-              focusNode: widget.valueFocus,
-              enabled: !_saving,
-              keyboardType: const TextInputType.numberWithOptions(
-                  signed: true, decimal: true),
-              onChanged: (_) => _changed(),
-              onSubmitted: (_) => _save(),
-              decoration: InputDecoration(
-                labelText: '측정값',
-                hintText: '예: 0.25',
-                errorText: _valueError,
-                errorMaxLines: 3,
-              ),
+        child: LayoutBuilder(builder: (context, space) {
+          final compact = WorkspaceLayout.compactForm(context);
+          final value = TextField(
+            key: const ValueKey('desktop-result-value'),
+            controller: _value,
+            focusNode: widget.valueFocus,
+            enabled: !_saving,
+            keyboardType: const TextInputType.numberWithOptions(
+                signed: true, decimal: true),
+            onChanged: (_) => _changed(),
+            onSubmitted: (_) => _save(),
+            decoration: InputDecoration(
+              labelText: '측정값',
+              hintText: '예: 0.25',
+              errorText: _valueError,
+              errorMaxLines: 3,
             ),
-            const SizedBox(height: 12),
-            TextField(
-              key: const ValueKey('desktop-result-unit'),
-              controller: _unit,
-              enabled: !_saving,
-              onChanged: (_) => _changed(),
-              onSubmitted: (_) => _save(),
-              decoration: InputDecoration(
-                labelText: '단위',
-                hintText: '단위 없음',
-                floatingLabelBehavior: FloatingLabelBehavior.always,
-                errorText: _unitError,
-                errorMaxLines: 2,
-              ),
+          );
+          final unit = TextField(
+            key: const ValueKey('desktop-result-unit'),
+            controller: _unit,
+            enabled: !_saving,
+            onChanged: (_) => _changed(),
+            onSubmitted: (_) => _save(),
+            decoration: InputDecoration(
+              labelText: '단위',
+              hintText: '단위 없음',
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+              errorText: _unitError,
+              errorMaxLines: 2,
             ),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              key: const ValueKey('desktop-result-save'),
-              onPressed: _saving ? null : _save,
-              icon: Icon(
-                  widget.hasNext ? Icons.arrow_forward : Icons.save_outlined,
-                  size: 18),
-              label: Text(_saving
-                  ? '저장 중…'
-                  : widget.hasNext
-                      ? '저장 후 다음 칸'
-                      : '저장'),
-            ),
-            if (_dirty)
-              TextButton(
-                key: const ValueKey('desktop-result-reset'),
-                onPressed: _saving ? null : _reset,
-                child: const Text('입력 되돌리기'),
+          );
+          final save = FilledButton.icon(
+            key: const ValueKey('desktop-result-save'),
+            onPressed: _saving ? null : _save,
+            icon: Icon(
+                widget.hasNext ? Icons.arrow_forward : Icons.save_outlined,
+                size: 18),
+            label: Text(_saving
+                ? '저장 중…'
+                : widget.hasNext
+                    ? '저장 후 다음 칸'
+                    : '저장'),
+          );
+          final reset = TextButton(
+            key: const ValueKey('desktop-result-reset'),
+            onPressed: _saving ? null : _reset,
+            child: const Text('입력 되돌리기'),
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flex(
+                direction: compact ? Axis.horizontal : Axis.vertical,
+                crossAxisAlignment: compact
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.stretch,
+                mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
+                spacing: 12,
+                children: [
+                  Flexible(flex: compact ? 3 : 0, child: value),
+                  Flexible(flex: compact ? 2 : 0, child: unit),
+                ],
               ),
-          ],
-        ),
+              const SizedBox(height: 12),
+              if (compact && _dirty)
+                Row(children: [
+                  Expanded(child: save),
+                  const SizedBox(width: 8),
+                  if (space.maxWidth <
+                      MediaQuery.textScalerOf(context).scale(340))
+                    IconButton(
+                      key: const ValueKey('desktop-result-reset'),
+                      tooltip: '입력 되돌리기',
+                      onPressed: _saving ? null : _reset,
+                      icon: const Icon(Icons.undo),
+                    )
+                  else
+                    reset,
+                ])
+              else ...[
+                save,
+                if (_dirty) reset,
+              ],
+            ],
+          );
+        }),
       );
 }

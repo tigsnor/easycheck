@@ -637,6 +637,187 @@ void main() {
   });
 
   testWidgets(
+      'responsive workspace keeps result focus, selection and draft at every width',
+      (tester) async {
+    final store = _NotebookStore();
+    await openWorkspace(tester, store);
+    await tapTarget(tester, key('experiment-section-plate'));
+    await tapTarget(tester, key('plate-results-view'));
+    await tapTarget(tester, key('well-A1'));
+    final unit = key('desktop-result-unit');
+    final value = key('desktop-result-value');
+    await tester.enterText(unit, 'RFU');
+    await tester.enterText(value, '-0.00284');
+    await tester.pumpAndSettle();
+    final focus = FocusManager.instance.primaryFocus;
+    final controller = tester.widget<TextField>(value).controller!;
+    controller.selection = const TextSelection.collapsed(offset: 4);
+    for (final size in const [
+      Size(1440, 900),
+      Size(850, 750),
+      Size(800, 600),
+      Size(390, 844),
+      Size(790, 860),
+      Size(320, 720),
+      Size(768, 1024),
+      Size(1440, 900)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<TextField>(value).controller, same(controller));
+      expect(controller.text, '-0.00284');
+      expect(controller.selection.baseOffset, 4);
+      expect(tester.widget<TextField>(unit).controller!.text, 'RFU');
+      expect(FocusManager.instance.primaryFocus, same(focus));
+      expect(find.text('A1'), findsOneWidget);
+      expect(key('well-H12').hitTestable(), findsOneWidget);
+      expect(key('workspace-list').hitTestable(),
+          size.width < 1024 ? findsOneWidget : findsNothing);
+      for (final item in [
+        key('desktop-result-save'),
+        key('desktop-result-reset'),
+        value,
+        unit
+      ]) {
+        final rect = tester.getRect(item);
+        expect(rect.right, lessThanOrEqualTo(size.width),
+            reason: '$size $item');
+        expect(item.hitTestable(), findsOneWidget, reason: '$size $item $rect');
+      }
+      final grid = tester.getRect(key('plate-grid-area'));
+      if (size.width < 800) {
+        expect(grid.bottom, lessThanOrEqualTo(tester.getTopLeft(value).dy));
+      } else {
+        expect(grid.right, lessThanOrEqualTo(tester.getTopLeft(value).dx));
+      }
+      expect(store.revision, 0);
+    }
+    await tapTarget(tester, key('desktop-result-save'));
+    expect(store.revision, 1);
+    final saved = Plate.fromJson(store.plate!).wells.first;
+    expect((saved.resultValue, saved.resultUnit), (-0.00284, 'RFU'));
+  }, variant: desktop);
+
+  testWidgets(
+      'responsive workspace keeps saved results and legend legible during a correction',
+      (tester) async {
+    final store = _NotebookStore();
+    store.results['A1'] = (value: 0.125, unit: 'RFU', revision: 1);
+    store.results['A2'] = (value: 0.1, unit: 'OD', revision: 1);
+    await openWorkspace(tester, store);
+    await tapTarget(tester, key('experiment-section-plate'));
+    await tapTarget(tester, key('plate-results-view'));
+    await tapTarget(tester, key('well-A1'));
+    await tester.enterText(key('desktop-result-value'), '0.15');
+    for (final size in const [Size(850, 750), Size(390, 844), Size(320, 720)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(
+          find.textContaining('기록값 0.125 RFU').hitTestable(), findsOneWidget);
+      expect(key('desktop-result-save').hitTestable(), findsOneWidget);
+      expect(key('desktop-result-reset').hitTestable(), findsOneWidget);
+      expect(key('well-H12').hitTestable(), findsOneWidget);
+    }
+    await tapTarget(tester, find.text('결과 범례'));
+    expect(find.text('입력 완료'), findsWidgets);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<TextField>(key('desktop-result-value')).controller!.text,
+        '0.15');
+    expect(store.revision, 0);
+  }, variant: desktop);
+
+  testWidgets(
+      'responsive workspace keeps the note and guards switches from the drawer',
+      (tester) async {
+    final store = _NotebookStore();
+    store.note = Experiment(
+        id: 'a',
+        title: 'Alpha',
+        createdAt: store.createdAt,
+        updatedAt: store.createdAt,
+        tasks: const [ExperimentTask(id: 'task', title: '첫 번째 작업을 확인합니다')]);
+    await openWorkspace(tester, store);
+    final title = key('desktop-note-title');
+    await tester.enterText(title, '새 제목');
+    final focus = FocusManager.instance.primaryFocus;
+    for (final width in [850.0, 390.0, 320.0, 1440.0, 390.0]) {
+      tester.view.physicalSize = Size(width, 844);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<TextField>(title).controller!.text, '새 제목');
+      expect(FocusManager.instance.primaryFocus, same(focus));
+      expect(tester.getTopRight(title).dx, lessThanOrEqualTo(width));
+      expect(find.text('저장').hitTestable(), findsOneWidget);
+    }
+    await tapTarget(tester, key('workspace-list'));
+    await tapTarget(tester, key('workspace-open-b'));
+    await tap(tester, '계속 편집');
+    expect(tester.widget<TextField>(title).controller!.text, '새 제목');
+    expect(store.noteRevision, 0);
+    await tapTarget(tester, key('experiment-section-execution'));
+    expect(find.text('첫 번째 작업을 확인합니다'), findsOneWidget);
+    tester.view.physicalSize = const Size(320, 720);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.text('첫 번째 작업을 확인합니다')).width, greaterThan(100));
+    final memo = find.widgetWithText(TextField, '실행·관찰 메모');
+    await tester.ensureVisible(memo);
+    await tester.enterText(memo, '작성 중');
+    final memoFocus = FocusManager.instance.primaryFocus;
+    for (final width in [1440.0, 390.0]) {
+      tester.view.physicalSize = Size(width, 844);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(memo).controller!.text, '작성 중');
+      expect(FocusManager.instance.primaryFocus, same(memoFocus));
+      expect(memo.hitTestable(), findsOneWidget);
+    }
+    await tapTarget(tester, key('experiment-section-results'));
+    await tapTarget(tester, key('experiment-section-design'));
+    expect(tester.widget<TextField>(title).controller!.text, '새 제목');
+  }, variant: desktop);
+
+  testWidgets(
+      'responsive workspace uses the same layout when opened at tablet width and retains condition drafts',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(850, 750);
+    addTearDown(tester.view.reset);
+    final store = _NotebookStore()..experiments['a'] = 'Alpha';
+    await signIn(tester, _SharedNotebookClient(store));
+    await tapTarget(tester, key('workspace-open-a'));
+    await tapTarget(tester, key('experiment-section-plate'));
+    await tapTarget(tester, key('well-B2'));
+    for (final (tab, input, kind) in [
+      ('cells', 'cell-name-input', 'cell'),
+      ('medium', 'assay-medium-input', 'assay')
+    ]) {
+      await tapTarget(tester, key('plate-$tab-view'));
+      await tester.enterText(key(input), 'typed draft');
+      await tester.pumpAndSettle();
+      final focus = FocusManager.instance.primaryFocus;
+      for (final size in const [
+        Size(390, 844),
+        Size(320, 720),
+        Size(1440, 900),
+        Size(850, 750)
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(find.text('B2'), findsOneWidget);
+        expect(tester.widget<TextField>(key(input)).controller!.text,
+            'typed draft');
+        expect(FocusManager.instance.primaryFocus, same(focus));
+        expect(key('apply-$kind-condition').hitTestable(), findsOneWidget);
+        expect(key('reset-$kind-condition').hitTestable(), findsOneWidget);
+      }
+      await tapTarget(tester, key('reset-$kind-condition'));
+      expect(store.revision, 0);
+    }
+  }, variant: desktop);
+
+  testWidgets(
       'desktop search, resize and experiment switch preserve dirty notes',
       (tester) async {
     await openWorkspace(tester, _NotebookStore());

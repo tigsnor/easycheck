@@ -4,6 +4,7 @@ import 'package:easycheck/features/plates/domain/well.dart';
 import 'package:easycheck/features/plates/presentation/widgets/desktop_result_form.dart';
 import 'package:easycheck/shared/models/well_position.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -133,22 +134,35 @@ void main() {
     expect(attempts.single.resultValue, 0);
   });
 
-  testWidgets('Pending save locks the draft and failure keeps the edited value',
-      (tester) async {
-    final pending = Completer<bool>();
-    await showForm(tester, save: () => pending.future);
-    await tester.enterText(value, '0.123');
-    await shortcut(tester, LogicalKeyboardKey.controlLeft);
-    expect(attempts, hasLength(1));
-    expect(tester.widget<TextField>(value).enabled, false);
-    expect(tester.widget<TextField>(unit).enabled, false);
-    expect(tester.widget<TextButton>(reset).onPressed, isNull);
-    expect(tester.widget<FilledButton>(save).onPressed, isNull);
-    pending.complete(false);
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(value).controller!.text, '0.123');
-    expect(dirty, [true]);
-    expect(find.textContaining('입력값을 유지했습니다'), findsOneWidget);
-    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
-  });
+  for (final height in [600.0, 900.0]) {
+    testWidgets(
+        'Pending save locks the draft and failure keeps the edited value at height $height',
+        (tester) async {
+      await tester.binding.setSurfaceSize(Size(1280, height));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      bool resetEnabled() => tester
+          .getSemantics(reset)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap);
+      final pending = Completer<bool>();
+      await showForm(tester, save: () => pending.future);
+      await tester.enterText(value, '0.123');
+      await shortcut(tester, LogicalKeyboardKey.controlLeft);
+      expect(attempts, hasLength(1));
+      expect(tester.widget<TextField>(value).enabled, false);
+      expect(tester.widget<TextField>(unit).enabled, false);
+      expect(resetEnabled(), isFalse);
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      pending.complete(false);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(value).controller!.text, '0.123');
+      expect(dirty, [true]);
+      expect(find.textContaining('입력값을 유지했습니다'), findsOneWidget);
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+      expect(resetEnabled(), isTrue);
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(value).controller!.text, isEmpty);
+    });
+  }
 }
