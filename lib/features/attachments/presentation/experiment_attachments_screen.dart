@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/presentation/mobile_input.dart';
 import '../../../shared/presentation/inline_error_panel.dart';
 import '../../../shared/presentation/workspace_dialog.dart';
 import '../../../shared/presentation/workspace_motion.dart';
@@ -567,6 +568,7 @@ class _AttachmentEditorState extends State<_AttachmentEditor> {
       return;
     }
     _confirming = true;
+    dismissMobileInput();
     final discard = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -625,6 +627,7 @@ class _AttachmentEditorState extends State<_AttachmentEditor> {
 
   Future<void> _pickTime() async {
     final initial = _observedAt?.toLocal() ?? DateTime.now();
+    dismissMobileInput();
     final date = await showDatePicker(
         context: context,
         initialDate: initial,
@@ -646,7 +649,7 @@ class _AttachmentEditorState extends State<_AttachmentEditor> {
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) _close();
       },
-      child: SafeArea(
+      child: mobileFormScroll(SafeArea(
           child: SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(
                   20, 16, 20, MediaQuery.viewInsetsOf(context).bottom + 20),
@@ -673,6 +676,7 @@ class _AttachmentEditorState extends State<_AttachmentEditor> {
                         decoration:
                             const InputDecoration(labelText: '설명 / 관찰 내용')),
                     DropdownButtonFormField<AttachmentScope>(
+                        onTap: isNativeMobile ? dismissMobileInput : null,
                         key: const ValueKey('attachment-scope'),
                         initialValue: _scope,
                         decoration: const InputDecoration(labelText: '연결 대상'),
@@ -693,6 +697,7 @@ class _AttachmentEditorState extends State<_AttachmentEditor> {
                             : (s) => setState(() => _scope = s!)),
                     if (_scope == AttachmentScope.well)
                       TextField(
+                          textInputAction: mobileDone,
                           key: const ValueKey('attachment-well'),
                           controller: _well,
                           enabled: !_saving,
@@ -722,5 +727,5 @@ class _AttachmentEditorState extends State<_AttachmentEditor> {
                         key: const ValueKey('save-attachment'),
                         onPressed: _saving ? null : _save,
                         child: Text(_saving ? '저장 중…' : '첨부 저장')),
-                  ]))));
+                  ])))));
 }

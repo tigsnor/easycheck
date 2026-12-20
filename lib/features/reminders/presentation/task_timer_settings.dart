@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../shared/presentation/mobile_input.dart';
 import '../../experiments/domain/experiment.dart';
 
 class TaskTimerSettings extends StatefulWidget {
@@ -51,31 +52,36 @@ class _TaskTimerSettingsState extends State<TaskTimerSettings> {
   Widget build(BuildContext context) => AlertDialog(
         title: Text('${widget.task.title} 예정 시간'),
         content: SingleChildScrollView(
+            keyboardDismissBehavior: isNativeMobile
+                ? ScrollViewKeyboardDismissBehavior.onDrag
+                : null,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
-              key: const ValueKey('task-planned-minutes'),
-              controller: _minutes,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                  labelText: '예정 시간 (분)',
-                  hintText: '예: 30, 60, 1440',
-                  errorText: _error)),
-          if (widget.canScheduleReminder) ...[
-            SwitchListTile(
-                key: const ValueKey('task-reminder-enabled'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('종료 알림'),
-                value: _reminder,
-                onChanged: (value) => setState(() => _reminder = value)),
-            const Text(
-                '적용 후 상단 저장 또는 이 단계의 시작·완료 저장을 해야 예약에 반영됩니다. 알림 권한은 실행 화면에서 허용하세요. Android 절전·집중 모드 등으로 알림이 지연되거나 소리가 나지 않을 수 있습니다.'),
-          ] else
-            const Text('예정 시간은 실험 노트에 저장합니다. 기기 알림은 로컬 실험에서 설정할 수 있습니다.'),
-          if (widget.task.startedAt != null)
-            Text(widget.canScheduleReminder
-                ? '진행 중인 단계는 기존 시작 시각을 기준으로 예정 시각이 바뀝니다. 이미 지난 시각은 다시 알리지 않습니다.'
-                : '진행 중인 단계는 기존 시작 시각을 기준으로 예정 시각이 바뀝니다.'),
-        ])),
+              TextField(
+                  key: const ValueKey('task-planned-minutes'),
+                  autofocus: isNativeMobile && !widget.canScheduleReminder,
+                  textInputAction: mobileDone,
+                  controller: _minutes,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                      labelText: '예정 시간 (분)',
+                      hintText: '예: 30, 60, 1440',
+                      errorText: _error)),
+              if (widget.canScheduleReminder) ...[
+                SwitchListTile(
+                    key: const ValueKey('task-reminder-enabled'),
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('종료 알림'),
+                    value: _reminder,
+                    onChanged: (value) => setState(() => _reminder = value)),
+                const Text(
+                    '적용 후 상단 저장 또는 이 단계의 시작·완료 저장을 해야 예약에 반영됩니다. 알림 권한은 실행 화면에서 허용하세요. Android 절전·집중 모드 등으로 알림이 지연되거나 소리가 나지 않을 수 있습니다.'),
+              ] else
+                const Text('예정 시간은 실험 노트에 저장합니다. 기기 알림은 로컬 실험에서 설정할 수 있습니다.'),
+              if (widget.task.startedAt != null)
+                Text(widget.canScheduleReminder
+                    ? '진행 중인 단계는 기존 시작 시각을 기준으로 예정 시각이 바뀝니다. 이미 지난 시각은 다시 알리지 않습니다.'
+                    : '진행 중인 단계는 기존 시작 시각을 기준으로 예정 시각이 바뀝니다.'),
+            ])),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context), child: const Text('취소')),

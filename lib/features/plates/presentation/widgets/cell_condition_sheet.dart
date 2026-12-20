@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../../shared/models/cell_number.dart';
 import '../../../../shared/presentation/scientific_cell_input.dart';
@@ -242,6 +243,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     if (_closing) return;
     _closing = true;
     if (_fingerprint != _initial) {
+      dismissMobileInput();
       final discard = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -269,6 +271,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
   Future<void> _clear() async {
     if (_closing) return;
     _closing = true;
+    dismissMobileInput();
     final clear = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -485,7 +488,14 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
                   enabled: _nameAction == ConditionEditAction.change,
                   controller: _name,
                   focusNode: _nameFocus,
-                  textInputAction: TextInputAction.next,
+                  textInputAction: isNativeMobile &&
+                          _quantityAction != ConditionEditAction.change
+                      ? TextInputAction.done
+                      : TextInputAction.next,
+                  onEditingComplete: isNativeMobile &&
+                          _quantityAction == ConditionEditAction.change
+                      ? _densityFocus.requestFocus
+                      : null,
                   decoration: InputDecoration(
                       labelText: '세포 종류',
                       hintText: '예: HEK293, HeLa',
@@ -515,6 +525,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
                     errorText: _densityError)),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+                onTap: isNativeMobile ? dismissMobileInput : null,
                 key: ValueKey('cell-unit-$_unit'),
                 initialValue: _unit,
                 hint: const Text('단위 선택'),

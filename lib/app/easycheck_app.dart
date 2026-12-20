@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../features/cloud/plate_cloud_screen.dart';
@@ -6,6 +5,7 @@ import '../features/experiments/presentation/experiments_home_screen.dart';
 import 'local_home_native.dart'
     if (dart.library.js_interop) 'local_home_web.dart';
 import '../shared/presentation/local_data_recovery_listener.dart';
+import '../shared/presentation/mobile_input.dart';
 import 'theme.dart';
 
 class EasyCheckApp extends StatelessWidget {
@@ -13,9 +13,8 @@ class EasyCheckApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mobile = !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS);
+    final mobile = isNativeMobile;
+
     const provided = bool.hasEnvironment('SUPABASE_URL') ||
         bool.hasEnvironment('SUPABASE_PUBLISHABLE_KEY');
     // Never silently start writing new phone records locally in a build

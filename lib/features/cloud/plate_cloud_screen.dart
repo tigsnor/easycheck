@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../shared/presentation/mobile_input.dart';
 import '../../shared/presentation/workspace_motion.dart';
 import '../../shared/data/draft_journal.dart';
 import '../../shared/data/recovery_store.dart';
@@ -85,6 +86,7 @@ class _StatusMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PopupMenuButton<_ListFilter>(
         key: const ValueKey('experiment-status-filter'),
+        onOpened: isNativeMobile ? dismissMobileInput : null,
         tooltip: '실험 상태별 보기 및 보관함',
         initialValue: filter,
         onSelected: select,
@@ -661,6 +663,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
                       : null)),
           const SizedBox(height: 16),
           TextField(
+              textInputAction: mobileDone,
               controller: _password,
               enabled: _client != null && !_busy,
               autofillHints: const [AutofillHints.password],
@@ -722,6 +725,9 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
         body: SafeArea(
             child: Center(
           child: SingleChildScrollView(
+            keyboardDismissBehavior: isNativeMobile
+                ? ScrollViewKeyboardDismissBehavior.onDrag
+                : null,
             padding: EdgeInsets.all(desktop ? 32 : 16),
             child: SizedBox(
                 width: 444,
@@ -997,6 +1003,7 @@ class _WellEditorState extends State<_WellEditor> {
   Future<void> _confirmExit() async {
     if (_busy || _allowExit || _confirmingExit) return;
     _confirmingExit = true;
+    dismissMobileInput();
     final discard = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -1051,6 +1058,7 @@ class _WellEditorState extends State<_WellEditor> {
       final rows = await widget.client.results(widget.experiment.id);
       if (!mounted) return;
       final current = rows[widget.well];
+      dismissMobileInput();
       final accept = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -1097,11 +1105,15 @@ class _WellEditorState extends State<_WellEditor> {
                   child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 500),
                       child: ListView(
+                          keyboardDismissBehavior: isNativeMobile
+                              ? ScrollViewKeyboardDismissBehavior.onDrag
+                              : null,
                           padding: const EdgeInsets.all(20),
                           children: [
                             Text(widget.experiment.title,
                                 style: Theme.of(context).textTheme.titleMedium),
                             TextField(
+                                textInputAction: mobileNext,
                                 controller: _value,
                                 enabled: !_busy,
                                 onChanged: (_) => setState(() {}),
@@ -1111,6 +1123,7 @@ class _WellEditorState extends State<_WellEditor> {
                                     const TextInputType.numberWithOptions(
                                         decimal: true, signed: true)),
                             TextField(
+                                textInputAction: mobileDone,
                                 controller: _unit,
                                 enabled: !_busy,
                                 maxLength: 64,

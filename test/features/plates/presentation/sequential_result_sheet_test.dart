@@ -125,6 +125,39 @@ void main() {
     expect(positions.single.label, 'A2');
   });
 
+  testWidgets(
+      'continue editing returns to the unit without saving or advancing',
+      (tester) async {
+    final base = Plate(id: 'p', experimentId: 'e', name: 'Plate');
+    final saved = <Well>[];
+    await show(tester,
+        plate: base.copyWith(wells: [
+          base.wells.first.copyWith(resultValue: 1, resultUnit: 'OD'),
+          ...base.wells.skip(1),
+        ]), save: (well) async {
+      saved.add(well);
+      return true;
+    });
+    final unit = key('sequential-unit');
+    await tester.enterText(unit, 'RFU');
+    await tap(tester, 'sequential-save-next');
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.text('계속 편집'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(unit).focusNode!.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(field(tester, 'sequential-unit'), 'RFU');
+    expect(saved, isEmpty);
+    await tap(tester, 'sequential-skip');
+    await tester.tap(find.text('계속 입력'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(unit).focusNode!.hasFocus, isTrue);
+    expect(find.text('A1 저장 → A2'), findsOneWidget);
+    expect(saved, isEmpty);
+  },
+      variant: const TargetPlatformVariant(
+          {TargetPlatform.android, TargetPlatform.iOS}));
+
   testWidgets('invalid units stay editable before saving', (tester) async {
     final saved = <Well>[];
     await show(tester, save: (w) async {

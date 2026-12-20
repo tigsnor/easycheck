@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../../../shared/presentation/workspace_motion.dart';
 import '../../domain/assay_condition.dart';
 import '../../domain/well.dart';
@@ -225,6 +226,7 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
     if (_closing) return;
     _closing = true;
     if (_fingerprint != _initial) {
+      dismissMobileInput();
       final discard = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -252,6 +254,7 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
   Future<void> _clear() async {
     if (_closing) return;
     _closing = true;
+    dismissMobileInput();
     final clear = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -421,7 +424,14 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
                   enabled: _mediumAction == ConditionEditAction.change,
                   controller: _medium,
                   focusNode: _mediumFocus,
-                  textInputAction: TextInputAction.next,
+                  textInputAction: isNativeMobile &&
+                          _vehicleAction != ConditionEditAction.change
+                      ? TextInputAction.done
+                      : TextInputAction.next,
+                  onEditingComplete: isNativeMobile &&
+                          _vehicleAction == ConditionEditAction.change
+                      ? _percentFocus.requestFocus
+                      : null,
                   decoration: InputDecoration(
                       labelText: '배지/버퍼',
                       hintText: '예: DMEM + 10% FBS, PBS',
@@ -455,6 +465,7 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
             Container(
                 key: _percentField,
                 child: TextField(
+                    textInputAction: mobileNext,
                     key: const ValueKey('assay-percent-input'),
                     controller: _percent,
                     focusNode: _percentFocus,
@@ -466,6 +477,7 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
                         errorMaxLines: 3))),
             const SizedBox(height: 12),
             TextField(
+                textInputAction: mobileDone,
                 key: const ValueKey('assay-vehicle-input'),
                 controller: _vehicle,
                 decoration: const InputDecoration(

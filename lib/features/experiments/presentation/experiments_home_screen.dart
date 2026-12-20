@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../shared/presentation/mobile_input.dart';
 import '../../../shared/presentation/workspace_motion.dart';
 import '../data/deleted_experiment_repository.dart';
 import 'dart:convert';
@@ -332,6 +333,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
         .toList()
       ..sort();
     final status = DropdownButtonFormField<String>(
+        onTap: isNativeMobile ? dismissMobileInput : null,
         key: ValueKey('home-status-${_statusFilter?.name ?? 'all'}'),
         initialValue: _statusFilter?.name ?? 'all',
         isExpanded: true,
@@ -350,6 +352,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                   : ExperimentStatus.values.firstWhere((s) => s.name == value);
             }));
     final project = DropdownButtonFormField<String>(
+        onTap: isNativeMobile ? dismissMobileInput : null,
         key: ValueKey('home-project-${_projectFilter ?? 'all'}'),
         initialValue:
             _projectFilter == null ? 'all' : 'project:$_projectFilter',
@@ -680,6 +683,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
 
   Future<void> _openExperiment(Experiment experiment,
       {TaskReminderTarget? reminderTarget, String? initialTaskId}) async {
+    dismissMobileInput();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ExperimentDetailScreen(
@@ -967,6 +971,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
 
   Future<void> _showBackupSheet() async {
     if (_isBackupOpen || _isDataBusy) return;
+    dismissMobileInput();
     _isBackupOpen = true;
     setState(() => _isPreparingBackup = true);
     try {
@@ -1109,6 +1114,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
     }
     if (!mounted) return;
 
+    dismissMobileInput();
     var retryCleanup = false;
     await showModalBottomSheet<void>(
       context: context,
@@ -1373,7 +1379,7 @@ class _BackupRestoreSheetState extends State<_BackupRestoreSheet> {
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final preview = _preview;
-    return SingleChildScrollView(
+    final form = SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(20, 0, 20, bottomInset + 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1531,6 +1537,7 @@ class _BackupRestoreSheetState extends State<_BackupRestoreSheet> {
         ],
       ),
     );
+    return mobileFormScroll(form);
   }
 }
 
@@ -1637,6 +1644,7 @@ class _ExperimentCard extends StatelessWidget {
                     ),
                   ),
                   PopupMenuButton<_ExperimentAction>(
+                    onOpened: isNativeMobile ? dismissMobileInput : null,
                     onSelected: (action) {
                       switch (action) {
                         case _ExperimentAction.duplicate:
@@ -1906,6 +1914,7 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
 
   final _titleController = TextEditingController();
   final _titleFocusNode = FocusNode();
+  final _projectFocus = FocusNode();
   final _titleField = GlobalKey();
   final _scrollController = ScrollController();
   bool _showTitleError = false;
@@ -1958,6 +1967,7 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
     if (_saving || _confirming) return;
     if (_saveError != null || _fingerprint != _initialFingerprint) {
       _confirming = true;
+      dismissMobileInput();
       final discard = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -1991,6 +2001,7 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
   @override
   void dispose() {
     _titleFocusNode.dispose();
+    _projectFocus.dispose();
     _scrollController.dispose();
     _titleController.dispose();
     _projectController.dispose();
@@ -2043,6 +2054,8 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
                           if (_showTitleError) setState(() {});
                         },
                         textInputAction: TextInputAction.next,
+                        onEditingComplete:
+                            isNativeMobile ? _projectFocus.requestFocus : null,
                         decoration: InputDecoration(
                           labelText: '실험 제목',
                           helperText: '필수 입력',
@@ -2080,6 +2093,7 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
                       const SizedBox(height: 12),
                       TextField(
                         controller: _projectController,
+                        focusNode: _projectFocus,
                         textInputAction: TextInputAction.next,
                         decoration: const InputDecoration(labelText: '프로젝트'),
                       ),

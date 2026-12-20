@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../../shared/models/well_position.dart';
 import '../../domain/plate.dart';
@@ -138,8 +139,16 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     }
   }
 
+  FocusNode? get _activeInput {
+    if (!isNativeMobile) return null;
+    if (_focus.hasFocus) return _focus;
+    return _unitFocus.hasFocus ? _unitFocus : null;
+  }
+
   Future<bool> _discardForMove(String title, String action) async {
     _confirming = true;
+    final resume = _activeInput;
+    dismissMobileInput();
     final discard = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -156,7 +165,11 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
                       child: Text(action)),
                 ]));
     _confirming = false;
-    if (!mounted || discard != true) return false;
+    if (!mounted) return false;
+    if (discard != true) {
+      resume?.requestFocus();
+      return false;
+    }
     _reportDraft(false);
     return true;
   }
@@ -300,6 +313,8 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     if (_allowPop || _saving || _confirming) return;
     if (_dirty) {
       _confirming = true;
+      final resume = _activeInput;
+      dismissMobileInput();
       final discard = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -316,7 +331,11 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
         ),
       );
       _confirming = false;
-      if (discard != true || !mounted) return;
+      if (!mounted) return;
+      if (discard != true) {
+        resume?.requestFocus();
+        return;
+      }
       _reportDraft(false);
     }
     await _pop();
@@ -364,12 +383,17 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     if (needsResultConfirmation(_well, updated,
         reviewUnitChangesOnSave: widget.reviewUnitChangesOnSave)) {
       _confirming = true;
+      final resume = _activeInput;
       final confirmed = await confirmResultOverwrite(context,
           before: _well,
           after: updated,
           confirmKey: const ValueKey('confirm-sequential-overwrite'));
       _confirming = false;
-      if (!mounted || !confirmed) return;
+      if (!mounted) return;
+      if (!confirmed) {
+        resume?.requestFocus();
+        return;
+      }
     }
     final next = _next;
     setState(() {

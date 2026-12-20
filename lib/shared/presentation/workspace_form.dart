@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'mobile_input.dart';
 import 'workspace_motion.dart';
 
 import 'workspace_dialog.dart';
@@ -11,19 +12,21 @@ Future<T?> showWorkspaceForm<T>(
   required String title,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
-}) =>
-    desktop
-        ? showWorkspaceDialog<T>(
-            context: context,
-            title: title,
-            builder: builder,
-            maxWidth: 640,
-            expand: false)
-        : showDialog<T>(
-            animationStyle: WorkspaceMotion.dialog(context),
-            context: context,
-            barrierDismissible: barrierDismissible,
-            builder: builder);
+}) {
+  if (!desktop) dismissMobileInput();
+  return desktop
+      ? showWorkspaceDialog<T>(
+          context: context,
+          title: title,
+          builder: builder,
+          maxWidth: 640,
+          expand: false)
+      : showDialog<T>(
+          animationStyle: WorkspaceMotion.dialog(context),
+          context: context,
+          barrierDismissible: barrierDismissible,
+          builder: builder);
+}
 
 class WorkspaceForm extends StatelessWidget {
   const WorkspaceForm({
@@ -44,12 +47,13 @@ class WorkspaceForm extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!desktop) {
-      return AlertDialog(
+      final form = AlertDialog(
         scrollable: true,
         title: Text(title),
         content: content,
         actions: actions,
       );
+      return mobileFormScroll(form);
     }
     final body = Column(
         mainAxisSize: MainAxisSize.min,

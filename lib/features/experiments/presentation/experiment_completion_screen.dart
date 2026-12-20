@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../shared/presentation/mobile_input.dart';
 import '../../plates/data/plate_repository.dart';
 import '../../plates/domain/plate.dart';
 import '../domain/experiment.dart';
@@ -298,6 +299,6 @@ class _ExperimentCompletionScreenState
       ? _body()
       : Scaffold(
           appBar: AppBar(title: const Text('완료 전 점검')),
-          body: SafeArea(child: _body()),
+          body: SafeArea(child: mobileFormScroll(_body())),
         );
 }

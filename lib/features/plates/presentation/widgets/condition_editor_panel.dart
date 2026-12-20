@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../domain/well.dart';
 
 /// Keeps the actions in reach even when a short window requires scrolling.
@@ -91,6 +92,7 @@ class ConditionPicker<T extends Object> extends StatelessWidget {
                     )
                 ]))
             : PopupMenuButton<T>(
+                onOpened: isNativeMobile ? dismissMobileInput : null,
                 tooltip: '이 Plate의 조건 불러오기',
                 position: PopupMenuPosition.under,
                 itemBuilder: (_) => [
@@ -224,7 +226,7 @@ class ConditionEntrySheet extends StatelessWidget {
             child: const Text('선택 well에 적용')),
       ]),
     );
-    return SafeArea(
+    final form = SafeArea(
         top: false,
         child: Padding(
           padding:
@@ -246,5 +248,6 @@ class ConditionEntrySheet extends StatelessWidget {
             ]);
           }),
         ));
+    return mobileFormScroll(form);
   }
 }

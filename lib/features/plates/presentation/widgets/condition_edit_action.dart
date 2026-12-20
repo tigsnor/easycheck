@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../shared/presentation/mobile_input.dart';
 
 enum ConditionEditAction { keep, change, clear }
 
@@ -9,6 +10,7 @@ Widget conditionEditAction(
         required ValueChanged<ConditionEditAction> onChanged,
         String? clearLabel}) =>
     DropdownButtonFormField<ConditionEditAction>(
+        onTap: isNativeMobile ? dismissMobileInput : null,
         key: ValueKey(keyName),
         initialValue: value,
         isExpanded: true,

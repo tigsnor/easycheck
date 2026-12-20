@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../domain/measured_condition_review.dart';
 
 class MeasuredConditionReviewScreen extends StatefulWidget {
@@ -35,6 +36,7 @@ class _MeasuredConditionReviewScreenState
     if (_leaving || _confirming) return;
     if (_reason.text.isNotEmpty) {
       _confirming = true;
+      dismissMobileInput();
       final discard = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -101,7 +103,7 @@ class _MeasuredConditionReviewScreenState
                           ],
                         )
                       : _confirmButton)),
-          body: SafeArea(
+          body: mobileFormScroll(SafeArea(
               child: ListView(padding: const EdgeInsets.all(20), children: [
             Text('측정된 ${widget.review.changes.length}개 well의 조건이 바뀝니다.',
                 style: Theme.of(context).textTheme.titleLarge),
@@ -145,7 +147,7 @@ class _MeasuredConditionReviewScreenState
                                   child: Text(
                                       '${field.label}\n변경 전: ${field.before}\n변경 후: ${field.after}')),
                           ]))),
-          ])),
+          ]))),
         ),
       );
 }

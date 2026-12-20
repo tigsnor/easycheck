@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'mobile_input.dart';
 import '../models/cell_number.dart';
 
 /// A numeric cell quantity; changing the presentation never converts its unit.
@@ -49,6 +50,7 @@ class ScientificCellInput extends StatelessWidget {
             Expanded(
               flex: 2,
               child: TextField(
+                textInputAction: mobileDone,
                 key: exponentKey,
                 controller: exponentController,
                 keyboardType:

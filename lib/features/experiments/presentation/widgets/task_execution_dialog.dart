@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../domain/experiment.dart';
 import '../../../../shared/presentation/workspace_form.dart';
 import 'experiment_history_desktop.dart';
@@ -36,6 +37,7 @@ class _TaskExecutionDialogState extends State<TaskExecutionDialog> {
     if (_leaving) return;
     _leaving = true;
     if (_reason.text.trim().isNotEmpty) {
+      dismissMobileInput();
       final discard = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(

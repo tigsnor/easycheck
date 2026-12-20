@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../dilution/domain/medium_change_plan.dart';
 import '../../domain/assay_condition.dart';
@@ -165,6 +166,7 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
     if (_closing) return;
     _closing = true;
     if (_fingerprint != _initial) {
+      dismissMobileInput();
       final discard = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -219,7 +221,9 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
                 setState(_invalidate);
               }
             },
-            textInputAction: TextInputAction.next,
+            textInputAction: isNativeMobile && key == 'medium'
+                ? TextInputAction.done
+                : TextInputAction.next,
             decoration: InputDecoration(
                 labelText: label,
                 helperText: helper,
@@ -389,7 +393,7 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
         ],
       );
     }
-    return SafeArea(
+    final form = SafeArea(
       top: false,
       child: Padding(
         padding:
@@ -410,5 +414,6 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
         ),
       ),
     );
+    return mobileFormScroll(form);
   }
 }

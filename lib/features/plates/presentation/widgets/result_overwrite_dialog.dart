@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../domain/well.dart';
 
 /// A unit change can already require the Plate's correction review, which
@@ -25,6 +26,7 @@ Future<bool> confirmResultOverwrite(
   required Key confirmKey,
 }) async {
   final deleting = after.resultValue == null;
+  dismissMobileInput();
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(

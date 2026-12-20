@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../../../shared/models/cell_number.dart';
 import '../../domain/seeding_conversion.dart';
 
@@ -33,7 +34,7 @@ class _SeedingConversionDialogState extends State<SeedingConversionDialog> {
         error = e.message;
       }
     }
-    return AlertDialog(
+    final form = AlertDialog(
       title: const Text('파종 부피로 환산'),
       scrollable: true,
       content: Column(
@@ -44,6 +45,8 @@ class _SeedingConversionDialogState extends State<SeedingConversionDialog> {
             const SizedBox(height: 12),
             TextField(
                 key: const ValueKey('seeding-volume-input'),
+                autofocus: isNativeMobile,
+                textInputAction: mobileDone,
                 controller: _volume,
                 keyboardType: TextInputType.text,
                 onChanged: (_) => setState(() {}),
@@ -73,5 +76,6 @@ class _SeedingConversionDialogState extends State<SeedingConversionDialog> {
             child: const Text('입력칸에 반영')),
       ],
     );
+    return mobileFormScroll(form);
   }
 }

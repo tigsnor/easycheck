@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../shared/presentation/mobile_input.dart';
 import '../../../shared/presentation/workspace_motion.dart';
 import '../domain/group_concentrations.dart';
 import '../../../shared/data/draft_journal.dart';
@@ -1167,6 +1168,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         maxHeight: maxHeight,
       );
     }
+    dismissMobileInput();
     return showModalBottomSheet<T>(
       context: context,
       sheetAnimationStyle: WorkspaceMotion.sheet(context),
@@ -1820,6 +1822,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
     final positions = {..._selectedPositions};
+    dismissMobileInput();
     final draft = await showModalBottomSheet<CellConditionDraft>(
       context: context,
       sheetAnimationStyle: WorkspaceMotion.sheet(context),
@@ -1860,6 +1863,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
       return;
     }
     final positions = {..._selectedPositions};
+    dismissMobileInput();
     final draft = await showModalBottomSheet<AssayConditionDraft>(
       context: context,
       sheetAnimationStyle: WorkspaceMotion.sheet(context),
@@ -2714,6 +2718,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
   }
 
   Future<void> _pickResultFile() async {
+    dismissMobileInput();
     final before = _matrixController.text;
     final ImportedTextDocument? document;
     try {
@@ -2796,6 +2801,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
         _outsideSelection > 0 ||
         _droppedUnitCount > 0;
     if (shouldWarn) {
+      dismissMobileInput();
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -2908,6 +2914,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
             child: Text(message,
                 style: TextStyle(color: Theme.of(context).colorScheme.error))),
       DropdownButtonFormField<MatrixHeaderMode>(
+        onTap: isNativeMobile ? dismissMobileInput : null,
         key: const ValueKey('bulk-result-header-mode'),
         initialValue: _headerMode,
         decoration: const InputDecoration(labelText: '첫 행 해석'),
@@ -2949,6 +2956,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
             child: TextField(
               key: const ValueKey('bulk-result-unit-field'),
               controller: _unitController,
+              textInputAction: _usesWavelength ? mobileNext : mobileDone,
               decoration: InputDecoration(
                 labelText: '결과 단위',
                 hintText: '단위 없음',
@@ -2960,6 +2968,7 @@ class _BulkResultImportSheetState extends State<_BulkResultImportSheet> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
+              textInputAction: mobileDone,
               key: const ValueKey('bulk-result-wavelength-field'),
               controller: _wavelengthController,
               enabled: _usesWavelength,
@@ -4373,6 +4382,7 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
     if (_closing || _confirming) return;
     if (_dirty) {
       _confirming = true;
+      dismissMobileInput();
       final discard = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -4528,6 +4538,7 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
           Expanded(
             flex: 2,
             child: TextField(
+              textInputAction: mobileNext,
               key: const ValueKey('well-concentration-value-field'),
               controller: _concentrationController,
               keyboardType: const TextInputType.numberWithOptions(
@@ -4540,6 +4551,7 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
+              textInputAction: mobileNext,
               key: const ValueKey('well-concentration-unit-field'),
               controller: _concentrationUnitController,
               decoration:
@@ -4562,6 +4574,7 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
           Expanded(
             flex: 2,
             child: TextField(
+              textInputAction: mobileNext,
               key: const ValueKey('well-result-value-field'),
               controller: _resultController,
               keyboardType: const TextInputType.numberWithOptions(
@@ -4578,6 +4591,7 @@ class _WellRecordSheetState extends State<_WellRecordSheet> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
+              textInputAction: mobileDone,
               key: const ValueKey('well-result-unit-field'),
               controller: _resultUnitController,
               decoration: const InputDecoration(
@@ -4794,6 +4808,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
   final _replicateController = TextEditingController(text: '2');
   final _unitController = TextEditingController(text: 'µM');
   final _stockController = TextEditingController(text: '10000');
+  final _stockFocus = FocusNode();
   final _volumeController = TextEditingController(text: '100');
   final _overageController = TextEditingController(text: '10');
   final _dilutionService = const DilutionService();
@@ -4837,6 +4852,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
     _stepsController.dispose();
     _replicateController.dispose();
     _unitController.dispose();
+    _stockFocus.dispose();
     _stockController.dispose();
     _volumeController.dispose();
     _overageController.dispose();
@@ -4857,11 +4873,13 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
     ];
     final inputs = <Widget>[
       TextField(
+        textInputAction: mobileNext,
         controller: _groupController,
         decoration: const InputDecoration(labelText: '실험군/약물명'),
       ),
       const SizedBox(height: 12),
       TextField(
+        textInputAction: mobileNext,
         controller: _labelController,
         maxLength: 3,
         decoration: const InputDecoration(labelText: '짧은 라벨'),
@@ -4871,6 +4889,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
         children: [
           Expanded(
             child: TextField(
+              textInputAction: mobileNext,
               controller: _startController,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
@@ -4881,6 +4900,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
+              textInputAction: mobileNext,
               controller: _unitController,
               decoration: const InputDecoration(labelText: '단위'),
             ),
@@ -4892,6 +4912,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
         children: [
           Expanded(
             child: TextField(
+              textInputAction: mobileNext,
               controller: _factorController,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
@@ -4902,6 +4923,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
+              textInputAction: mobileNext,
               controller: _stepsController,
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(labelText: '단계 수'),
@@ -4911,7 +4933,9 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
       ),
       const SizedBox(height: 12),
       TextField(
+        textInputAction: mobileNext,
         controller: _replicateController,
+        onEditingComplete: isNativeMobile ? _stockFocus.requestFocus : null,
         keyboardType: TextInputType.number,
         decoration: const InputDecoration(labelText: '반복 well 수'),
       ),
@@ -4941,6 +4965,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
       ),
       if (_includeZeroControl) ...[
         DropdownButtonFormField<WellRole>(
+          onTap: isNativeMobile ? dismissMobileInput : null,
           key: const ValueKey('zero-control-role-field'),
           initialValue: _zeroControlRole,
           decoration: const InputDecoration(
@@ -4993,8 +5018,10 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
         children: [
           Expanded(
             child: TextField(
+              textInputAction: mobileNext,
               key: const ValueKey('pipetting-stock-field'),
               controller: _stockController,
+              focusNode: _stockFocus,
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -5004,6 +5031,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
           const SizedBox(width: 12),
           Expanded(
             child: TextField(
+              textInputAction: mobileNext,
               key: const ValueKey('pipetting-volume-field'),
               controller: _volumeController,
               keyboardType: const TextInputType.numberWithOptions(
@@ -5022,6 +5050,7 @@ class _DilutionBuilderSheetState extends State<_DilutionBuilderSheet> {
         children: [
           Expanded(
             child: TextField(
+              textInputAction: mobileDone,
               key: const ValueKey('pipetting-overage-field'),
               controller: _overageController,
               keyboardType: const TextInputType.numberWithOptions(
@@ -5535,6 +5564,7 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
   final _nameController = TextEditingController(text: 'Drug A');
   final _labelController = TextEditingController(text: 'A');
   final _unitController = TextEditingController(text: 'µM');
+  final _unitFocus = FocusNode();
   late Color _color = widget.suggestedColor;
   WellRole _role = WellRole.treatment;
   WellGroup? _existing;
@@ -5545,6 +5575,7 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
     _nameController.dispose();
     _labelController.dispose();
     _unitController.dispose();
+    _unitFocus.dispose();
     super.dispose();
   }
 
@@ -5576,6 +5607,7 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
     ];
     final identity = <Widget>[
       TextField(
+        textInputAction: mobileNext,
         key: const ValueKey('group-name-field'),
         controller: _nameController,
         onChanged: (value) {
@@ -5590,7 +5622,9 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
       ),
       const SizedBox(height: 12),
       TextField(
+        textInputAction: mobileNext,
         controller: _labelController,
+        onEditingComplete: isNativeMobile ? _unitFocus.requestFocus : null,
         maxLength: 3,
         decoration: const InputDecoration(labelText: '짧은 라벨'),
       ),
@@ -5618,7 +5652,9 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
       ),
       const SizedBox(height: 12),
       TextField(
+        textInputAction: mobileDone,
         controller: _unitController,
+        focusNode: _unitFocus,
         decoration: const InputDecoration(labelText: '농도 단위'),
       ),
       const SizedBox(height: 12),

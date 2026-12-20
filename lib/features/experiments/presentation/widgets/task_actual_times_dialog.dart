@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../domain/experiment.dart';
 import '../../../../shared/presentation/workspace_form.dart';
 
@@ -48,7 +49,9 @@ class TaskActualTimesDialog extends StatefulWidget {
 class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
   late final TextEditingController _start;
   late final TextEditingController _completion;
+  final _completionFocus = FocusNode();
   final _reason = TextEditingController();
+  final _reasonFocus = FocusNode();
   final _errorKey = GlobalKey();
   bool _leaving = false;
   String? _error;
@@ -65,7 +68,9 @@ class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
   void dispose() {
     _start.dispose();
     _completion.dispose();
+    _completionFocus.dispose();
     _reason.dispose();
+    _reasonFocus.dispose();
     super.dispose();
   }
 
@@ -78,6 +83,7 @@ class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
     if (_leaving) return;
     _leaving = true;
     if (_dirty) {
+      dismissMobileInput();
       final discard = await showDialog<bool>(
           context: context,
           builder: (context) =>
@@ -109,6 +115,7 @@ class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
         current != null && !current.isAfter(now) && current.year >= 1970
             ? current
             : now;
+    dismissMobileInput();
     final date = await showDatePicker(
         context: context,
         initialDate: seed,
@@ -149,8 +156,11 @@ class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
 
   Widget _timeFields(BuildContext context) {
     final start = TextField(
+        textInputAction: mobileNext,
         key: const ValueKey('task-actual-start'),
         controller: _start,
+        onEditingComplete:
+            isNativeMobile ? _completionFocus.requestFocus : null,
         decoration: InputDecoration(
             labelText: '실제 시작 시각',
             hintText: 'YYYY-MM-DD HH:mm',
@@ -160,8 +170,11 @@ class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
                 onPressed: () => _pick(_start, widget.task.startedAt),
                 icon: const Icon(Icons.calendar_month))));
     final end = TextField(
+        textInputAction: mobileNext,
         key: const ValueKey('task-actual-completion'),
         controller: _completion,
+        onEditingComplete: isNativeMobile ? _reasonFocus.requestFocus : null,
+        focusNode: _completionFocus,
         decoration: InputDecoration(
             labelText: '실제 완료 시각',
             hintText: 'YYYY-MM-DD HH:mm',
@@ -197,6 +210,7 @@ class _TaskActualTimesDialogState extends State<TaskActualTimesDialog> {
           TextField(
               key: const ValueKey('task-actual-reason'),
               controller: _reason,
+              focusNode: _reasonFocus,
               minLines: 1,
               maxLines: 3,
               decoration: const InputDecoration(

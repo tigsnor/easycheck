@@ -102,6 +102,23 @@ void main() {
     return client;
   }
 
+  testWidgets('cancelling a phone filter does not reopen the search keyboard',
+      (tester) async {
+    await mount(tester, const Size(390, 844));
+    final search = key('mobile-experiment-search');
+    await tester.enterText(search, 'Alpha');
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tap(tester, key('experiment-status-filter'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(tester.widget<TextField>(search).controller!.text, 'Alpha');
+    expect(key('mobile-open-Alpha'), findsOneWidget);
+  },
+      variant: const TargetPlatformVariant(
+          {TargetPlatform.android, TargetPlatform.iOS}));
+
   Future<void> filter(WidgetTester tester, String choice) async {
     await tap(tester, key('experiment-status-filter'));
     await tap(tester, key('filter-$choice'));

@@ -124,6 +124,31 @@ void main() {
   });
 
   testWidgets(
+      'cancelling observation time keeps the description and dismisses the keyboard',
+      (tester) async {
+    await open(tester);
+    await tap(tester, 'add-attachment-file');
+    final description = find.byKey(const ValueKey('attachment-description'));
+    await tester.enterText(description, '관찰 메모');
+    final pickTime = find.text('촬영/측정 시각 지정');
+    await tester.ensureVisible(pickTime);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(pickTime);
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(DatePickerDialog)))
+        .pop(DateTime(2026, 1, 5));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(TimePickerDialog))).pop();
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(tester.widget<TextField>(description).controller!.text, '관찰 메모');
+    expect(find.text('촬영/측정 시각 미지정'), findsOneWidget);
+  },
+      variant: const TargetPlatformVariant(
+          {TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets(
       'imports original with description and well link, edits metadata and shares exact bytes',
       (tester) async {
     Experiment? saved;

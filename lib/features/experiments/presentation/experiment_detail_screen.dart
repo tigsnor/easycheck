@@ -1,3 +1,4 @@
+import '../../../shared/presentation/mobile_input.dart';
 import '../../../shared/presentation/workspace_motion.dart';
 import '../domain/protocol_presets.dart';
 import 'widgets/protocol_preset_review_screen.dart';
@@ -49,13 +50,14 @@ part 'note_draft_review.dart';
 part 'note_recovery.dart';
 
 Future<T?> _openNoteScreen<T>(BuildContext context,
-        {required bool desktop,
-        required String title,
-        required WidgetBuilder builder}) =>
-    desktop
-        ? showWorkspaceDialog<T>(
-            context: context, title: title, builder: builder)
-        : Navigator.of(context).push<T>(MaterialPageRoute(builder: builder));
+    {required bool desktop,
+    required String title,
+    required WidgetBuilder builder}) {
+  if (!desktop) dismissMobileInput();
+  return desktop
+      ? showWorkspaceDialog<T>(context: context, title: title, builder: builder)
+      : Navigator.of(context).push<T>(MaterialPageRoute(builder: builder));
+}
 
 class ExperimentDetailScreen extends StatefulWidget {
   const ExperimentDetailScreen({
@@ -110,6 +112,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   final _titleController = TextEditingController();
   final _titleFocus = FocusNode();
   final _projectController = TextEditingController();
+  final _projectFocus = FocusNode();
+  final _cellReferenceFocus = FocusNode();
   final _cellCountController = TextEditingController();
   final _researcherController = TextEditingController();
   final _notesController = TextEditingController();
@@ -294,6 +298,8 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     _titleFocus.dispose();
     _titleController.dispose();
     _projectController.dispose();
+    _projectFocus.dispose();
+    _cellReferenceFocus.dispose();
     _cellCountController.dispose();
     _researcherController.dispose();
     _notesController.dispose();
@@ -509,6 +515,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   void _refreshSummary() => setState(() => _plateSummary = null);
 
   Widget _typeField() => DropdownButtonFormField<String>(
+        onTap: isNativeMobile ? dismissMobileInput : null,
         key: ValueKey('experiment-type-$_typeFieldEpoch-$_experimentType'),
         isExpanded: true,
         initialValue: _experimentType,
@@ -544,6 +551,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       label: const Text('추천 단계 비교'));
 
   Widget _statusField() => DropdownButtonFormField<ExperimentStatus>(
+        onTap: isNativeMobile ? dismissMobileInput : null,
         key: ValueKey('experiment-status-${_status.name}'),
         isExpanded: true,
         initialValue: _status,
@@ -585,13 +593,17 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       );
 
   Widget _projectField() => TextField(
+        textInputAction: mobileNext,
         controller: _projectController,
+        focusNode: _projectFocus,
         enabled: _editingEnabled,
         decoration: const InputDecoration(labelText: '프로젝트'),
       );
 
   Widget _researcherField() => TextField(
         controller: _researcherController,
+        onEditingComplete:
+            isNativeMobile ? _cellReferenceFocus.requestFocus : null,
         enabled: _editingEnabled,
         textInputAction: TextInputAction.next,
         decoration: const InputDecoration(
@@ -612,7 +624,9 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             ? 'Plate 조건을 불러오지 못했습니다.'
             : 'Plate에 지정된 조건 · 세포 $cells개 · 배지 $media개';
     return TextField(
+      textInputAction: mobileDone,
       key: const ValueKey('note-cell-reference'),
+      focusNode: _cellReferenceFocus,
       controller: _cellCountController,
       enabled: _editingEnabled,
       decoration: InputDecoration(
@@ -667,6 +681,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         keyboardType: TextInputType.text,
         inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
         textInputAction: TextInputAction.next,
+        onEditingComplete: isNativeMobile ? _projectFocus.requestFocus : null,
         enabled: _editingEnabled,
         style: desktop ? null : Theme.of(context).textTheme.titleLarge,
         decoration: InputDecoration(
@@ -1100,6 +1115,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       if (desktop) {
         await showWorkspaceDialog<void>(context: context, builder: screen);
       } else {
+        dismissMobileInput();
         await Navigator.of(context)
             .push(MaterialPageRoute<void>(builder: screen));
       }
@@ -1160,6 +1176,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       setState(() => _desktopPlate = plateEditor);
       return;
     }
+    dismissMobileInput();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => plateEditor),
     );
@@ -1356,6 +1373,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   Future<void> _discardTask() async {
     final pending = _pendingTask;
     if (pending == null || _isSaving) return;
+    dismissMobileInput();
     final discard = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -1722,6 +1740,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
         _persistedExperiment.status != ExperimentStatus.completed) {
       return;
     }
+    dismissMobileInput();
     final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -1752,6 +1771,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             r.before?.status == ExperimentStatus.completed);
     final target =
         wasCompleted ? ExperimentStatus.completed : ExperimentStatus.draft;
+    dismissMobileInput();
     final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -2039,6 +2059,7 @@ class _ResourceEditorDialog extends StatefulWidget {
 
 class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
   final _nameController = TextEditingController();
+  final _nameFocus = FocusNode();
   final _manufacturerController = TextEditingController();
   final _catalogController = TextEditingController();
   final _lotController = TextEditingController();
@@ -2049,6 +2070,7 @@ class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
   @override
   void dispose() {
     _nameController.dispose();
+    _nameFocus.dispose();
     _manufacturerController.dispose();
     _catalogController.dispose();
     _lotController.dispose();
@@ -2093,8 +2115,10 @@ class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
           ),
           const SizedBox(height: 12),
           TextField(
+            textInputAction: mobileNext,
             key: const ValueKey('resource-name-field'),
             controller: _nameController,
+            focusNode: _nameFocus,
             autofocus: true,
             decoration: InputDecoration(
               labelText: isReagent ? '시약명' : '장비명',
@@ -2103,11 +2127,13 @@ class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
           ),
           const SizedBox(height: 10),
           TextField(
+            textInputAction: mobileNext,
             controller: _manufacturerController,
             decoration: const InputDecoration(labelText: '제조사'),
           ),
           const SizedBox(height: 10),
           TextField(
+            textInputAction: mobileNext,
             controller: _catalogController,
             decoration: InputDecoration(
               labelText: isReagent ? 'Catalog number' : 'Model',
@@ -2115,6 +2141,7 @@ class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
           ),
           const SizedBox(height: 10),
           TextField(
+            textInputAction: mobileNext,
             key: const ValueKey('resource-lot-field'),
             controller: _lotController,
             decoration: InputDecoration(
@@ -2123,7 +2150,9 @@ class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
           ),
           const SizedBox(height: 10),
           TextField(
+            textInputAction: mobileDone,
             controller: _noteController,
+            onSubmitted: isNativeMobile ? (_) => _save() : null,
             decoration: const InputDecoration(labelText: '메모'),
           ),
         ],
@@ -2142,6 +2171,7 @@ class _ResourceEditorDialogState extends State<_ResourceEditorDialog> {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
       setState(() => _errorText = '이름을 입력해주세요.');
+      if (isNativeMobile) _nameFocus.requestFocus();
       return;
     }
     Navigator.of(context).pop(
@@ -2561,6 +2591,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
   }
 
   Future<void> _configureTimer(int index) async {
+    dismissMobileInput();
     final updated = await showDialog<ExperimentTask>(
         context: context,
         builder: (_) => TaskTimerSettings(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../domain/experiment.dart';
 import '../../domain/protocol_editing.dart';
 import 'protocol_desktop.dart';
@@ -43,6 +44,7 @@ class _ProtocolChangeReviewScreenState
     if (_closing) return;
     _closing = true;
     if (_reason.text.isNotEmpty) {
+      dismissMobileInput();
       final discard = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -143,7 +145,7 @@ class _ProtocolChangeReviewScreenState
                           onPressed: _confirm,
                           child: const Text('확인 후 저장'))
                     ]),
-                body: SafeArea(
+                body: mobileFormScroll(SafeArea(
                     child: SingleChildScrollView(
                         padding: const EdgeInsets.all(20),
                         child: Column(
@@ -156,7 +158,7 @@ class _ProtocolChangeReviewScreenState
                                 Padding(
                                     padding: const EdgeInsets.only(bottom: 8),
                                     child: Text(line)),
-                            ]))),
+                            ])))),
               ));
   }
 }

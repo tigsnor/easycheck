@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/mobile_input.dart';
 import '../../../../shared/presentation/workspace_motion.dart';
 import '../../domain/experiment.dart';
 import '../../domain/protocol_editing.dart';
@@ -70,6 +71,7 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
     if (_closing) return;
     _closing = true;
     if (_fingerprint != _initial) {
+      dismissMobileInput();
       final discard = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -228,8 +230,9 @@ class _ProtocolEditorScreenState extends State<ProtocolEditorScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _close();
       },
-      child:
-          widget.desktop ? _desktopEditor(editable) : _mobileEditor(editable),
+      child: widget.desktop
+          ? _desktopEditor(editable)
+          : mobileFormScroll(_mobileEditor(editable)),
     );
   }
 
