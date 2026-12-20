@@ -37,6 +37,14 @@ String _experimentSubtitle(CloudExperiment experiment, {bool stacked = false}) {
   return '$time ${experiment.updatedAt == null ? '생성' : '수정'}$separator#$code';
 }
 
+bool _matchesQuery(CloudExperiment item, String query) {
+  if (item.title.toLowerCase().contains(query)) return true;
+  // Short title searches like "A" should not match unrelated UUIDs.
+  if (!query.startsWith('#') && query.length < 3) return false;
+  final code = query.startsWith('#') ? query.substring(1) : query;
+  return code.isNotEmpty && item.id.toLowerCase().startsWith(code);
+}
+
 enum _ListFilter {
   current('보관 제외'),
   all('전체 상태'),
@@ -64,13 +72,12 @@ enum _ListFilter {
 
   List<CloudExperiment> matching(
           List<CloudExperiment> experiments, String query) =>
-      experiments
-          .where((e) => includes(e) && e.title.toLowerCase().contains(query))
-          .toList();
+      experiments.where((e) => includes(e) && _matchesQuery(e, query)).toList();
 }
 
 class _StatusMenu extends StatelessWidget {
-  const _StatusMenu(this.experiments, this.filter, this.select);
+  const _StatusMenu(this.experiments, this.filter, this.select, this.search);
+  final TextEditingController search;
   final List<CloudExperiment> experiments;
   final _ListFilter filter;
   final ValueChanged<_ListFilter> select;
@@ -81,16 +88,20 @@ class _StatusMenu extends StatelessWidget {
         tooltip: '실험 상태별 보기 및 보관함',
         initialValue: filter,
         onSelected: select,
-        itemBuilder: (_) => [
-          for (final choice in _ListFilter.values)
-            CheckedPopupMenuItem<_ListFilter>(
-              key: ValueKey('filter-${choice.name}'),
-              value: choice,
-              checked: filter == choice,
-              child: Text(
-                  '${choice.label}  ${experiments.where(choice.includes).length}'),
-            ),
-        ],
+        itemBuilder: (_) {
+          final query = search.text.trim().toLowerCase();
+          final matches = _ListFilter.all.matching(experiments, query);
+          return [
+            for (final choice in _ListFilter.values)
+              CheckedPopupMenuItem<_ListFilter>(
+                key: ValueKey('filter-${choice.name}'),
+                value: choice,
+                checked: filter == choice,
+                child: Text(
+                    '${choice.label}  ${matches.where(choice.includes).length}'),
+              ),
+          ];
+        },
         child: Container(
           constraints: const BoxConstraints(minHeight: 44),
           decoration: BoxDecoration(
@@ -120,11 +131,12 @@ class _StatusMenu extends StatelessWidget {
 
 class _EmptyExperiments extends StatelessWidget {
   const _EmptyExperiments(
-      this.experiments, this.query, this.select, this.emptyLabel);
+      this.experiments, this.query, this.select, this.emptyLabel, this.reset);
   final List<CloudExperiment> experiments;
   final String query;
   final ValueChanged<_ListFilter> select;
   final String emptyLabel;
+  final VoidCallback reset;
 
   @override
   Widget build(BuildContext context) {
@@ -132,6 +144,9 @@ class _EmptyExperiments extends StatelessWidget {
     final archived =
         matches.isNotEmpty && matches.every(_ListFilter.archived.includes);
     return Column(children: [
+      Icon(experiments.isEmpty ? Icons.auto_stories_outlined : Icons.search_off,
+          size: 32, color: Theme.of(context).colorScheme.onSurfaceVariant),
+      const SizedBox(height: 12),
       Text(
           experiments.isEmpty && query.isEmpty
               ? emptyLabel
@@ -146,7 +161,48 @@ class _EmptyExperiments extends StatelessWidget {
             child: Text(archived
                 ? '보관함에서 보기 (${matches.length})'
                 : '전체 상태에서 보기 (${matches.length})')),
+      if (query.isNotEmpty)
+        TextButton(onPressed: reset, child: const Text('검색 조건 초기화')),
     ]);
+  }
+}
+
+class _ListError extends StatelessWidget {
+  const _ListError(this.message, {required this.hasItems, required this.retry});
+
+  final String message;
+  final bool hasItems;
+  final VoidCallback? retry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: Material(
+        color: colors.errorContainer,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Wrap(
+            spacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(message, style: TextStyle(color: colors.onErrorContainer)),
+              if (hasItems)
+                Text('마지막 목록을 표시하고 있습니다.',
+                    style: TextStyle(color: colors.onErrorContainer)),
+              TextButton.icon(
+                  icon: const Icon(Icons.refresh, size: 18),
+                  style: TextButton.styleFrom(
+                      foregroundColor: colors.onErrorContainer),
+                  onPressed: retry,
+                  label: const Text('목록 다시 불러오기')),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -174,6 +230,11 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
   PlateCloudClient? _client;
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+  bool _showPassword = false;
+  bool _validateLogin = false;
+  bool _listFailed = false;
   final _title = TextEditingController();
   List<CloudExperiment> _experiments = [];
   _ListFilter _filter = _ListFilter.current;
@@ -201,7 +262,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
     // the user has made in the sidebar while editing a different record.
     if (_filter.includes(item) &&
         !_filter.includes(updated) &&
-        item.title.toLowerCase().contains(_search.text.trim().toLowerCase())) {
+        _matchesQuery(item, _search.text.trim().toLowerCase())) {
       _filter = note.status == ExperimentStatus.archived
           ? _ListFilter.archived
           : _ListFilter.current;
@@ -251,6 +312,9 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _showPassword) {
+      setState(() => _showPassword = false);
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _backgrounded = true;
@@ -274,6 +338,8 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
     _client?.dispose();
     _email.dispose();
     _password.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
     _title.dispose();
     _search.dispose();
     super.dispose();
@@ -287,6 +353,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
     setState(() {
       _busy = true;
       _error = null;
+      _listFailed = false;
     });
     try {
       await fn(client);
@@ -307,7 +374,13 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
   }
 
   Future<void> _load(PlateCloudClient client) async {
-    final experiments = await client.experiments();
+    final List<CloudExperiment> experiments;
+    try {
+      experiments = await client.experiments();
+    } catch (_) {
+      _listFailed = true;
+      rethrow;
+    }
     if (!mounted) return;
     _experiments = experiments;
     if (!experiments.any((e) => e.status != null)) {
@@ -323,15 +396,37 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
     }
   }
 
-  Future<void> _signIn() => _run((client) async {
-        if (_email.text.trim().isEmpty || _password.text.isEmpty) {
-          throw const CloudFailure('이메일과 비밀번호를 입력해 주세요.');
-        }
-        await client.signIn(_email.text.trim(), _password.text);
-        if (!mounted) return;
-        _password.clear();
-        await _load(client);
+  void _onCredentialChanged(String _) {
+    if (_validateLogin || _error != null) setState(() => _error = null);
+  }
+
+  Future<void> _signIn() async {
+    if (_busy || _client == null) return;
+    final missingEmail = _email.text.trim().isEmpty;
+    if (missingEmail || _password.text.isEmpty) {
+      setState(() {
+        _error = null;
+        _validateLogin = true;
       });
+      final focus = missingEmail ? _emailFocus : _passwordFocus;
+      focus.requestFocus();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && focus.context != null) {
+          Scrollable.ensureVisible(focus.context!, alignment: .35);
+        }
+      });
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    _validateLogin = false;
+    _showPassword = false;
+    await _run((client) async {
+      await client.signIn(_email.text.trim(), _password.text);
+      if (!mounted) return;
+      _password.clear();
+      await _load(client);
+    });
+  }
 
   Future<void> _newExperiment(BuildContext workspaceContext) async {
     final desktop = _useDesktop;
@@ -416,6 +511,13 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
         await _loadEditor(client, created, desktop: desktop);
       }, leaving: desktop);
 
+  Future<void> _returnHome() => _run((client) async {
+        FocusManager.instance.primaryFocus?.unfocus();
+        ScaffoldMessenger.of(context).clearSnackBars();
+        _workspace = null;
+        if (client.signedIn) await _load(client);
+      }, leaving: true);
+
   Future<void> _signOut() => _run((client) async {
         _workspace = null;
         ScaffoldMessenger.of(context).clearSnackBars();
@@ -429,6 +531,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
 
   Future<void> _open(CloudExperiment experiment, {bool desktop = false}) =>
       _run((client) async {
+        FocusManager.instance.primaryFocus?.unfocus();
         await _loadEditor(client, experiment, desktop: desktop);
       }, leaving: desktop);
 
@@ -528,26 +631,61 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
   }
 
   List<Widget> _loginFields() => [
-        Text('이메일로 로그인', style: Theme.of(context).textTheme.headlineSmall),
+        Semantics(
+            header: true,
+            child: Text('이메일로 로그인',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700))),
         const SizedBox(height: 8),
-        const Text('같은 계정으로 휴대폰과 PC에서 실험 노트와 Plate를 이어서 기록합니다.'),
+        Text('휴대폰과 PC에서 같은 실험 노트를 이어서 작성하세요.',
+            style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 16),
         AutofillGroup(
             child: Column(children: [
           TextField(
               controller: _email,
+              focusNode: _emailFocus,
+              onChanged: _onCredentialChanged,
+              autocorrect: false,
               enabled: _client != null && !_busy,
               autofillHints: const [AutofillHints.username],
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
-              decoration: const InputDecoration(labelText: '이메일')),
+              decoration: InputDecoration(
+                  labelText: '이메일',
+                  errorMaxLines: 2,
+                  errorText: _validateLogin && _email.text.trim().isEmpty
+                      ? '이메일을 입력해 주세요.'
+                      : null)),
           const SizedBox(height: 16),
           TextField(
               controller: _password,
               enabled: _client != null && !_busy,
               autofillHints: const [AutofillHints.password],
-              obscureText: true,
-              decoration: const InputDecoration(labelText: '비밀번호'),
+              focusNode: _passwordFocus,
+              onChanged: _onCredentialChanged,
+              autocorrect: false,
+              enableSuggestions: false,
+              obscureText: !_showPassword,
+              decoration: InputDecoration(
+                  labelText: '비밀번호',
+                  errorMaxLines: 2,
+                  errorText: _validateLogin && _password.text.isEmpty
+                      ? '비밀번호를 입력해 주세요.'
+                      : null,
+                  suffixIcon: IconButton(
+                    tooltip: _showPassword ? '비밀번호 숨기기' : '비밀번호 보기',
+                    icon: Icon(
+                        _showPassword
+                            ? Icons.visibility_off_outlined
+                            : Icons.visibility_outlined,
+                        size: 20),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() => _showPassword = !_showPassword),
+                  )),
               onSubmitted: (_) => _signIn()),
         ])),
         const SizedBox(height: 8),
@@ -560,12 +698,24 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
               ? null
               : (value) => setState(() => _publicDevice = value == true),
           title: const Text('공용 기기'),
-          subtitle: const Text('선택하면 이 기기에서 개인 템플릿과 미저장 초안을 읽거나 저장하지 않습니다.'),
+          subtitle: Text('개인 템플릿과 미저장 초안을 이 기기에서 읽거나 저장하지 않습니다.',
+              style: Theme.of(context).textTheme.bodySmall),
         ),
         const SizedBox(height: 12),
+        if (_error != null)
+          Semantics(
+              liveRegion: true,
+              child: Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(_error!,
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error)))),
         FilledButton(
-            onPressed: _client == null || _busy ? null : _signIn,
-            child: const Text('로그인')),
+            style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 48),
+                visualDensity: VisualDensity.standard),
+            onPressed: _busy ? null : _signIn,
+            child: _busy ? const Text('로그인 중…') : const Text('로그인')),
       ];
 
   Widget _login({required bool desktop}) => Scaffold(
@@ -588,7 +738,7 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
                               fit: BoxFit.scaleDown, child: _ProductName())),
                       const SizedBox(height: 32),
                       if (_busy) const LinearProgressIndicator(),
-                      if (_error != null)
+                      if (_client == null && _error != null)
                         Semantics(
                             liveRegion: true,
                             child: Padding(
@@ -608,7 +758,11 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
                               ? null
                               : () {
                                   FocusScope.of(context).unfocus();
-                                  _password.clear();
+                                  setState(() {
+                                    _password.clear();
+                                    _showPassword = false;
+                                    _validateLogin = false;
+                                  });
                                   Navigator.of(context).push<void>(
                                       MaterialPageRoute(
                                           builder: (_) => records));
@@ -640,11 +794,13 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
                 filter: _filter,
                 onFilter: _selectFilter,
                 busy: _busy,
+                listFailed: _listFailed && signedIn,
                 error: signedIn
                     ? _error
                     : '세션이 만료되었습니다. 입력한 내용을 확인한 뒤 로그아웃하고 다시 로그인해 주세요.',
                 onRefresh: () => _run(_load),
                 onSignOut: _signOut,
+                onHome: _returnHome,
                 onNew: _newExperiment,
                 onOpen: (item) => _open(item, desktop: true),
               )
@@ -660,13 +816,11 @@ class _PlateCloudScreenState extends State<PlateCloudScreen>
       onFilter: _selectFilter,
       busy: _busy,
       error: _error,
+      listFailed: _listFailed,
       onRefresh: () => _run(_load),
       onSignOut: _signOut,
       onNew: () => _newExperiment(context),
-      onOpen: (item) {
-        FocusManager.instance.primaryFocus?.unfocus();
-        _open(item);
-      },
+      onOpen: _open,
     );
   }
 }

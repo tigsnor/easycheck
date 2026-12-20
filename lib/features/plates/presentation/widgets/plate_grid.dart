@@ -145,10 +145,10 @@ class _PlateGridState extends State<PlateGrid> {
         !widget.selectedPositions.contains(_cursor)) {
       _anchor = _cursor = widget.selectedPositions.firstOrNull;
     }
-    if (widget.desktop &&
-        (widget.requestedCellSize != oldWidget.requestedCellSize ||
+    if (widget.requestedCellSize != oldWidget.requestedCellSize ||
+        widget.desktop &&
             _cursor != null &&
-                !oldWidget.selectedPositions.contains(_cursor))) {
+            !oldWidget.selectedPositions.contains(_cursor)) {
       _revealAfterLayout();
     }
   }
@@ -479,11 +479,10 @@ class _PlateGridState extends State<PlateGrid> {
         IconButton(
             key: const ValueKey('plate-zoom-out-button'),
             tooltip: 'Plate 축소',
-            onPressed: widget.desktop &&
-                    widget.requestedCellSize ==
-                        PlateEditorController.firstZoomSize
-                ? widget.onFit
-                : widget.onZoomOut,
+            onPressed:
+                widget.requestedCellSize == PlateEditorController.firstZoomSize
+                    ? widget.onFit
+                    : widget.onZoomOut,
             icon: const Icon(Icons.remove_circle_outline)),
         IconButton(
             key: const ValueKey('plate-fit-button'),
@@ -538,11 +537,14 @@ class _PlateGridState extends State<PlateGrid> {
         padding: narrow
             ? const EdgeInsets.symmetric(horizontal: 6, vertical: 4)
             : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Column(children: [
-          Row(children: [
-            Flexible(
-                flex: narrow ? 1 : 0,
-                child: FittedBox(
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                FittedBox(
                     fit: BoxFit.scaleDown,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
@@ -584,27 +586,29 @@ class _PlateGridState extends State<PlateGrid> {
                             ),
                         ]),
                       ),
-                    ))),
-            if (!narrow) const SizedBox(width: 8),
-            if (!narrow)
-              Expanded(
-                  child: Text(
-                fit
-                    ? '전체 보기'
-                    : '${(PlateEditorController.desktopZoomFactor(widget.requestedCellSize) * 100).round()}%',
-                key: const ValueKey('plate-zoom-label'),
-                textAlign: TextAlign.end,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium,
-              )),
-            IconButton(
-                key: const ValueKey('plate-coordinate-action'),
-                tooltip: '좌표로 이동',
-                onPressed: widget.selectionLocked ? null : _goToCoordinate,
-                icon: const Icon(Icons.my_location_outlined)),
-            ..._zoomButtons(),
-          ]),
+                    )),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (!narrow)
+                    Flexible(
+                        child: Text(
+                      fit
+                          ? '전체 보기'
+                          : '${(PlateEditorController.desktopZoomFactor(widget.requestedCellSize) * 100).round()}%',
+                      key: const ValueKey('plate-zoom-label'),
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium,
+                    )),
+                  IconButton(
+                      key: const ValueKey('plate-coordinate-action'),
+                      tooltip: '좌표로 이동',
+                      onPressed:
+                          widget.selectionLocked ? null : _goToCoordinate,
+                      icon: const Icon(Icons.my_location_outlined)),
+                  ..._zoomButtons(),
+                ]),
+              ]),
           if (_showResults && widget.roundControls != null)
             widget.roundControls!,
           Divider(height: narrow ? 6 : 16),
@@ -617,7 +621,10 @@ class _PlateGridState extends State<PlateGrid> {
           ),
           Divider(height: narrow ? 6 : 14),
           Row(children: [
-            if (widget.plate.wells.any((w) => w.hasMemo)) _memoLegend(),
+            if (widget.plate.wells.any((w) => w.hasMemo))
+              Flexible(
+                  child:
+                      FittedBox(fit: BoxFit.scaleDown, child: _memoLegend())),
             if (_showResults) ...[
               if (narrow)
                 TextButton.icon(
@@ -1124,10 +1131,10 @@ class _PlateGridState extends State<PlateGrid> {
               : ConditionColors.medium(well.assayCondition!),
       assigned: well.isUsed,
       selected: widget.selectedPositions.contains(position),
-      onTap: () => _select(position),
-      onLongPress: () {
-        if (!widget.selectionLocked) widget.onRangeSelected(position);
-      },
+      onTap: widget.selectionLocked ? null : () => _select(position),
+      onLongPress: widget.selectionLocked
+          ? null
+          : () => widget.onRangeSelected(position),
     );
     final sameUnit = selectedUnit != null &&
         well.resultValue != null &&
@@ -1324,8 +1331,8 @@ class _WellCell extends StatelessWidget {
   final Color? conditionColor;
   final bool assigned;
   final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -1349,7 +1356,7 @@ class _WellCell extends StatelessWidget {
         '${hasResult ? ', 결과 ${well.resultValue} ${well.resultUnit ?? ''}' : ''}, $status'
         '${well.hasMemo ? ', 메모 있음' : ''}';
     final rawBackground = !results
-        ? conditionColor ?? Theme.of(context).colorScheme.surfaceContainerLow
+        ? conditionColor ?? colors.surfaceContainer
         : well.excluded
             ? excludedColor
             : hasResult
@@ -1375,8 +1382,12 @@ class _WellCell extends StatelessWidget {
             : well.assayCondition == null
                 ? '미지정'
                 : '${_shortNumber(well.assayCondition!.vehiclePercent)}% v/v';
+    // Leave room for two-digit coordinates. A missing condition or one
+    // already shown on the second line doesn't need a repeated code.
+    final showCode =
+        !results && conditionColor != null && value != conditionCode;
     final coordinate =
-        '${selected ? '✓ ' : ''}${well.label}${results ? '' : ' · $conditionCode'}${well.excluded ? ' ×' : ''}';
+        '${selected ? '✓ ' : ''}${well.label}${showCode ? ' · $conditionCode' : ''}${well.excluded ? ' ×' : ''}';
     final content = !results
         ? conditionCode
         : well.excluded
@@ -1388,8 +1399,13 @@ class _WellCell extends StatelessWidget {
                     : '·';
     return Semantics(
       label: details,
-      hint: desktop ? '클릭하여 선택, 드래그하여 범위 선택' : '탭하여 선택, 길게 눌러 범위 선택',
+      hint: onTap == null
+          ? null
+          : desktop
+              ? '클릭하여 선택, 드래그하여 범위 선택'
+              : '탭하여 선택, 길게 눌러 범위 선택',
       button: true,
+      enabled: onTap != null,
       selected: selected,
       excludeSemantics: true,
       onTap: onTap,
@@ -1425,12 +1441,19 @@ class _WellCell extends StatelessWidget {
                             color: foreground),
                         child: large
                             ? Column(mainAxisSize: MainAxisSize.min, children: [
-                                Text(coordinate),
-                                if (results && hasResult)
-                                  FittedBox(
-                                      fit: BoxFit.scaleDown, child: Text(value))
-                                else if (value.isNotEmpty)
-                                  Text(value),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(coordinate),
+                                  ),
+                                ),
+                                if (value.isNotEmpty)
+                                  Flexible(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(value),
+                                    ),
+                                  ),
                               ])
                             : markEmpty
                                 ? Icon(Icons.check_rounded,

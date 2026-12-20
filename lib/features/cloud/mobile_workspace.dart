@@ -9,6 +9,7 @@ class _MobileWorkspace extends StatelessWidget {
     required this.onFilter,
     required this.busy,
     required this.error,
+    required this.listFailed,
     required this.onRefresh,
     required this.onSignOut,
     required this.onNew,
@@ -22,6 +23,7 @@ class _MobileWorkspace extends StatelessWidget {
   final ValueChanged<_ListFilter> onFilter;
   final bool busy;
   final String? error;
+  final bool listFailed;
   final Future<void> Function() onRefresh;
   final VoidCallback onSignOut, onNew;
   final ValueChanged<CloudExperiment> onOpen;
@@ -83,7 +85,15 @@ class _MobileWorkspace extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           margin: const EdgeInsets.only(bottom: 10),
           elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: const BorderSide(color: _edge),
+            borderRadius: BorderRadius.circular(12),
+          ),
           child: ListTile(
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            minVerticalPadding: 8,
+            minTileHeight: 64,
             key: ValueKey('mobile-open-${item.id}'),
             title: Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -91,14 +101,17 @@ class _MobileWorkspace extends StatelessWidget {
               runSpacing: 4,
               children: [
                 Text(item.title,
-                    style: theme.textTheme.titleMedium?.copyWith(fontSize: 15)),
+                    style: theme.textTheme.titleMedium
+                        ?.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
                 if (item.status case final status?)
                   ExperimentStatusBadge(status),
               ],
             ),
-            subtitle: Text(_experimentSubtitle(item),
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            subtitle: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(_experimentSubtitle(item),
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
             trailing: const Icon(Icons.chevron_right),
             onTap: busy ? null : () => onOpen(item),
           ),
@@ -141,51 +154,78 @@ class _MobileWorkspace extends StatelessWidget {
           ),
         ]),
         if (error != null)
-          Semantics(
-            liveRegion: true,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 14),
-              child: Text(error!,
-                  style: TextStyle(color: theme.colorScheme.error)),
-            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: listFailed
+                ? _ListError(error!,
+                    hasItems: experiments.isNotEmpty,
+                    retry: busy ? null : onRefresh)
+                : Semantics(
+                    liveRegion: true,
+                    child: Text(error!,
+                        style: TextStyle(color: theme.colorScheme.error))),
           ),
         if (experiments.isNotEmpty || search.text.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          TextField(
-            key: const ValueKey('mobile-experiment-search'),
-            controller: search,
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              hintText: '실험 제목 검색',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: '검색어 지우기',
-                      onPressed: search.clear,
-                      icon: const Icon(Icons.close),
-                    ),
-            ),
-          ),
-          if (experiments.any((e) => e.status != null)) ...[
-            const SizedBox(height: 10),
-            _StatusMenu(experiments, filter, onFilter),
-          ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          _searchBar(context),
+          const SizedBox(height: 12),
         ],
         if (count > 0)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(filter.summary(query, count, experiments.length),
-                style: theme.textTheme.labelLarge),
+            child: Semantics(
+                liveRegion: true,
+                child: Text(filter.summary(query, count, experiments.length),
+                    style: theme.textTheme.bodySmall)),
           )
         else if (!busy && error == null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 40),
             child: _EmptyExperiments(experiments, query, onFilter,
-                '새 실험을 만들면 같은 계정으로 PC에서도 이어서 기록할 수 있습니다.'),
+                '새 실험을 만들면 같은 계정으로 PC에서도 이어서 기록할 수 있습니다.', () {
+              search.clear();
+              onFilter(_ListFilter.current);
+            }),
           ),
       ],
     );
+  }
+
+  Widget _searchBar(BuildContext context) {
+    final input = TextField(
+      key: const ValueKey('mobile-experiment-search'),
+      controller: search,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        labelText: '제목 또는 코드 검색',
+        prefixIcon: const Icon(Icons.search, size: 20),
+        suffixIcon: search.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '검색어 지우기',
+                onPressed: search.clear,
+                icon: const Icon(Icons.close),
+              ),
+      ),
+    );
+    if (!experiments.any((e) => e.status != null)) return input;
+    final menu = _StatusMenu(experiments, filter, onFilter, search);
+    return LayoutBuilder(builder: (context, constraints) {
+      if (constraints.maxWidth < 336 ||
+          MediaQuery.textScalerOf(context).scale(14) > 15) {
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              input,
+              const SizedBox(height: 10),
+              menu,
+            ]);
+      }
+      return Row(children: [
+        Expanded(child: input),
+        const SizedBox(width: 8),
+        SizedBox(width: 122, child: menu),
+      ]);
+    });
   }
 }

@@ -90,8 +90,10 @@ class _DesktopWorkspace extends StatelessWidget {
     required this.onFilter,
     required this.busy,
     required this.error,
+    required this.listFailed,
     required this.onRefresh,
     required this.onSignOut,
+    required this.onHome,
     required this.onNew,
     required this.onOpen,
   });
@@ -104,25 +106,38 @@ class _DesktopWorkspace extends StatelessWidget {
   final ValueChanged<_ListFilter> onFilter;
   final bool busy;
   final String? error;
-  final VoidCallback onRefresh, onSignOut;
+  final bool listFailed;
+  final VoidCallback onRefresh, onSignOut, onHome;
   final ValueChanged<BuildContext> onNew;
   final ValueChanged<CloudExperiment> onOpen;
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final collapsed = width < WorkspaceLayout.sidebarWidth && editor != null;
-    final railWidth = width < WorkspaceLayout.sidebarWidth
-        ? 224.0
-        : math.min(width - 864, (width / 6).clamp(198.0, 270.0));
+    final enlarged = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final collapsed = editor != null &&
+        (width < WorkspaceLayout.sidebarWidth || enlarged && width < 1160);
+    final railWidth = enlarged
+        ? 288.0
+        : editor == null
+            ? (width / 5).clamp(224.0, 288.0)
+            : math.min(width - 864, (width / 6).clamp(198.0, 270.0));
     return Scaffold(
       drawerEnableOpenDragGesture: false,
       drawer: collapsed
           ? Drawer(
               backgroundColor: Colors.white,
               child: SafeArea(
-                  child: Builder(
-                      builder: (context) => _sidebar(context, drawer: true))),
+                  child: LayoutBuilder(builder: (context, constraints) {
+                return SingleChildScrollView(
+                  primary: false,
+                  child: SizedBox(
+                    height:
+                        math.max(enlarged ? 680 : 480, constraints.maxHeight),
+                    child: _sidebar(context, drawer: true),
+                  ),
+                );
+              })),
             )
           : null,
       body: SafeArea(child: LayoutBuilder(builder: (context, constraints) {
@@ -147,12 +162,32 @@ class _DesktopWorkspace extends StatelessWidget {
                                 icon: const Icon(Icons.menu))
                           else
                             const SizedBox(width: 20),
-                          const Expanded(
-                              child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: _ProductName()))),
+                          if (editor != null && width < 600)
+                            IconButton(
+                              key: const ValueKey('workspace-home'),
+                              tooltip: '실험 홈',
+                              onPressed: busy ? null : onHome,
+                              icon: const Icon(Icons.home_outlined),
+                            ),
+                          Expanded(
+                            child: Row(children: [
+                              const Flexible(
+                                child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: _ProductName()),
+                              ),
+                              if (editor != null && width >= 600) ...[
+                                const SizedBox(width: 16),
+                                TextButton.icon(
+                                  key: const ValueKey('workspace-home'),
+                                  onPressed: busy ? null : onHome,
+                                  icon:
+                                      const Icon(Icons.home_outlined, size: 18),
+                                  label: const Text('실험 홈'),
+                                ),
+                              ],
+                            ]),
+                          ),
                           if (width >= 600)
                             Flexible(
                                 child: Row(
@@ -195,7 +230,13 @@ class _DesktopWorkspace extends StatelessWidget {
                             child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  if (error != null)
+                                  if (listFailed && error != null)
+                                    Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: _ListError(error!,
+                                            hasItems: experiments.isNotEmpty,
+                                            retry: busy ? null : onRefresh))
+                                  else if (error != null)
                                     Semantics(
                                         liveRegion: true,
                                         child: Container(
@@ -251,17 +292,18 @@ class _DesktopWorkspace extends StatelessWidget {
                 child: Text('내 실험',
                     style:
                         TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
-            IconButton.filled(
-              key: const ValueKey('workspace-create'),
-              tooltip: '새 실험 만들기',
-              onPressed: busy
-                  ? null
-                  : () {
-                      closeList();
-                      onNew(context);
-                    },
-              icon: const Icon(Icons.add),
-            ),
+            if (editor != null)
+              IconButton.filled(
+                key: const ValueKey('workspace-create'),
+                tooltip: '새 실험 만들기',
+                onPressed: busy
+                    ? null
+                    : () {
+                        closeList();
+                        onNew(context);
+                      },
+                icon: const Icon(Icons.add),
+              ),
           ]),
           const SizedBox(height: 14),
           ValueListenableBuilder(
@@ -272,7 +314,7 @@ class _DesktopWorkspace extends StatelessWidget {
                     style: const TextStyle(fontSize: 13),
                     decoration: InputDecoration(
                       fillColor: const Color(0xfff5f8fb),
-                      hintText: '실험 제목 검색',
+                      labelText: '제목 또는 코드 검색',
                       prefixIcon: const Icon(Icons.search, size: 17),
                       prefixIconConstraints: const BoxConstraints(minWidth: 32),
                       suffixIcon: value.text.isEmpty
@@ -285,7 +327,7 @@ class _DesktopWorkspace extends StatelessWidget {
                   )),
           const SizedBox(height: 12),
           if (experiments.any((e) => e.status != null))
-            _StatusMenu(experiments, filter, onFilter),
+            _StatusMenu(experiments, filter, onFilter, search),
           Row(children: [
             Expanded(
                 child: ValueListenableBuilder(
@@ -293,8 +335,14 @@ class _DesktopWorkspace extends StatelessWidget {
               builder: (context, value, _) {
                 final query = value.text.trim().toLowerCase();
                 final count = filter.matching(experiments, query).length;
-                return Text(filter.summary(query, count, experiments.length),
-                    style: Theme.of(context).textTheme.bodySmall);
+                if (experiments.isEmpty && (listFailed || busy)) {
+                  return const SizedBox.shrink();
+                }
+                return Semantics(
+                    liveRegion: true,
+                    child: Text(
+                        filter.summary(query, count, experiments.length),
+                        style: Theme.of(context).textTheme.bodySmall));
               },
             )),
             IconButton(
@@ -311,10 +359,17 @@ class _DesktopWorkspace extends StatelessWidget {
                         final query = value.text.trim().toLowerCase();
                         final items = filter.matching(experiments, query);
                         if (items.isEmpty) {
+                          if (experiments.isEmpty && (listFailed || busy)) {
+                            return const SizedBox.shrink();
+                          }
                           return SingleChildScrollView(
                               padding: const EdgeInsets.only(top: 20),
-                              child: _EmptyExperiments(experiments, query,
-                                  onFilter, '등록한 실험이 없습니다.'));
+                              child: _EmptyExperiments(
+                                  experiments, query, onFilter, '등록한 실험이 없습니다.',
+                                  () {
+                                search.clear();
+                                onFilter(_ListFilter.current);
+                              }));
                         }
                         return ListView.builder(
                           key: ValueKey((query, filter)),
@@ -400,86 +455,150 @@ class _DesktopWorkspace extends StatelessWidget {
 
   Widget _welcome(BuildContext context) {
     final theme = Theme.of(context);
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: SizedBox(
-          width: 640,
-          child: Card(
-            clipBehavior: Clip.antiAlias,
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Icon(Icons.auto_stories_outlined,
-                        size: 28, color: theme.colorScheme.primary),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Text(
-                            experiments.isEmpty ? '첫 실험을 시작하세요' : '실험 노트 이어쓰기',
-                            style: theme.textTheme.headlineSmall)),
-                  ]),
-                  const SizedBox(height: 16),
-                  if (experiments.isEmpty) ...[
-                    const Text(
-                        '실험을 만들면 같은 계정으로 휴대폰과 PC에서 노트와 Plate를 함께 볼 수 있습니다.'),
-                    const SizedBox(height: 24),
-                    FilledButton.icon(
-                        onPressed: busy ? null : () => onNew(context),
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('새 실험 만들기')),
-                  ] else
-                    ValueListenableBuilder(
-                      valueListenable: search,
-                      builder: (context, value, _) {
-                        final query = value.text.trim().toLowerCase();
-                        final recent =
-                            filter.matching(experiments, query).take(3);
-                        if (recent.isEmpty) {
-                          return const Text('표시할 실험이 없습니다. 검색어나 상태 필터를 확인하세요.');
-                        }
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(query.isEmpty ? '최근 실험' : '검색 결과 중 최근 실험',
-                                style: theme.textTheme.labelLarge),
-                            const SizedBox(height: 8),
-                            for (final item in recent) ...[
-                              const Divider(),
-                              ListTile(
-                                key: ValueKey('recent-open-${item.id}'),
-                                contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 6),
-                                title: Text(item.title,
-                                    style: theme.textTheme.titleMedium),
-                                subtitle: Padding(
-                                  padding: const EdgeInsets.only(top: 6),
-                                  child: Wrap(
-                                      spacing: 12,
-                                      runSpacing: 4,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        if (item.status case final status?)
-                                          ExperimentStatusBadge(status),
-                                        Text(_experimentSubtitle(item),
-                                            style: theme.textTheme.bodySmall),
-                                      ]),
-                                ),
-                                trailing: const Icon(Icons.chevron_right),
-                                onTap: busy ? null : () => onOpen(item),
+    if (experiments.isEmpty && (listFailed || busy)) {
+      return const SizedBox.shrink();
+    }
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 980),
+        child: ValueListenableBuilder(
+          valueListenable: search,
+          builder: (context, value, _) {
+            final query = value.text.trim().toLowerCase();
+            final matches = _ListFilter.all.matching(experiments, query);
+            final items = matches.where(filter.includes).toList();
+            final first = experiments.isEmpty;
+            final showAll = query.isNotEmpty || filter != _ListFilter.current;
+            final visible = showAll ? items : items.take(3).toList();
+            final quick = [
+              for (final choice in [
+                _ListFilter.inProgress,
+                _ListFilter.draft,
+                _ListFilter.planned,
+                _ListFilter.correcting,
+                _ListFilter.completed,
+                _ListFilter.archived
+              ])
+                if (choice == filter || matches.any(choice.includes)) choice,
+            ];
+            return CustomScrollView(
+              key: ValueKey((query, filter)),
+              primary: false,
+              slivers: [
+                SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(28, 32, 28, 0),
+                    sliver: SliverList.list(children: [
+                      Row(children: [
+                        Expanded(
+                            child: Semantics(
+                                header: true,
+                                child: Text(
+                                    first ? '첫 실험을 시작하세요' : '실험 노트 이어쓰기',
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                            fontWeight: FontWeight.w700)))),
+                        const SizedBox(width: 12),
+                        FilledButton.icon(
+                            key: const ValueKey('workspace-create'),
+                            onPressed: busy ? null : () => onNew(context),
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('새 실험 만들기')),
+                      ]),
+                      const SizedBox(height: 20),
+                      if (first)
+                        const Text(
+                            '실험을 만들면 같은 계정으로 휴대폰과 PC에서 노트와 Plate를 함께 볼 수 있습니다.')
+                      else ...[
+                        if (quick.isNotEmpty) ...[
+                          Wrap(spacing: 8, runSpacing: 6, children: [
+                            for (final choice in quick)
+                              FilterChip(
+                                key: ValueKey('quick-${choice.name}'),
+                                label: Text(
+                                    '${choice.label}  ${matches.where(choice.includes).length}'),
+                                selected: filter == choice,
+                                onSelected: (selected) => onFilter(
+                                    selected ? choice : _ListFilter.current),
                               ),
-                            ],
-                          ],
-                        );
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ),
+                          ]),
+                          const SizedBox(height: 16),
+                        ],
+                        Text(
+                            query.isNotEmpty
+                                ? '검색 결과 · ${items.length}건'
+                                : showAll
+                                    ? '${filter.label} · ${items.length}건'
+                                    : '최근 실험',
+                            style: theme.textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 12),
+                        if (items.isEmpty)
+                          const Text('표시할 실험이 없습니다. 검색어나 상태 필터를 확인하세요.'),
+                      ],
+                    ])),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  sliver: SliverList.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (context, index) =>
+                        _recentItem(context, visible[index]),
+                  ),
+                ),
+                SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(28, 0, 28, 24),
+                    sliver: SliverToBoxAdapter(
+                        child: visible.length < items.length
+                            ? Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(
+                                    onPressed: () => onFilter(_ListFilter.all),
+                                    icon: const Icon(Icons.arrow_forward,
+                                        size: 18),
+                                    iconAlignment: IconAlignment.end,
+                                    label: Text(
+                                        '보관함 포함 전체 보기 (${experiments.length})')))
+                            : null)),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _recentItem(BuildContext context, CloudExperiment item) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: ValueKey('recent-open-${item.id}'),
+        onTap: busy ? null : () => onOpen(item),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          child: Row(children: [
+            Icon(Icons.article_outlined,
+                color: theme.colorScheme.primary, size: 22),
+            const SizedBox(width: 16),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(item.title,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  Text(_experimentSubtitle(item),
+                      style: theme.textTheme.bodySmall),
+                ])),
+            if (item.status case final status?) ...[
+              const SizedBox(width: 12),
+              ExperimentStatusBadge(status),
+            ],
+            const SizedBox(width: 12),
+            const Icon(Icons.chevron_right, size: 20),
+          ]),
         ),
       ),
     );

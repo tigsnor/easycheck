@@ -70,7 +70,10 @@ extension _DesktopPlate on _PlateEditorScreenState {
         Expanded(child: LayoutBuilder(
           builder: (context, space) {
             // Keep both subtrees in place, including the active text field.
-            final minHeight = stacked ? 530.0 : 310.0;
+            // Give wrapped controls room without shrinking the wells to dots.
+            final textScale = (MediaQuery.textScalerOf(context).scale(14) / 14)
+                .clamp(1.0, 2.0);
+            final minHeight = (stacked ? 530.0 : 310.0) * textScale;
             final height = space.maxHeight.clamp(minHeight, double.infinity);
             return SingleChildScrollView(
                 primary: false,

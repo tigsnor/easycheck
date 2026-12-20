@@ -133,6 +133,34 @@ void main() {
   });
 
   const desktop = TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux});
+  testWidgets(
+      'home navigation guards a draft and keeps the search in the workspace',
+      (tester) async {
+    await mount(tester, const Size(1280, 800));
+    await tester.enterText(key('workspace-search'), 'Alpha');
+    await tester.pumpAndSettle();
+    await tap(tester, key('experiment-status-filter'));
+    expect(
+        find.descendant(
+            of: key('filter-completed'), matching: find.text('완료  0')),
+        findsOneWidget);
+    await tap(tester, key('filter-current'));
+    await tap(tester, key('workspace-open-Alpha'));
+    final title = key('desktop-note-title');
+    await tester.enterText(title, '작성 중');
+    await tap(tester, key('workspace-home'));
+    await tap(tester, find.text('계속 편집'));
+    expect(tester.widget<TextField>(title).controller!.text, '작성 중');
+    await tap(tester, key('workspace-home'));
+    await tap(tester, find.text('저장하지 않고 나가기'));
+    expect(title, findsNothing);
+    expect(find.text('실험 노트 이어쓰기'), findsOneWidget);
+    expect(tester.widget<TextField>(key('workspace-search')).controller!.text,
+        'Alpha');
+    expect(key('recent-open-Alpha'), findsOneWidget);
+    expect(key('recent-open-Beta'), findsNothing);
+  }, variant: desktop);
+
   testWidgets('desktop shows matching recent notes and keeps the title suffix',
       (tester) async {
     final client = await mount(tester, const Size(1080, 760));

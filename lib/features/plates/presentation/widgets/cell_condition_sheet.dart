@@ -81,6 +81,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
   final _exponent = TextEditingController();
   final _nameFocus = FocusNode();
   final _densityFocus = FocusNode();
+  final _unitFocus = FocusNode();
   final _scroll = ScrollController();
   final _nameField = GlobalKey();
   final _densityField = GlobalKey();
@@ -93,6 +94,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
   bool _saving = false;
   String? _nameError;
   String? _densityError;
+  String? _unitError;
   ConditionEditAction _nameAction = ConditionEditAction.change;
   ConditionEditAction _quantityAction = ConditionEditAction.change;
   String? _mergeError;
@@ -123,11 +125,17 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
 
   void _onInput() {
     if (_editing) return;
-    if (_nameError != null || _densityError != null || _mergeError != null) {
+    if (_nameError != null ||
+        _densityError != null ||
+        _unitError != null ||
+        _mergeError != null) {
       final validation = _validate();
       setState(() {
         if (_nameError != null) _nameError = validation.primary;
-        if (_densityError != null) _densityError = validation.secondary;
+        if (_densityError != null || _unitError != null) {
+          _densityError = validation.secondary;
+          _unitError = validation.unit;
+        }
         _mergeError = null;
       });
     }
@@ -190,7 +198,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     _density.text = condition?.density?.toString() ?? '';
     _exponent.clear();
     _unit = condition?.unit ?? CellCondition.units.first;
-    _nameError = _densityError = null;
+    _nameError = _densityError = _unitError = null;
   }
 
   @override
@@ -200,6 +208,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     _exponent.dispose();
     _nameFocus.dispose();
     _densityFocus.dispose();
+    _unitFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -283,11 +292,15 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     }
   }
 
-  ({String? primary, String? secondary, CellConditionDraft? draft})
-      _validate() {
+  ({
+    String? primary,
+    String? secondary,
+    String? unit,
+    CellConditionDraft? draft
+  }) _validate() {
     final name = _name.text.trim();
     double? density;
-    String? densityError;
+    String? densityError, unitError;
     try {
       if (_quantityAction == ConditionEditAction.change) {
         density = CellNumber.parse(_density.text, _exponent.text);
@@ -296,7 +309,7 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
             widget.wells.any((well) => well.cellCondition?.density != null)) {
           densityError = '수치를 입력하거나 수치·단위 해제를 선택해주세요.';
         } else if (density != null && _unit == null) {
-          densityError = '서로 다른 단위가 있습니다. 적용할 세포 단위를 선택해주세요.';
+          unitError = '서로 다른 단위가 있습니다. 적용할 세포 단위를 선택해주세요.';
         }
       }
     } on FormatException {
@@ -305,12 +318,18 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     final nameError = _nameAction == ConditionEditAction.change && name.isEmpty
         ? '세포 종류를 입력해주세요.'
         : null;
-    if (nameError != null || densityError != null) {
-      return (primary: nameError, secondary: densityError, draft: null);
+    if (nameError != null || densityError != null || unitError != null) {
+      return (
+        primary: nameError,
+        secondary: densityError,
+        unit: unitError,
+        draft: null
+      );
     }
     return (
       primary: null,
       secondary: null,
+      unit: null,
       draft: CellConditionDraft.patch(
           CellCondition(
               name: name,
@@ -351,14 +370,21 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
     setState(() {
       _nameError = validation.primary;
       _densityError = validation.secondary;
+      _unitError = validation.unit;
       _mergeError = null;
     });
     if (draft == null) {
-      (_nameError != null ? _nameFocus : _densityFocus).requestFocus();
+      final focus = _nameError != null
+          ? _nameFocus
+          : _unitError != null
+              ? _unitFocus
+              : _densityFocus;
+      focus.requestFocus();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        final field =
-            (_nameError != null ? _nameField : _densityField).currentContext;
+        final field = focus == _unitFocus
+            ? _unitFocus.context
+            : (focus == _nameFocus ? _nameField : _densityField).currentContext;
         if (field != null) {
           Scrollable.ensureVisible(field,
               alignment: 0.1,
@@ -493,7 +519,11 @@ class _CellConditionSheetState extends State<CellConditionSheet> {
                 initialValue: _unit,
                 hint: const Text('단위 선택'),
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: '세포 단위'),
+                focusNode: _unitFocus,
+                decoration: InputDecoration(
+                    labelText: '세포 단위',
+                    errorText: _unitError,
+                    errorMaxLines: 5),
                 items: [
                   for (final unit in CellCondition.units)
                     DropdownMenuItem(value: unit, child: Text(unit))

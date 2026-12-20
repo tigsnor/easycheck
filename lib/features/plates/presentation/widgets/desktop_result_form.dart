@@ -36,6 +36,7 @@ class DesktopResultForm extends StatefulWidget {
 
 class _DesktopResultFormState extends State<DesktopResultForm> {
   late final TextEditingController _value, _unit;
+  final _unitFocus = FocusNode();
   late String _initialValue, _initialUnit;
   bool _saving = false;
   bool _dirty = false;
@@ -57,6 +58,7 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
   void dispose() {
     _value.dispose();
     _unit.dispose();
+    _unitFocus.dispose();
     super.dispose();
   }
 
@@ -67,7 +69,8 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
     final notify = _dirty != dirty;
     setState(() {
       _dirty = dirty;
-      _valueError = _unitError = null;
+      _valueError = null;
+      if (_unit.text.trim().runes.length <= 64) _unitError = null;
     });
     if (notify) widget.onDirtyChanged(dirty);
   }
@@ -90,6 +93,7 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
     final unit = _unit.text.trim();
     if (unit.runes.length > 64) {
       setState(() => _unitError = '단위는 64자까지 입력할 수 있습니다.');
+      _unitFocus.requestFocus();
       return;
     }
     final before = widget.well;
@@ -158,6 +162,7 @@ class _DesktopResultFormState extends State<DesktopResultForm> {
           final unit = TextField(
             key: const ValueKey('desktop-result-unit'),
             controller: _unit,
+            focusNode: _unitFocus,
             enabled: !_saving,
             onChanged: (_) => _changed(),
             onSubmitted: (_) => _save(),

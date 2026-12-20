@@ -40,6 +40,9 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
     ])
       key: TextEditingController()
   };
+  late final _focus = {for (final key in _fields.keys) key: FocusNode()};
+  late final _inputKeys = {for (final key in _fields.keys) key: GlobalKey()};
+  String? _invalidField;
   MediumChangeMode _mode = MediumChangeMode.add;
   bool _mediumOnly = false;
   MediumChangePlan? _plan;
@@ -68,27 +71,27 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
     _fields['vehicle']!.text = common((w) => w.assayCondition?.vehicle);
     _fields['medium']!.text = common((w) => w.assayCondition?.medium);
     _initial = _fingerprint;
-    for (final field in _fields.values) {
-      field.addListener(_invalidate);
-    }
   }
 
-  void _invalidate() => setState(() {
-        _plan = null;
-        _error = null;
-        _confirmed = false;
-      });
+  void _invalidate() {
+    _plan = null;
+    _error = null;
+    _invalidField = null;
+    _confirmed = false;
+  }
+
   String _text(String key) => _fields[key]!.text.trim();
   double _number(String key, String name) {
     final value = double.tryParse(_text(key));
     if (value == null || !value.isFinite) {
+      _invalidField = key;
       throw FormatException('$name 값을 숫자로 입력해주세요. 미기록 값은 0으로 추정하지 않습니다.');
     }
     return value;
   }
 
   void _calculate() {
-    FocusManager.instance.primaryFocus?.unfocus();
+    _invalidField = null;
     try {
       final full = _mode == MediumChangeMode.replaceAll;
       final plan = MediumChangePlan(
@@ -132,14 +135,22 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
         _confirmed = false;
       });
     }
+    final focus = _focus[_invalidField];
+    if (focus == null) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    } else {
+      focus.requestFocus();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final target = _feedbackKey.currentContext;
+      final target = (_inputKeys[_invalidField] ?? _feedbackKey).currentContext;
       if (target != null) {
         Scrollable.ensureVisible(target,
             alignment: .1,
-            duration: WorkspaceMotion.duration(
-                context, const Duration(milliseconds: 200)));
+            duration: focus != null
+                ? Duration.zero
+                : WorkspaceMotion.duration(
+                    context, const Duration(milliseconds: 200)));
       }
     });
   }
@@ -188,17 +199,34 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
     for (final field in _fields.values) {
       field.dispose();
     }
+    for (final node in _focus.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
   Widget _input(String key, String label, {String? helper}) => Padding(
+        key: _inputKeys[key],
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: TextField(
             key: ValueKey('medium-change-$key'),
             controller: _fields[key],
+            focusNode: _focus[key],
+            onChanged: (_) {
+              if (_plan != null ||
+                  _error != null &&
+                      (_invalidField == null || _invalidField == key)) {
+                setState(_invalidate);
+              }
+            },
             textInputAction: TextInputAction.next,
             decoration: InputDecoration(
-                labelText: label, helperText: helper, helperMaxLines: 3)),
+                labelText: label,
+                helperText: helper,
+                helperMaxLines: 3,
+                error: _invalidField == key
+                    ? Text(_error!, key: const ValueKey('medium-change-error'))
+                    : null)),
       );
 
   String _display(double value) {
@@ -251,8 +279,8 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
             setState(() {
               _mediumOnly = value;
               if (value) _mode = MediumChangeMode.replaceAll;
+              _invalidate();
             });
-            _invalidate();
           }),
       if (!_mediumOnly)
         Wrap(spacing: 8, children: [
@@ -263,9 +291,7 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
                 selected: _mode == mode,
                 onSelected: (_) => setState(() {
                       _mode = mode;
-                      _plan = null;
-                      _error = null;
-                      _confirmed = false;
+                      _invalidate();
                     }))
         ]),
       if (!_mediumOnly)
@@ -305,7 +331,7 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
         key: _feedbackKey,
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (_error != null)
+          if (_error != null && _invalidField == null)
             Semantics(
                 liveRegion: true,
                 child: Text(_error!,

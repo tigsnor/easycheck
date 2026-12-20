@@ -55,6 +55,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
   final _focus = FocusNode();
   final _unitFocus = FocusNode();
   final _valueKey = GlobalKey();
+  final _saveErrorKey = GlobalKey();
   late final Set<WellPosition> _selection;
   final _back = <WellPosition>[];
   final _forward = <WellPosition>[];
@@ -329,17 +330,22 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     if (mounted) Navigator.of(context).pop();
   }
 
+  void _reveal(GlobalKey key) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = key.currentContext;
+      if (mounted && target != null) {
+        Scrollable.ensureVisible(target, alignment: .1);
+      }
+    });
+  }
+
   Future<void> _save({required bool advance}) async {
     if (_allowPop || _saving || _confirming) return;
     final value = double.tryParse(_value.text.trim());
     if (value == null || !value.isFinite) {
       setState(() => _error = '유한한 숫자를 입력해주세요. 0도 결과값으로 저장됩니다.');
       _focus.requestFocus();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          Scrollable.ensureVisible(_valueKey.currentContext!, alignment: .1);
-        }
-      });
+      _reveal(_valueKey);
       return;
     }
     final unit = _unit.text.trim();
@@ -387,6 +393,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
         _saving = false;
         _failed = true;
       });
+      _reveal(_saveErrorKey);
       return;
     }
     _saving = false;
@@ -527,6 +534,7 @@ class _SequentialResultSheetState extends State<SequentialResultSheet> {
     final entry = <Widget>[
       if (_failed)
         Semantics(
+            key: _saveErrorKey,
             liveRegion: true,
             child: Text(
                 widget.failureMessage?.call() ??

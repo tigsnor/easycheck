@@ -108,6 +108,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   final _primaryColumn = GlobalKey();
   final _secondaryColumn = GlobalKey();
   final _titleController = TextEditingController();
+  final _titleFocus = FocusNode();
   final _projectController = TextEditingController();
   final _cellCountController = TextEditingController();
   final _researcherController = TextEditingController();
@@ -290,6 +291,7 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
     ]) {
       controller.removeListener(_onFormChanged);
     }
+    _titleFocus.dispose();
     _titleController.dispose();
     _projectController.dispose();
     _cellCountController.dispose();
@@ -301,6 +303,17 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
   @override
   Widget build(BuildContext context) {
     if (widget.exitGuard != null) return _desktopEditor();
+    final scale = MediaQuery.textScalerOf(context);
+    final separateStatus =
+        MediaQuery.sizeOf(context).width < 200 + scale.scale(150);
+    final status = _isReloading
+        ? const Text('서버에서 불러오는 중…')
+        : SaveStatusIndicator(
+            status: _saveStatus,
+            savedAt: _lastSavedAt,
+            compact: true,
+            serverBacked: _cloudSync,
+          );
     return PopScope(
       canPop: _allowPop || (!_hasUnsavedChanges && !_isSaving && !_isReloading),
       onPopInvokedWithResult: (didPop, result) {
@@ -312,17 +325,19 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('실험 노트', maxLines: 1, overflow: TextOverflow.ellipsis),
-              if (_isReloading)
-                const Text('서버에서 불러오는 중…')
-              else
-                SaveStatusIndicator(
-                  status: _saveStatus,
-                  savedAt: _lastSavedAt,
-                  compact: true,
-                  serverBacked: _cloudSync,
-                ),
+              if (!separateStatus) status,
             ],
           ),
+          bottom: separateStatus
+              ? PreferredSize(
+                  preferredSize: Size.fromHeight(scale.scale(24) + 4),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+                    child:
+                        Align(alignment: Alignment.centerLeft, child: status),
+                  ),
+                )
+              : null,
           actions: [
             if (_cloudSync)
               IconButton(
@@ -643,17 +658,28 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
             failed: _pendingTask?.task.id == task.id && _saveError != null),
       );
 
-  List<Widget> _designContent() => [
-        TextField(
-          controller: _titleController,
-          enabled: _editingEnabled,
-          style: Theme.of(context).textTheme.titleLarge,
-          decoration: InputDecoration(
-            border: InputBorder.none,
-            hintText: '실험 제목',
-            errorText: _titleError,
-          ),
+  Widget _titleField({required bool desktop}) => TextField(
+        key: desktop ? const ValueKey('desktop-note-title') : null,
+        controller: _titleController,
+        focusNode: _titleFocus,
+        minLines: 1,
+        maxLines: 3,
+        keyboardType: TextInputType.text,
+        inputFormatters: [FilteringTextInputFormatter.singleLineFormatter],
+        textInputAction: TextInputAction.next,
+        enabled: _editingEnabled,
+        style: desktop ? null : Theme.of(context).textTheme.titleLarge,
+        decoration: InputDecoration(
+          labelText:
+              desktop || _titleController.text.isNotEmpty ? '실험 제목' : null,
+          hintText: desktop ? null : '실험 제목',
+          errorMaxLines: 3,
+          errorText: _titleError,
         ),
+      );
+
+  List<Widget> _designContent() => [
+        _titleField(desktop: false),
         const SizedBox(height: 10),
         Card(
           child: Padding(
@@ -1365,6 +1391,13 @@ class _ExperimentDetailScreenState extends State<ExperimentDetailScreen> {
       setState(() {
         _titleError = '실험 제목을 입력해주세요.';
         _section = 0;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _titleError == null || _section != 0) return;
+        if (_mobileScroll.hasClients) _mobileScroll.jumpTo(0);
+        _titleFocus.requestFocus();
+        final field = _titleFocus.context;
+        if (field != null) Scrollable.ensureVisible(field);
       });
       return false;
     }
@@ -2560,41 +2593,50 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
 
   Future<void> _addTask(BuildContext context) async {
     var draftTitle = '';
+    final form = GlobalKey<FormState>();
     final title = await showWorkspaceForm<String>(
       context,
       desktop: widget.desktop,
       title: '실험 단계 추가',
-      builder: (context) => WorkspaceForm(
-        desktop: widget.desktop,
-        title: '실험 단계 추가',
-        isDirty: () => draftTitle.isNotEmpty,
-        content: TextField(
-          key: const ValueKey('new-experiment-task-field'),
-          autofocus: true,
-          textInputAction: TextInputAction.done,
-          decoration: const InputDecoration(hintText: '예: 450 nm 흡광도 측정'),
-          onChanged: (value) => draftTitle = value,
-          onSubmitted: (value) {
-            if (value.trim().isNotEmpty) {
-              Navigator.of(context).pop(value.trim());
-            }
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).maybePop(),
-            child: const Text('취소'),
+      builder: (context) {
+        void submit() {
+          if (form.currentState!.validate()) {
+            Navigator.of(context).pop(draftTitle.trim());
+          }
+        }
+
+        return WorkspaceForm(
+          desktop: widget.desktop,
+          title: '실험 단계 추가',
+          isDirty: () => draftTitle.isNotEmpty,
+          content: Form(
+            key: form,
+            child: TextFormField(
+              key: const ValueKey('new-experiment-task-field'),
+              autofocus: true,
+              textInputAction: TextInputAction.done,
+              decoration: const InputDecoration(
+                labelText: '단계 이름',
+                hintText: '예: 450 nm 흡광도 측정',
+                errorMaxLines: 3,
+              ),
+              autovalidateMode: AutovalidateMode.onUserInteractionIfError,
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? '단계 이름을 입력해주세요.'
+                  : null,
+              onChanged: (value) => draftTitle = value,
+              onEditingComplete: submit,
+            ),
           ),
-          FilledButton(
-            onPressed: () {
-              if (draftTitle.trim().isNotEmpty) {
-                Navigator.of(context).pop(draftTitle.trim());
-              }
-            },
-            child: const Text('추가'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).maybePop(),
+              child: const Text('취소'),
+            ),
+            FilledButton(onPressed: submit, child: const Text('추가')),
+          ],
+        );
+      },
     );
     if (title == null || !context.mounted) return;
     widget.onChanged([

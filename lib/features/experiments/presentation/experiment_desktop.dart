@@ -10,7 +10,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     final layout = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _noteHeader(),
+        LayoutBuilder(builder: (_, space) => _noteHeader(space.maxWidth)),
         if (plate != null)
           Expanded(child: plate)
         else if (_isReloading)
@@ -56,12 +56,12 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     );
   }
 
-  Widget _noteHeader() {
+  Widget _noteHeader(double width) {
     final colors = Theme.of(context).colorScheme;
     final title = _titleController.text.trim();
     final plateOpen = _desktopPlate != null;
     final current = plateOpen ? 3 : _section;
-    final narrow = MediaQuery.sizeOf(context).width < 700;
+    final narrow = width < 260 + MediaQuery.textScalerOf(context).scale(440);
     final status =
         _cloudSync && _isSaving ? _persistedExperiment.status : _status;
     Widget tab(String key, String label, IconData icon, int index) {
@@ -129,11 +129,15 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     );
     final heading = Row(children: [
       Flexible(
-          child: Text(title.isEmpty ? '제목 없음' : title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: narrow ? 17 : 22, fontWeight: FontWeight.w700))),
+          child: Tooltip(
+              message: title,
+              excludeFromSemantics: true,
+              child: Text(title.isEmpty ? '제목 없음' : title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: narrow ? 17 : 22,
+                      fontWeight: FontWeight.w700)))),
       const SizedBox(width: 8),
       ExperimentStatusBadge(status),
     ]);
@@ -202,6 +206,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
                   ])
                 : Row(children: [
                     Expanded(child: heading),
+                    const SizedBox(width: 12),
                     if (compact) tabs,
                     ...actions,
                   ]),
@@ -251,7 +256,8 @@ extension _DesktopNote on _ExperimentDetailScreenState {
         );
 
     return LayoutBuilder(builder: (context, space) {
-      if (space.maxWidth < WorkspaceLayout.editorWidth) {
+      if (space.maxWidth <
+          MediaQuery.textScalerOf(context).scale(WorkspaceLayout.editorWidth)) {
         return SingleChildScrollView(
           primary: false,
           key: PageStorageKey('${widget.experiment.id}-$_section-stacked'),
@@ -273,14 +279,7 @@ extension _DesktopNote on _ExperimentDetailScreenState {
   Widget _basicInfo(AsyncSnapshot<Plate?> snapshot) => _NoteCard(children: [
         const Text('기본 정보', style: _noteHeading),
         _noteDivider,
-        TextField(
-          key: const ValueKey('desktop-note-title'),
-          controller: _titleController,
-          enabled: _editingEnabled,
-          textInputAction: TextInputAction.next,
-          decoration:
-              InputDecoration(labelText: '실험 제목', errorText: _titleError),
-        ),
+        _titleField(desktop: true),
         Row(spacing: 14, children: [
           Expanded(child: _projectField()),
           Expanded(child: _researcherField()),
@@ -291,10 +290,13 @@ extension _DesktopNote on _ExperimentDetailScreenState {
         ]),
         _cellCountField(snapshot),
         _noteDivider,
-        Row(children: [
-          const Expanded(child: Text('단계 구성', style: _noteHeading)),
-          _comparePresetsButton(),
-        ]),
+        Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('단계 구성', style: _noteHeading),
+              _comparePresetsButton(),
+            ]),
         Text(_tasks.isEmpty
             ? '등록된 단계가 없습니다.'
             : _tasks.map((task) => task.title).join(' → ')),
@@ -356,15 +358,20 @@ extension _DesktopNote on _ExperimentDetailScreenState {
     final p = plate?.resultProgress;
     final ratio = p == null || p.target == 0 ? 0.0 : p.entered / p.target;
     return _NoteCard(children: [
-      Row(children: [
-        const Expanded(child: Text('결과 입력 현황', style: _noteHeading)),
-        if (p != null && p.target > 0) _NoteBadge('${(ratio * 100).floor()}%'),
-        TextButton.icon(
-          onPressed: loaded ? _refreshSummary : null,
-          icon: const Icon(Icons.refresh, size: 18),
-          label: const Text('새로고침'),
-        ),
-      ]),
+      Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            const Text('결과 입력 현황', style: _noteHeading),
+            if (p != null && p.target > 0)
+              _NoteBadge('${(ratio * 100).floor()}%'),
+            TextButton.icon(
+              onPressed: loaded ? _refreshSummary : null,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('새로고침'),
+            ),
+          ]),
       if (plate != null && plate.hasMultipleRounds)
         Text('현재 ${plate.roundTitle}'),
       if (!loaded)
