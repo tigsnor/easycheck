@@ -100,7 +100,7 @@ class _MobileWorkspace extends StatelessWidget {
               spacing: 8,
               runSpacing: 4,
               children: [
-                Text(item.title,
+                Text(item.title.orPlaceholder('제목 미입력'),
                     style: theme.textTheme.titleMedium
                         ?.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
                 if (item.status case final status?)

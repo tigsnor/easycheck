@@ -60,6 +60,28 @@ void main() {
   }
 
   testWidgets(
+      'missing file names remain distinct from literal names and file read errors',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final experiment = attachedExperiment(attachments: [
+      attachment(id: 'a', name: '  '),
+      attachment(id: 'b', name: 'null')
+    ]);
+    await open(tester,
+        experiment: experiment,
+        save: (_) async => fail('viewing must not save'));
+    expect(find.text('파일명 미입력'), findsOneWidget);
+    expect(find.text('null'), findsOneWidget);
+    expect(find.textContaining('원본 누락 또는 손상'), findsNWidgets(2));
+    expect(experiment.attachments.first.fileName, '  ');
+    expect(files.writes, 0);
+  },
+      variant: const TargetPlatformVariant(
+          {TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets(
       'failed attachment reads never claim zero files and retry preserves the last list',
       (tester) async {
     tester.view.devicePixelRatio = 1;

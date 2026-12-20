@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _ListClient extends Fake implements PlateCloudClient {
+  final listTitles = <String, String>{};
+  final opened = <String>[];
+  int saves = 0;
   final date = DateTime.utc(2026, 10, 12);
   final notes = <String, ExperimentStatus>{
     'Alpha': ExperimentStatus.draft,
@@ -31,7 +34,7 @@ class _ListClient extends Fake implements PlateCloudClient {
         for (final entry in notes.entries)
           (
             id: entry.key,
-            title: entry.key,
+            title: listTitles[entry.key] ?? entry.key,
             createdAt: date,
             updatedAt: null,
             status: entry.value
@@ -40,6 +43,7 @@ class _ListClient extends Fake implements PlateCloudClient {
 
   @override
   Future<CloudNoteSnapshot> loadNote(String experimentId) async {
+    opened.add(experimentId);
     final status = notes[experimentId]!;
     final note = Experiment(
       id: experimentId,
@@ -70,6 +74,7 @@ class _ListClient extends Fake implements PlateCloudClient {
   @override
   Future<int> saveNote(String experimentId, int expectedRevision,
       Map<String, Object?> note) async {
+    saves++;
     notes[experimentId] = Experiment.fromJson(note).status;
     return expectedRevision + 1;
   }
@@ -101,6 +106,31 @@ void main() {
     await login(tester);
     return client;
   }
+
+  testWidgets(
+      'missing list titles keep codes, original destinations and search data',
+      (tester) async {
+    final client = await mount(tester, const Size(390, 844));
+    client.listTitles.addAll({'Alpha': ' ', 'Beta': '', 'Gamma': 'null'});
+    await tap(tester, find.byTooltip('실험 목록 새로고침'));
+    expect(find.text('제목 미입력'), findsNWidgets(2));
+    expect(find.text('null'), findsOneWidget);
+    for (final id in ['Alpha', 'Beta']) {
+      final card = key('mobile-open-$id');
+      expect(find.descendant(of: card, matching: find.textContaining('#$id')),
+          findsOneWidget);
+      await tap(tester, card);
+      expect(client.opened.last, id);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    expect(client.saves, 0);
+    await tester.enterText(key('mobile-experiment-search'), '제목 미입력');
+    await tester.pumpAndSettle();
+    expect(key('mobile-open-Alpha'), findsNothing);
+  },
+      variant: const TargetPlatformVariant(
+          {TargetPlatform.android, TargetPlatform.iOS}));
 
   testWidgets('cancelling a phone filter does not reopen the search keyboard',
       (tester) async {

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/input_range.dart';
 import '../../../../shared/presentation/mobile_input.dart';
 import '../../../../shared/presentation/workspace_motion.dart';
 import '../../../dilution/domain/medium_change_plan.dart';
@@ -82,11 +83,22 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
   }
 
   String _text(String key) => _fields[key]!.text.trim();
+  bool _isPercent(String key) =>
+      key == 'initial-percent' || key == 'incoming-percent';
+  static const _percentMessage = '용매 비율은 0~100% v/v 범위입니다.';
+
   double _number(String key, String name) {
     final value = double.tryParse(_text(key));
     if (value == null || !value.isFinite) {
       _invalidField = key;
       throw FormatException('$name 값을 숫자로 입력해주세요. 미기록 값은 0으로 추정하지 않습니다.');
+    }
+    if (isNativeMobile &&
+        !widget.desktop &&
+        _isPercent(key) &&
+        !validPercent(value)) {
+      _invalidField = key;
+      throw const FormatException(_percentMessage);
     }
     return value;
   }
@@ -207,31 +219,44 @@ class _MediumChangeSheetState extends State<MediumChangeSheet> {
     super.dispose();
   }
 
-  Widget _input(String key, String label, {String? helper}) => Padding(
-        key: _inputKeys[key],
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: TextField(
-            key: ValueKey('medium-change-$key'),
-            controller: _fields[key],
-            focusNode: _focus[key],
-            onChanged: (_) {
-              if (_plan != null ||
-                  _error != null &&
-                      (_invalidField == null || _invalidField == key)) {
-                setState(_invalidate);
-              }
-            },
-            textInputAction: isNativeMobile && key == 'medium'
-                ? TextInputAction.done
-                : TextInputAction.next,
-            decoration: InputDecoration(
-                labelText: label,
-                helperText: helper,
-                helperMaxLines: 3,
-                error: _invalidField == key
-                    ? Text(_error!, key: const ValueKey('medium-change-error'))
-                    : null)),
-      );
+  Widget _input(String key, String label, {String? helper}) {
+    Widget field(String? rangeError) => Padding(
+          key: _inputKeys[key],
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: TextField(
+              key: ValueKey('medium-change-$key'),
+              controller: _fields[key],
+              focusNode: _focus[key],
+              onChanged: (_) {
+                if (_plan != null ||
+                    _error != null &&
+                        (_invalidField == null || _invalidField == key)) {
+                  setState(_invalidate);
+                }
+              },
+              textInputAction: isNativeMobile && key == 'medium'
+                  ? TextInputAction.done
+                  : TextInputAction.next,
+              decoration: InputDecoration(
+                  labelText: label,
+                  helperText: helper,
+                  helperMaxLines: 3,
+                  errorText: _invalidField == key ? null : rangeError,
+                  errorMaxLines: rangeError == null ? null : 3,
+                  error: _invalidField == key
+                      ? Text(_error!,
+                          key: const ValueKey('medium-change-error'))
+                      : null)),
+        );
+    if (!_isPercent(key)) return field(null);
+    return mobileRangeField(
+      controller: _fields[key]!,
+      focus: _focus[key]!,
+      desktop: widget.desktop,
+      validate: (text) => percentRange(text, message: _percentMessage),
+      builder: field,
+    );
+  }
 
   String _display(double value) {
     if (value == 0) return '0';

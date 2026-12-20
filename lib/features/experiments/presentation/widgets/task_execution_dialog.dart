@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../shared/presentation/display_text.dart';
 import '../../../../shared/presentation/mobile_input.dart';
 import '../../domain/experiment.dart';
 import '../../../../shared/presentation/workspace_form.dart';
@@ -88,7 +89,8 @@ class _TaskExecutionDialogState extends State<TaskExecutionDialog> {
           title: '${widget.action.label}하고 저장',
           content:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(widget.task.title),
+            Text(widget.task.title
+                .orPlaceholder('단계명 미입력', desktop: widget.desktop)),
             const SizedBox(height: 12),
             Text(switch (widget.action) {
               TaskExecutionAction.cancelStart =>
@@ -163,7 +165,8 @@ class TaskExecutionHistoryScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final summary = <Widget>[
-      Text(task.title, style: Theme.of(context).textTheme.titleLarge),
+      Text(task.title.orPlaceholder('단계명 미입력', desktop: desktop),
+          style: Theme.of(context).textTheme.titleLarge),
       recordStatus,
       const Text('시각은 기기 현지 시간입니다. 변경 전 기록을 보존하며 과거 실행을 현재 실행으로 복원하지 않습니다.'),
       Card(
@@ -183,7 +186,7 @@ class TaskExecutionHistoryScreen extends StatelessWidget {
                     Text(record.action.label,
                         style: Theme.of(context).textTheme.titleMedium),
                     Text(
-                        '변경 시각: ${_time(record.recordedAt)}\n사유: ${record.reason}\n변경 전 단계: ${record.title}\n변경 전 상태: ${record.metadata.skippedAt != null ? '생략' : record.wasCompleted ? '완료' : record.startedAt == null ? '시작 전' : '진행 중'}\n시작: ${_time(record.startedAt)}\n완료: ${_time(record.completedAt)}\n예정 시간: ${record.plannedMinutes == null ? '없음' : '${record.plannedMinutes}분'}\n알림 설정: ${record.reminderEnabled ? '켜짐' : '꺼짐'}${_metadata(record.metadata)}'),
+                        '변경 시각: ${_time(record.recordedAt)}\n사유: ${record.reason}\n변경 전 단계: ${record.title.orPlaceholder('단계명 미입력', desktop: desktop)}\n변경 전 상태: ${record.metadata.skippedAt != null ? '생략' : record.wasCompleted ? '완료' : record.startedAt == null ? '시작 전' : '진행 중'}\n시작: ${_time(record.startedAt)}\n완료: ${_time(record.completedAt)}\n예정 시간: ${record.plannedMinutes == null ? '없음' : '${record.plannedMinutes}분'}\n알림 설정: ${record.reminderEnabled ? '켜짐' : '꺼짐'}${_metadata(record.metadata)}'),
                   ],
                 ))),
     ];

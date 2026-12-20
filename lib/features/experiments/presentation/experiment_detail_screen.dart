@@ -1,3 +1,4 @@
+import '../../../shared/presentation/display_text.dart';
 import '../../../shared/presentation/mobile_input.dart';
 import '../../../shared/presentation/workspace_motion.dart';
 import '../domain/protocol_presets.dart';
@@ -1869,7 +1870,8 @@ class _ExperimentHistoryCard extends StatelessWidget {
                 trailing: desktop ? const Text('상세 보기') : null,
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.history),
-                title: Text(revision.summary),
+                title: Text(revision.summary
+                    .orPlaceholder('변경 요약 미입력', desktop: desktop)),
                 subtitle: Text(
                   revision.reason.isEmpty
                       ? _historyDate(revision.changedAt)
@@ -1997,7 +1999,9 @@ class _ExperimentResourcesCard extends StatelessWidget {
                       ? Icons.science_outlined
                       : Icons.precision_manufacturing_outlined,
                 ),
-                title: Text(resources[index].name),
+                title: Text(resources[index]
+                    .name
+                    .orPlaceholder('이름 미입력', desktop: desktop)),
                 subtitle: Text(_resourceDetails(resources[index])),
                 trailing: IconButton(
                   tooltip: '기록 삭제',
@@ -2326,7 +2330,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
       shape: const Border(),
       collapsedShape: const Border(),
-      title: Text(task.title,
+      title: Text(task.title.orPlaceholder('단계명 미입력'),
           key: ValueKey('task-title-${task.id}'),
           style: const TextStyle(fontWeight: FontWeight.w700)),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2422,7 +2426,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(widget.tasks[index].title,
+                  Text(widget.tasks[index].title.orPlaceholder('단계명 미입력'),
                       style: Theme.of(context).textTheme.titleLarge),
                   if (widget.tasks[index].isCompleted)
                     Text(_completedLabel(widget.tasks[index])),
@@ -2465,7 +2469,7 @@ class _ExperimentChecklistCardState extends State<_ExperimentChecklistCard> {
     final canOpen = _executionEnabled || (count > 0 && widget.historyEnabled);
     Future<void> open() async {
       final entry = await showObservationEditor(context,
-          target: task.title,
+          target: task.title.orPlaceholder('단계명 미입력', desktop: widget.desktop),
           entries: task.observations,
           desktop: widget.desktop,
           readOnly: !_executionEnabled);

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../shared/presentation/display_text.dart';
 import '../../../shared/presentation/mobile_input.dart';
 import '../../../shared/presentation/inline_error_panel.dart';
 import '../../../shared/presentation/workspace_dialog.dart';
@@ -245,8 +246,8 @@ class _ExperimentAttachmentsScreenState
         builder: (context) => AlertDialog(
                 title: const Text('첨부를 제거할까요?'),
                 content: Text(_cloud
-                    ? '${attachment.fileName}\n같은 계정의 모든 기기에서 휴지통으로 이동합니다. 복원할 수 있으며 저장 용량은 유지됩니다.'
-                    : '${attachment.fileName}\n이 실험의 첨부 목록과 이후 백업에서 제외합니다. 기기에 선택했던 원본은 변경하지 않습니다.'),
+                    ? '${attachment.fileName.orPlaceholder('파일명 미입력', desktop: widget.desktop)}\n같은 계정의 모든 기기에서 휴지통으로 이동합니다. 복원할 수 있으며 저장 용량은 유지됩니다.'
+                    : '${attachment.fileName.orPlaceholder('파일명 미입력', desktop: widget.desktop)}\n이 실험의 첨부 목록과 이후 백업에서 제외합니다. 기기에 선택했던 원본은 변경하지 않습니다.'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(context, false),
@@ -286,7 +287,8 @@ class _ExperimentAttachmentsScreenState
                   child: Column(children: [
                     Padding(
                         padding: const EdgeInsets.all(12),
-                        child: Text(attachment.fileName)),
+                        child: Text(attachment.fileName.orPlaceholder('파일명 미입력',
+                            desktop: widget.desktop))),
                     Expanded(
                         child: InteractiveViewer(
                             child: Image.memory(bytes,
@@ -361,7 +363,9 @@ class _ExperimentAttachmentsScreenState
                 controller: _scroll,
                 padding: const EdgeInsets.all(16),
                 children: [
-              Text(_experiment.title,
+              Text(
+                  _experiment.title
+                      .orPlaceholder('제목 미입력', desktop: widget.desktop),
                   style: Theme.of(context).textTheme.titleMedium),
               if (_loadError case final message?) ...[
                 const SizedBox(height: 12),
@@ -436,14 +440,20 @@ class _ExperimentAttachmentsScreenState
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Text(a.fileName,
+                              Text(
+                                  a.fileName.orPlaceholder('파일명 미입력',
+                                      desktop: widget.desktop),
                                   style:
                                       Theme.of(context).textTheme.titleSmall),
                               Text('${a.targetLabel} · ${_size(a.byteLength)}'),
                               Text('추가: ${_time(a.addedAt)}'),
                               if (a.observedAt != null)
                                 Text('촬영/측정: ${_time(a.observedAt!)}'),
-                              if (a.description.isNotEmpty) Text(a.description),
+                              if ((isNativeMobile && !widget.desktop
+                                      ? a.description.trim()
+                                      : a.description)
+                                  .isNotEmpty)
+                                Text(a.description),
                               if (_fileErrors.containsKey(a.id))
                                 Text('원본 누락 또는 손상 · 백업에서 복원해주세요.',
                                     style: TextStyle(
@@ -484,7 +494,8 @@ class _ExperimentAttachmentsScreenState
                 for (final item in data.removed)
                   ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: Text(item.fileName),
+                      title: Text(item.fileName
+                          .orPlaceholder('파일명 미입력', desktop: widget.desktop)),
                       subtitle: Text(
                           '${item.targetLabel} · ${_size(item.byteLength)}'),
                       trailing: _readOnly
@@ -666,7 +677,7 @@ class _AttachmentEditorState extends State<_AttachmentEditor> {
                           onPressed: _saving ? null : _close,
                           icon: const Icon(Icons.close))
                     ]),
-                    Text(widget.attachment.fileName),
+                    Text(widget.attachment.fileName.orPlaceholder('파일명 미입력')),
                     TextField(
                         key: const ValueKey('attachment-description'),
                         controller: _description,

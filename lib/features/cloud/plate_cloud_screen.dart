@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../shared/presentation/display_text.dart';
 import '../../shared/presentation/mobile_input.dart';
 import '../../shared/presentation/workspace_motion.dart';
 import '../../shared/data/draft_journal.dart';
@@ -902,12 +903,14 @@ class _CloudPlateState extends State<_CloudPlate> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.experiment.title), actions: [
-          IconButton(
-              onPressed: _busy ? null : _reload,
-              tooltip: '서버에서 다시 읽기',
-              icon: const Icon(Icons.refresh)),
-        ]),
+        appBar: AppBar(
+            title: Text(widget.experiment.title.orPlaceholder('제목 미입력')),
+            actions: [
+              IconButton(
+                  onPressed: _busy ? null : _reload,
+                  tooltip: '서버에서 다시 읽기',
+                  icon: const Icon(Icons.refresh)),
+            ]),
         body: SafeArea(
             child: Align(
                 alignment: Alignment.topCenter,
@@ -1110,7 +1113,8 @@ class _WellEditorState extends State<_WellEditor> {
                               : null,
                           padding: const EdgeInsets.all(20),
                           children: [
-                            Text(widget.experiment.title,
+                            Text(
+                                widget.experiment.title.orPlaceholder('제목 미입력'),
                                 style: Theme.of(context).textTheme.titleMedium),
                             TextField(
                                 textInputAction: mobileNext,

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../shared/presentation/display_text.dart';
+import '../../../shared/presentation/input_range.dart';
 import '../../../shared/presentation/mobile_input.dart';
 import '../../experiments/domain/experiment.dart';
 
@@ -16,6 +18,7 @@ class TaskTimerSettings extends StatefulWidget {
 
 class _TaskTimerSettingsState extends State<TaskTimerSettings> {
   late final TextEditingController _minutes;
+  final _minutesFocus = FocusNode();
   late bool _reminder;
   String? _error;
   @override
@@ -28,18 +31,20 @@ class _TaskTimerSettingsState extends State<TaskTimerSettings> {
 
   @override
   void dispose() {
+    _minutesFocus.dispose();
     _minutes.dispose();
     super.dispose();
   }
 
   void _apply() {
     final text = _minutes.text.trim();
-    final value = int.tryParse(text);
-    if ((text.isNotEmpty && (value == null || value < 1 || value > 43200)) ||
-        (_reminder && value == null)) {
+    final value = int.tryParse(text, radix: isNativeMobile ? 10 : null);
+    final invalid = text.isNotEmpty && !validMinutes(value);
+    if (invalid || (_reminder && value == null)) {
       setState(() => _error = widget.canScheduleReminder
-          ? '1~43200분의 정수를 입력하세요. 알림에는 예정 시간이 필요합니다.'
-          : '1~43200분의 정수를 입력하세요.');
+          ? '$minuteMessage 알림에는 예정 시간이 필요합니다.'
+          : minuteMessage);
+      if (isNativeMobile) _minutesFocus.requestFocus();
       return;
     }
     Navigator.pop(
@@ -50,29 +55,47 @@ class _TaskTimerSettingsState extends State<TaskTimerSettings> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: Text('${widget.task.title} 예정 시간'),
+        title: Text('${widget.task.title.orPlaceholder('단계명 미입력')} 예정 시간'),
         content: SingleChildScrollView(
             keyboardDismissBehavior: isNativeMobile
                 ? ScrollViewKeyboardDismissBehavior.onDrag
                 : null,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              TextField(
-                  key: const ValueKey('task-planned-minutes'),
-                  autofocus: isNativeMobile && !widget.canScheduleReminder,
-                  textInputAction: mobileDone,
+              mobileRangeField(
                   controller: _minutes,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                      labelText: '예정 시간 (분)',
-                      hintText: '예: 30, 60, 1440',
-                      errorText: _error)),
+                  focus: _minutesFocus,
+                  validate: minuteRange,
+                  builder: (rangeError) => TextField(
+                      focusNode: _minutesFocus,
+                      onChanged: isNativeMobile
+                          ? (_) {
+                              if (_error != null) setState(() => _error = null);
+                            }
+                          : null,
+                      key: const ValueKey('task-planned-minutes'),
+                      autofocus: isNativeMobile && !widget.canScheduleReminder,
+                      textInputAction: mobileDone,
+                      controller: _minutes,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                          labelText: '예정 시간 (분)',
+                          hintText: '예: 30, 60, 1440',
+                          errorMaxLines: isNativeMobile ? 4 : null,
+                          errorText: _error ?? rangeError))),
               if (widget.canScheduleReminder) ...[
                 SwitchListTile(
                     key: const ValueKey('task-reminder-enabled'),
                     contentPadding: EdgeInsets.zero,
                     title: const Text('종료 알림'),
                     value: _reminder,
-                    onChanged: (value) => setState(() => _reminder = value)),
+                    onChanged: (value) => setState(() {
+                          _reminder = value;
+                          if (isNativeMobile &&
+                              !value &&
+                              _minutes.text.trim().isEmpty) {
+                            _error = null;
+                          }
+                        })),
                 const Text(
                     '적용 후 상단 저장 또는 이 단계의 시작·완료 저장을 해야 예약에 반영됩니다. 알림 권한은 실행 화면에서 허용하세요. Android 절전·집중 모드 등으로 알림이 지연되거나 소리가 나지 않을 수 있습니다.'),
               ] else

@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../shared/presentation/display_text.dart';
 import '../../../shared/presentation/mobile_input.dart';
 import '../../../shared/presentation/workspace_motion.dart';
 import '../domain/group_concentrations.dart';
@@ -483,8 +484,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
             children: [
               Text(
                 plate?.hasMultipleRounds == true
-                    ? '${plate!.roundNumber}회차 · ${plate.name}'
-                    : plate?.name ?? 'Plate',
+                    ? '${plate!.roundNumber}회차 · ${plate.name.orPlaceholder('이름 미입력')}'
+                    : plate?.name.orPlaceholder('이름 미입력') ?? 'Plate',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1004,7 +1005,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
               key: ValueKey('plate-template-${template.id}'),
               onTap: () => Navigator.of(context).pop(template),
               leading: const Icon(Icons.view_module_outlined),
-              title: Text(template.name),
+              title: Text(
+                  template.name.orPlaceholder('이름 미입력', desktop: _desktop)),
               subtitle:
                   Text(_templateSummary(template, cloudSync: widget.cloudSync)),
               trailing: _desktop ? const Text('선택') : null,
@@ -1618,7 +1620,8 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
     final before = {for (final w in plate.wells) w.position: w};
     final conflicts = <String>[];
     String placement(Well well, WellGroup? group) => [
-          if (group != null) group.name,
+          if (group != null)
+            group.name.orPlaceholder('그룹명 미입력', desktop: _desktop),
           well.role.label,
           if (well.concentrationValue != null)
             _formatConcentrationLabel(well.concentrationValue!,
@@ -3312,7 +3315,9 @@ class _GroupSummaryRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${summary.name} (${summary.shortLabel})',
+                isNativeMobile && summary.shortLabel.trim().isEmpty
+                    ? summary.name.orPlaceholder('그룹명 미입력')
+                    : '${summary.name.orPlaceholder('그룹명 미입력')} (${summary.shortLabel})',
                 style: Theme.of(
                   context,
                 ).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w700),
@@ -3569,7 +3574,7 @@ class _AnalysisConcentrationChart extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${first.label} · ${first.resultUnit}${first.cellCondition == null ? '' : '\n${first.cellCondition!.label}'}${first.assayCondition == null ? '' : '\n${first.assayCondition!.label}'}',
+            '${first.label.orPlaceholder('그룹명 미입력')} · ${first.resultUnit}${first.cellCondition == null ? '' : '\n${first.cellCondition!.label}'}${first.assayCondition == null ? '' : '\n${first.assayCondition!.label}'}',
             style: Theme.of(
               context,
             ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
@@ -3707,7 +3712,7 @@ class _AnalysisSeriesRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          '${series.label} · $concentration${series.cellCondition == null ? '' : '\n${series.cellCondition!.label}'}${series.assayCondition == null ? '' : '\n${series.assayCondition!.label}'}',
+          '${series.label.orPlaceholder('그룹명 미입력')} · $concentration${series.cellCondition == null ? '' : '\n${series.cellCondition!.label}'}${series.assayCondition == null ? '' : '\n${series.assayCondition!.label}'}',
           style: Theme.of(
             context,
           ).textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w700),
@@ -4728,8 +4733,8 @@ class _WellDetailCard extends StatelessWidget {
               selected == null
                   ? 'plate에서 well을 선택하면 처리 조건과 측정 결과를 확인합니다.'
                   : selected.concentrationValue == null
-                      ? '${group?.name ?? '그룹 없음'} · 농도 미지정'
-                      : '${group?.name ?? selected.role.label} · ${_formatConcentrationLabel(selected.concentrationValue!, selected.concentrationUnit)}',
+                      ? '${group?.name.orPlaceholder('그룹명 미입력') ?? '그룹 없음'} · 농도 미지정'
+                      : '${group?.name.orPlaceholder('그룹명 미입력') ?? selected.role.label} · ${_formatConcentrationLabel(selected.concentrationValue!, selected.concentrationUnit)}',
             ),
             if (selected != null) ...[
               TextButton.icon(
@@ -5594,7 +5599,7 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
             ChoiceChip(
                 selected: _existing?.id == group.id,
                 label: Text(
-                    '${group.name} · ${group.role.label} · ${widget.wells.where((w) => w.groupId == group.id).firstOrNull?.label ?? '빈 그룹'}'),
+                    '${group.name.orPlaceholder('그룹명 미입력', desktop: widget.desktop)} · ${group.role.label} · ${widget.wells.where((w) => w.groupId == group.id).firstOrNull?.label ?? '빈 그룹'}'),
                 onSelected: (_) => setState(() => _existing = group)),
         ]),
         const Divider(),
@@ -5683,7 +5688,7 @@ class _GroupEditorSheetState extends State<_GroupEditorSheet> {
             ? (_existing == null ? '새 실험군 만들기' : '실험군에 추가')
             : (_existing == null
                 ? '선택한 ${widget.selectedCount}개 well로 새 그룹 만들기'
-                : '선택한 ${widget.selectedCount}개 well을 ${_existing!.name}에 추가')));
+                : '선택한 ${widget.selectedCount}개 well을 ${_existing!.name.orPlaceholder('그룹명 미입력', desktop: widget.desktop)}에 추가')));
     if (widget.desktop) {
       return WorkspaceDraftGuard.track(
         snapshot: () => (
@@ -5885,7 +5890,8 @@ class _PlateTemplateManagementDialogState
                   leading: widget.desktop
                       ? const Icon(Icons.view_module_outlined)
                       : null,
-                  title: Text(template.name),
+                  title: Text(template.name
+                      .orPlaceholder('이름 미입력', desktop: widget.desktop)),
                   subtitle: Text(
                     '${_templateSummary(template, cloudSync: widget.cloudSync)}'
                     '${widget.desktop ? ' · ' : '\n'}${_formatTemplateDate(template.updatedAt)}',

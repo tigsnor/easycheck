@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../shared/presentation/display_text.dart';
 import '../../../shared/presentation/mobile_input.dart';
 import '../../../shared/presentation/workspace_motion.dart';
 import '../data/deleted_experiment_repository.dart';
@@ -798,7 +799,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
       builder: (context) => AlertDialog(
         title: const Text('실험을 삭제할까요?'),
         content: Text(
-          '“${experiment.title}” 실험 노트와 연결된 Plate·첨부 목록을 삭제합니다. 삭제 후 실행 취소하거나 홈의 ‘최근 삭제한 작업’에서 복구할 수 있습니다.',
+          '“${_displayTitle(experiment)}” 실험 노트와 연결된 Plate·첨부 목록을 삭제합니다. 삭제 후 실행 취소하거나 홈의 ‘최근 삭제한 작업’에서 복구할 수 있습니다.',
         ),
         actions: [
           TextButton(
@@ -818,7 +819,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
     }
 
     if (!mounted) return;
-    setState(() => _homeActionMessage = '삭제 중 · ${experiment.title}');
+    setState(() => _homeActionMessage = '삭제 중 · ${_displayTitle(experiment)}');
     Plate? deletedPlate;
     try {
       deletedPlate = await widget.plateRepository.loadPlate(experiment.id);
@@ -855,8 +856,8 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content:
-              Text('“${experiment.title}”을 삭제했습니다. 최근 삭제한 작업에서 복구할 수 있습니다.'),
+          content: Text(
+              '“${_displayTitle(experiment)}”을 삭제했습니다. 최근 삭제한 작업에서 복구할 수 있습니다.'),
           duration: const Duration(seconds: 8),
           persist: MediaQuery.accessibleNavigationOf(context),
           showCloseIcon: true,
@@ -901,7 +902,8 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
                                         '이 기기에 보관된 작업입니다. 앱을 다시 열어도 복구할 수 있습니다.')),
                                 for (final entry in deleted)
                                   ListTile(
-                                    title: Text(entry.experiment.title),
+                                    title:
+                                        Text(_displayTitle(entry.experiment)),
                                     subtitle: Text(
                                         '삭제: ${entry.deletedAt.toLocal().toString().split('.').first}'),
                                     trailing: TextButton(
@@ -935,7 +937,7 @@ class _ExperimentsHomeScreenState extends State<ExperimentsHomeScreen>
 
   Future<void> _restoreDeletedRecord(
       {required Experiment experiment, required Plate? plate}) async {
-    setState(() => _homeActionMessage = '복구 중 · ${experiment.title}');
+    setState(() => _homeActionMessage = '복구 중 · ${_displayTitle(experiment)}');
     try {
       final existing = await widget.repository.loadExperiments();
       if (existing.any((e) => e.id == experiment.id)) {
@@ -1623,7 +1625,7 @@ class _ExperimentCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          experiment.title,
+                          _displayTitle(experiment),
                           style: Theme.of(context)
                               .textTheme
                               .titleMedium
@@ -1746,9 +1748,9 @@ class _HomeDeadlineCard extends StatelessWidget {
           leading: Icon(
               overdue ? Icons.timer_off_outlined : Icons.timer_outlined,
               color: overdue ? Theme.of(context).colorScheme.error : null),
-          title: Text('${task.title} · $timing'),
+          title: Text('${task.title.orPlaceholder('단계명 미입력')} · $timing'),
           subtitle: Text(
-              '${experiment.title}\n예정 종료 ${local.month}/${local.day} ${two(local.hour)}:${two(local.minute)}'),
+              '${_displayTitle(experiment)}\n예정 종료 ${local.month}/${local.day} ${two(local.hour)}:${two(local.minute)}'),
           trailing: const Icon(Icons.chevron_right),
           onTap: onOpen),
     );
@@ -2193,7 +2195,8 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
                           for (final template in widget.templates)
                             DropdownMenuItem<String?>(
                               value: template.id,
-                              child: Text(template.name),
+                              child:
+                                  Text(template.name.orPlaceholder('이름 미입력')),
                             ),
                         ],
                         onChanged: (value) =>
@@ -2320,6 +2323,9 @@ class _CreateExperimentSheetState extends State<_CreateExperimentSheet> {
     return '$cellName: $amount/$_cellCountUnit';
   }
 }
+
+String _displayTitle(Experiment experiment) => experiment.title
+    .orPlaceholder('제목 미입력 · #${experiment.id.split('-').first}');
 
 enum _ExperimentAction { duplicate, delete }
 

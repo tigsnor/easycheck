@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../../../../shared/presentation/input_range.dart';
 import '../../../../shared/presentation/mobile_input.dart';
 import '../../../../shared/presentation/workspace_motion.dart';
 import '../../domain/assay_condition.dart';
@@ -289,8 +290,8 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
             : null;
     final percentError = _vehicleAction != ConditionEditAction.change
         ? null
-        : percent == null || !percent.isFinite || percent < 0 || percent > 100
-            ? '최종 용매 비율을 0~100 사이 숫자로 입력해주세요.'
+        : !validPercent(percent)
+            ? percentMessage
             : _vehicle.text.trim().isEmpty && percent != 0
                 ? '용매 이름이 없으면 비율은 0이어야 합니다. 용매 이름도 확인해주세요.'
                 : null;
@@ -464,17 +465,29 @@ class _AssayConditionSheetState extends State<AssayConditionSheet> {
           if (_vehicleAction == ConditionEditAction.change) ...[
             Container(
                 key: _percentField,
-                child: TextField(
-                    textInputAction: mobileNext,
-                    key: const ValueKey('assay-percent-input'),
+                child: mobileRangeField(
                     controller: _percent,
-                    focusNode: _percentFocus,
-                    keyboardType: TextInputType.text,
-                    decoration: InputDecoration(
-                        labelText: '최종 용매 비율 (% v/v)',
-                        hintText: '예: 0, 0.1',
-                        errorText: _percentError,
-                        errorMaxLines: 3))),
+                    focus: _percentFocus,
+                    desktop: _embedded,
+                    validate: percentRange,
+                    builder: (rangeError) => TextField(
+                        textInputAction: mobileNext,
+                        key: const ValueKey('assay-percent-input'),
+                        onChanged: isNativeMobile && !_embedded
+                            ? (_) {
+                                if (_percentError != null) {
+                                  setState(() => _percentError = null);
+                                }
+                              }
+                            : null,
+                        controller: _percent,
+                        focusNode: _percentFocus,
+                        keyboardType: TextInputType.text,
+                        decoration: InputDecoration(
+                            labelText: '최종 용매 비율 (% v/v)',
+                            hintText: '예: 0, 0.1',
+                            errorText: _percentError ?? rangeError,
+                            errorMaxLines: 3)))),
             const SizedBox(height: 12),
             TextField(
                 textInputAction: mobileDone,
