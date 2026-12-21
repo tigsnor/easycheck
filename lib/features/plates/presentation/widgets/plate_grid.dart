@@ -37,6 +37,7 @@ class PlateGrid extends StatefulWidget {
     this.missingResultAction,
     this.analysisWarningAction,
     this.roundControls,
+    this.doseGridAction,
     this.desktop = false,
     this.selectionLocked = false,
     this.onEnter,
@@ -61,6 +62,7 @@ class PlateGrid extends StatefulWidget {
   final Widget? missingResultAction;
   final Widget? analysisWarningAction;
   final Widget? roundControls;
+  final Widget? doseGridAction;
 
   /// Uses a bounded workspace and keeps the grid and header controls visible.
   final bool desktop;
@@ -436,6 +438,17 @@ class _PlateGridState extends State<PlateGrid> {
                     icon: const Icon(Icons.my_location_outlined, size: 18)),
               ])),
           LayoutBuilder(builder: _table),
+          if (_currentView == PlateView.medium && widget.doseGridAction != null)
+            Row(children: [
+              widget.doseGridAction!,
+              Expanded(
+                  child: Text(
+                      widget.selectedPositions.isEmpty
+                          ? '전체 ${plate.wells.length}칸'
+                          : '선택 ${widget.selectedPositions.length}칸',
+                      textAlign: TextAlign.end,
+                      style: Theme.of(context).textTheme.labelMedium)),
+            ]),
           if (_showResults) ...[
             const SizedBox(height: 8),
             Text('분석 제외 ${progress.excluded}개 · 미사용 ${progress.unused}개',
@@ -689,6 +702,9 @@ class _PlateGridState extends State<PlateGrid> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (_currentView == PlateView.medium &&
+                  widget.doseGridAction != null)
+                widget.doseGridAction!,
               TextButton.icon(
                 icon: const Icon(Icons.palette_outlined, size: 16),
                 label: const Text('조건 범례'),

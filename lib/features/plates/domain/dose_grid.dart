@@ -27,6 +27,10 @@ class DoseGrid {
       throw const FormatException('농도 단위를 1~64자로 입력하세요.');
     }
 
+    if (RegExp(r'^[=+@-]').hasMatch(unit)) {
+      throw const FormatException('농도 단위는 수식 기호로 시작할 수 없습니다.');
+    }
+
     // One stored double per diagonal. Never feed rounded display text back
     // into the next cell or silently turn a tiny positive value into zero.
     final values = [start];
@@ -45,8 +49,9 @@ class DoseGrid {
         values.add(next);
       }
       final value = values[index];
-      if (well.concentrationValue == value && well.concentrationUnit == unit)
+      if (well.concentrationValue == value && well.concentrationUnit == unit) {
         return well;
+      }
       if (well.concentrationValue != null) overwritten++;
       changed++;
       return well.copyWith(concentrationValue: value, concentrationUnit: unit);

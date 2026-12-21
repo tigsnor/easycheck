@@ -49,6 +49,8 @@ import '../domain/plate.dart';
 import '../domain/measured_condition_review.dart';
 import '../domain/plate_medium_change_service.dart';
 import 'widgets/medium_change_sheet.dart';
+import 'widgets/dose_grid_sheet.dart';
+import '../domain/dose_grid.dart';
 import '../domain/plate_analysis_export_service.dart';
 import '../domain/plate_analysis_service.dart';
 import '../domain/plate_dilution_service.dart';
@@ -551,6 +553,7 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
                             SizedBox(height: short ? 4 : 18),
                             PlateGrid(
                               roundControls: _roundControls(plate),
+                              doseGridAction: _doseGridAction(),
                               analysisWarningAction: AnalysisWarningAction(
                                 plate: plate,
                                 onPressed: _locked ? null : _showPlateAnalysis,
@@ -1895,6 +1898,37 @@ class _PlateEditorScreenState extends State<PlateEditorScreen> {
         positions, PlateView.medium,
         changeSummary:
             '배지·용매 조건 지정: ${positions.map((p) => p.label).join(', ')} · ${draft.description}');
+  }
+
+  Widget _doseGridAction() => TextButton.icon(
+        key: const ValueKey('dose-grid-open'),
+        onPressed: _locked ? null : _openDoseGrid,
+        icon: const Icon(Icons.gradient, size: 18),
+        label: const Text('약물 농도표'),
+      );
+
+  Future<void> _openDoseGrid() async {
+    final plate = _plate;
+    if (plate == null || _locked) return;
+    final edit = await _showTool<DoseGrid>(
+      context: context,
+      title: '약물 농도표',
+      editing: true,
+      expand: false,
+      maxWidth: 840,
+      builder: (_) => DoseGridSheet(
+        plate: plate,
+        selected: {..._selectedPositions},
+        readOnly: _readOnly,
+        desktop: _desktop,
+      ),
+    );
+    if (edit == null || !mounted || _readOnly || _locked || plate != _plate) {
+      return;
+    }
+    await _savePlate(edit.preview,
+        successMessage: '약물 농도 ${edit.changed}칸을 저장했습니다.',
+        changeSummary: edit.summary);
   }
 
   Future<void> _calculateMediumChange() async {
@@ -6071,7 +6105,7 @@ String _formatTemplateDate(DateTime date) {
 }
 
 String _formatDose(double value) {
-  if (value == value.roundToDouble()) {
+  if (value.abs() < 1e15 && value == value.roundToDouble()) {
     return value.toInt().toString();
   }
   return value.toString();

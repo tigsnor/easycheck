@@ -19,6 +19,7 @@ extension _DesktopPlate on _PlateEditorScreenState {
     final grid = PlateGrid(
       desktop: true,
       roundControls: _roundControls(plate),
+      doseGridAction: _doseGridAction(),
       selectionLocked: _locked,
       onPaste: results && canImport
           ? () => _openBulkResultImport(desktop: true, pasteClipboard: true)

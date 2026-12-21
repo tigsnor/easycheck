@@ -92,4 +92,10 @@ void main() {
     expect(() => grid(factor: 1), throwsFormatException);
     expect(() => grid(unit: ' '), throwsFormatException);
   });
+
+  test('rejects spreadsheet formula prefixes in typed units', () {
+    for (final unit in ['=1+1', ' +1', '-1', '@x']) {
+      expect(() => grid(unit: unit), throwsFormatException);
+    }
+  });
 }
